@@ -3,7 +3,7 @@
 # ecosystem or manually when a security patch is needed.
 
 # ---- base: system deps + unprivileged user (shared by all targets) ----
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS base
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 
 # Install system dependencies
 # libimage-exiftool-perl = exiftool (cross-platform Perl wrapper)
