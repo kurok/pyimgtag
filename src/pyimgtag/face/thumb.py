@@ -45,20 +45,22 @@ def face_thumbnail_b64(
 
     converted = None
     try:
-        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
+        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic
 
         with contextlib.suppress(ImportError):
             import pillow_heif
 
             pillow_heif.register_heif_opener()  # pragma: no cover
 
-        if is_heic(image_path) and sips_available():
+        src_path = image_path
+        if is_heic(image_path):
             # convert_heic_to_jpeg with no output_dir hands us a JPEG inside a
             # fresh temp dir that *we* own — clean it up once pixels are read.
-            converted = convert_heic_to_jpeg(image_path)
-            src_path = str(converted)
-        else:
-            src_path = image_path
+            # On non-macOS hosts without sips, RuntimeError falls through to
+            # Pillow + pillow_heif.
+            with contextlib.suppress(RuntimeError):
+                converted = convert_heic_to_jpeg(image_path)
+                src_path = str(converted)
 
         with Image.open(src_path) as src:
             iw, ih = src.size

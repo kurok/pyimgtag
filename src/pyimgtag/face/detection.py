@@ -32,8 +32,6 @@ def _check_face_recognition() -> None:
 
 def _load_and_resize(image_path: Path, max_dim: int) -> Image.Image:
     """Load an image, converting HEIC if needed, and resize to fit max_dim."""
-    from pyimgtag.heic_converter import sips_available
-
     with contextlib.suppress(ImportError):
         import pillow_heif
 
@@ -41,11 +39,14 @@ def _load_and_resize(image_path: Path, max_dim: int) -> Image.Image:
 
     converted: Path | None = None
     path = image_path
-    if is_heic(image_path) and sips_available():
+    if is_heic(image_path):
         # convert_heic_to_jpeg with no output_dir hands us a JPEG inside a
         # fresh temp dir that *we* own — clean it up once pixels are loaded.
-        converted = convert_heic_to_jpeg(image_path)
-        path = converted
+        # On non-macOS hosts where sips is absent, RuntimeError falls through
+        # to Pillow + pillow_heif.
+        with contextlib.suppress(RuntimeError):
+            converted = convert_heic_to_jpeg(image_path)
+            path = converted
 
     try:
         img = Image.open(path)

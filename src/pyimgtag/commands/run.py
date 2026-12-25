@@ -1298,7 +1298,10 @@ def _finalize_result(
                     print(f"    description: {rich_desc[:80]}", file=sys.stderr)
                 print(f"    keywords: {', '.join(result.tags)}", file=sys.stderr)
         else:
-            wrote = _write_metadata(result, rich_desc, args, vocabulary, progress_db)
+            if getattr(args, "write_rating", False) and progress_db is not None:
+                wrote = _write_metadata(result, rich_desc, args, vocabulary, progress_db)
+            else:
+                wrote = _write_metadata(result, rich_desc, args, vocabulary)
             if wrote == "sidecar":
                 stats["sidecars_written"] += 1
                 written.append(wrote)
