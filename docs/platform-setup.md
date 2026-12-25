@@ -234,6 +234,12 @@ pyimgtag run --input-dir ~/Pictures/export --output-json results.json
     ollama pull gemma4:e4b
     ```
 
+    > **Running on CPU with 16 GB total RAM (≤ 12 GB budget)?** The default
+    > `gemma4:e4b` (~9.6 GB on disk) is too tight for CPU-only 16 GB Windows
+    > machines. Pull a lighter vision model such as `gemma3:4b` or `qwen3-vl:4b`
+    > and cap Ollama's memory usage — see the
+    > [Windows CPU Model Guide (16 GB RAM)](windows-cpu-models.md).
+
 - exiftool — choose one method:
     - **Chocolatey:** `choco install exiftool`
     - **winget:** `winget install OliverBetz.ExifTool`

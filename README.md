@@ -276,6 +276,8 @@ choco install exiftool
 winget install OliverBetz.ExifTool
 
 ollama pull gemma4:e4b
+# On a 16 GB RAM CPU-only Windows PC (<= 12 GB budget for Ollama + pyimgtag),
+# use a smaller vision model such as gemma3:4b instead — see docs/windows-cpu-models.md
 
 # Install pyimgtag
 pip install "pyimgtag[heic]"
@@ -301,7 +303,7 @@ pyimgtag judge --input-dir C:\Users\Me\Pictures\exported --min-score 7
 pyimgtag status
 ```
 
-**Note:** On Windows, use `\` path separators or quote paths with spaces: `"C:\My Photos"`.
+**Note:** On Windows, use `\` path separators or quote paths with spaces: `"C:\My Photos"`. For CPU-only Windows machines with **16 GB total RAM** (keeping Ollama + pyimgtag ≤ 12 GB), see [docs/windows-cpu-models.md](docs/windows-cpu-models.md) for recommended vision models, Ollama memory-cap environment variables, and CPU-safe flags.
 
 #### Checking what `--write-exif` wrote (Windows, non-ASCII paths)
 
