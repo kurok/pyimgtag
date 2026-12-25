@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,25 @@ class WatchLockHeld(RuntimeError):
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        # On Windows, os.kill(pid, 0) sends CTRL_C_EVENT instead of probing
+        # liveness. Query the process exit code via Win32 OpenProcess instead.
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            # ERROR_ACCESS_DENIED (5) means the process exists under another user.
+            return bool(ctypes.get_last_error() == 5 or kernel32.GetLastError() == 5)
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -311,6 +331,23 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     args.skip_existing = True
     args.no_cache = False
     extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",")}
+    if getattr(args, "include_video", False):
+        from pyimgtag.video import DEFAULT_VIDEO_EXTENSIONS, ffmpeg_available
+
+        raw_video = getattr(args, "video_extensions", None)
+        video_exts = (
+            {e.strip().lstrip(".").lower() for e in raw_video.split(",") if e.strip()}
+            if raw_video
+            else set(DEFAULT_VIDEO_EXTENSIONS)
+        )
+        if ffmpeg_available():
+            extensions |= video_exts
+        else:
+            print(
+                "Warning: --include-video needs ffmpeg and ffprobe on PATH; "
+                "videos will be skipped. Install ffmpeg to tag them.",
+                file=sys.stderr,
+            )
     backend = getattr(args, "backend", "ollama")
     args.backend = backend if isinstance(backend, str) else "ollama"
 
@@ -340,7 +377,13 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     stop = threading.Event()
 
     def _on_signal(signum: int, _frame: object) -> None:
-        _log(f"received signal {signum}; finishing the in-flight image then exiting")
+        # Write directly to fd 2 (avoiding buffered sys.stderr reentrancy) and
+        # signal stop without acquiring session._lock.
+        msg = f"[watch] received signal {signum}; finishing the in-flight image then exiting\n"
+        try:
+            os.write(2, msg.encode("utf-8", "replace"))
+        except OSError:
+            pass
         stop.set()
         session.request_stop()
 
@@ -359,14 +402,26 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     exit_code = 0
     try:
         while True:
+            if stop.is_set() or session.is_stop_requested():
+                break
             try:
+                session.wait_if_paused()
                 keep_going = watcher.cycle()
             except KeyboardInterrupt:
                 keep_going = False
                 watcher.interrupted = True
             if not keep_going:
                 break
-            if stop.wait(args.interval):
+            deadline = time.monotonic() + args.interval
+            while True:
+                if stop.is_set() or session.is_stop_requested():
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if stop.wait(min(0.5, remaining)):
+                    break
+            if stop.is_set() or session.is_stop_requested():
                 break
         if watcher.interrupted or stop.is_set() or session.is_stop_requested():
             session.mark_interrupted()

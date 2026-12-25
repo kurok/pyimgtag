@@ -62,7 +62,7 @@ Works on **macOS, Linux, and Windows**. Apple Photos integration (write-back) is
 - Open reverse geocoding via Nominatim (sends GPS coords to OpenStreetMap; cached locally)
 - Supports exported folders and Apple Photos library originals (macOS only)
 - Apple Photos write-back: push AI tags and descriptions back as keywords/captions (macOS only)
-- Subcommands: `run`, `watch`, `judge`, `status`, `reprocess`, `cleanup`, `cleanup-drift`, `preflight`, `query`, `tags`, `dedup`, `faces`, `review`, `insights`, `mcp`, `prompt`
+- Subcommands: `run`, `watch`, `judge`, `status`, `reprocess`, `cleanup`, `cleanup-drift`, `preflight`, `query`, `tags`, `dedup`, `faces`, `index`, `search`, `events`, `export`, `immich-sync`, `review`, `insights`, `mcp`, `prompt`
 - Continuous tagging: `watch` polls the source and tags new/changed photos as they land, with a one-command launchd/systemd service install
 - Controlled vocabulary, custom prompt templates, and output language: constrain tags to *your* taxonomy with synonyms and a hierarchy, deterministic across backends (`--vocabulary`, `--prompt-template`, `--tag-language`)
 - Library insights report: one command summarises the whole tagged library as a terminal table, a self-contained HTML page, or JSON (`insights` subcommand)
@@ -161,7 +161,7 @@ brew install exiftool
 | Events → Apple Photos albums (`apply --photos-albums`) | ✅ | ❌ | ❌ |
 | Video tagging (`run --include-video`, needs ffmpeg) | ✅ | ✅ | ✅ |
 
-**Note:** Most features work cross-platform. Apple Photos integration and face management are macOS-only — they require AppleScript via `osascript`. `faces capture-names` additionally uses Apple's Vision framework for OCR (the `[ocr]` extra).
+**Note:** Most features work cross-platform, including face detection, clustering, review, apply, and reference-image matching (`pyimgtag faces`). Apple Photos library integration (scanning, `--write-back`, `faces import-photos`, `events apply --photos-albums`) and Apple Vision screen OCR (`faces capture-names`, the `[ocr]` extra) are macOS-only.
 
 ### macOS Setup
 
@@ -222,7 +222,7 @@ directory containing the `.dat` files.
 
 ```bash
 # Ubuntu/Debian
-sudo apt-get install exiftool python3.12 python3-pip
+sudo apt-get install libimage-exiftool-perl python3.12 python3-pip
 # or install exiftool from https://exiftool.org
 
 # Fedora/RHEL
@@ -459,6 +459,11 @@ identically for `pyimgtag judge`.
 | `--skip-if-tagged` | Skip the model for photos that already have keywords in Apple Photos *(`--photos-library` only)* |
 | `--write-exif` | Write description and keywords to image EXIF via exiftool. Each progress line ends with `\| exif` (or `\| sidecar` for formats exiftool cannot write in place), and the summary adds `Metadata written`, `Sidecars written` and `Write failures`. To check the result on Windows with a non-ASCII path, see [Checking what `--write-exif` wrote](#checking-what---write-exif-wrote-windows-non-ascii-paths) |
 | `--sidecar-only` | Write metadata to an XMP sidecar (`.xmp`) instead of modifying the original. Each progress line ends with `\| sidecar`; the summary adds `Sidecars written` and `Write failures` |
+| `--hierarchical-keywords` | Also write hierarchical keyword trees (`XMP-lr:HierarchicalSubject`, `XMP-digiKam:TagsList`) alongside flat keywords |
+| `--write-rating` | With `--write-exif` or `--sidecar-only`: map any stored 1–10 judge score to XMP 1–5 star rating |
+| `--include-video` | Also tag video clips by sampling keyframes with `ffmpeg`/`ffprobe` |
+| `--video-frames N` | Keyframes to sample per video clip with `--include-video` (default: 3) |
+| `--video-extensions EXTS` | Comma-separated video extensions (default: `mp4,mov,m4v`) |
 | `--metadata-format auto\|xmp\|iptc\|exif` | Which metadata fields to write with `--write-exif` (default: `auto`, all fields) |
 | `--dedup` | Skip duplicates via perceptual hash |
 | `--dedup-threshold N` | Hamming distance threshold (default: 5) |
@@ -475,6 +480,8 @@ identically for `pyimgtag judge`.
 | `--resume-threaded` | With `--resume-from-db`: enrich cached items in a background thread |
 | `--jobs N` / `-j N` | Concurrent model requests (default `1` = serial; `0` = auto). See [Parallel tagging](#parallel-tagging--j) |
 | `--max-rps RPS` | Cap model requests per second across all workers (default: unlimited) |
+| `--cache-dir PATH` | Geocoding cache directory (default: `~/.cache/pyimgtag`) |
+| `--no-web` / `--web` | Disable or force-enable the live dashboard (see [Local webapp](#local-webapp)) |
 
 #### `pyimgtag status` — check progress
 
@@ -1411,6 +1418,8 @@ Judged 6 photo(s): 0 at or above 7.
 | `--skip-judged` | false | Skip images that already have a row in `judge_scores` |
 | `--jobs N` / `-j N` | `1` | Concurrent model requests; `0` = auto. See [Parallel tagging](#parallel-tagging--j) |
 | `--max-rps RPS` | unlimited | Cap model requests per second across all workers |
+| `--include-video` | false | Also score video clips (uses the middle frame via `ffmpeg`/`ffprobe`) |
+| `--video-extensions EXTS` | `mp4,mov,m4v` | Comma-separated video extensions when `--include-video` is set |
 | `--write-back` | false | Write the score keyword back to Apple Photos *(macOS + `--photos-library` only)* |
 | `--write-back-mode overwrite\|append` | `overwrite` | Whether write-back replaces or merges keywords |
 | `--web` / `--no-web` / `--web-host` / `--web-port` / `--no-browser` | — | Same dashboard flags as `pyimgtag run` (default port `8770`) |
@@ -1477,6 +1486,9 @@ Each result (JSON/CSV) includes:
 | `file_path` | Full path to image |
 | `file_name` | Filename |
 | `source_type` | `directory` or `photos_library` |
+| `is_local` | Whether the original file is available locally |
+| `media_type` | `image` or `video` |
+| `duration_sec` | Clip duration in seconds (`null` for still images) |
 | `image_date` | EXIF capture date; empty when the file records none (the file's own creation or modification time is never used). Rows tagged by an older version may hold a file-copy date — `pyimgtag events detect --refresh-dates` re-reads them without the model |
 | `tags` | 1-5 vision model tags |
 | `scene_summary` | Short scene description |
@@ -1505,11 +1517,11 @@ Results from `pyimgtag judge --output-json` use a different structure:
 |---|---|
 | `file_path` | Full path to image |
 | `file_name` | Filename |
-| `weighted_score` | Overall score (integer 1–10) |
+| `score` | Overall score (integer 1–10) |
+| `weighted_score` | Same integer 1–10 score (compatibility alias for `score`) |
 | `reason` | The model's natural-language justification for the score (2–4 sentences) |
 | `verdict` | Legacy field — **empty string** for new runs; populated only for rows produced by the old 13-criterion prompt |
-| `core_score` / `visible_score` | Legacy compatibility values — for new runs both equal `weighted_score` |
-| `scores.*` | Legacy 13-criterion fields (`impact`, `story_subject`, `composition_center`, `lighting`, `creativity_style`, `color_mood`, `presentation_crop`, `technical_excellence`, `focus_sharpness`, `exposure_tonal`, `noise_cleanliness`, `subject_separation`, `edit_integrity`) — for new runs each one mirrors `weighted_score`; they carry distinct per-criterion values only for legacy DB rows |
+| `core_score` / `visible_score` | Legacy compatibility values — for new runs both equal `score` |
 
 ## Architecture
 
@@ -1529,11 +1541,13 @@ src/pyimgtag/
   mcp_server.py        MCP tool surface over the DB (read-only by default, gated writes)
   applescript_writer.py  Apple Photos keyword/description write-back
   _face_dep_check.py   Preflight for face_recognition; auto-downloads model files via _face_model_cache
-  face_ocr.py          Screen-OCR naming: Vision OCR of a People-view screenshot → cluster names
+  face/                Face detection, embedding, clustering, OCR (`ocr.py`), thumbnails, Photos import
+  search/              CLIP ONNX semantic search (`embedder.py`, `model_cache.py`, `indexer.py`)
+  db/                  SQLite persistence package (image/face/judge/insights/dedup/map/search/events DBs)
   dedup.py             Perceptual hash duplicate detection
   heic_converter.py    HEIC to JPEG conversion (macOS sips)
   cache.py             Simple JSON disk cache
-  judge_scorer.py      Score aggregation (legacy 13-criterion weighting; a no-op for new single-score runs)
+  judge_scorer.py      Compatibility score helper (passes through the single 1–10 score)
   preflight.py         Shared preflight helpers
   commands/
     run.py             `pyimgtag run` handler
@@ -1744,6 +1758,8 @@ hosts a single top-nav with these pages:
 - `/tags` — list, rename, merge, delete tags across the DB.
 - `/query` — full-text/tag/scene/judge filters (plus `bbox` / `year` /
   `month` / `day`) with hover thumbnails.
+- `/search` — semantic natural-language photo search over the CLIP index.
+- `/events` — browse, rename, and inspect detected events and trips.
 - `/judge` — judge-score grid with rating filter / sort / pager.
 - `/insights` — library report (totals, time, places, content, people,
   quality, housekeeping) with an Export HTML button for the standalone file.
@@ -1772,7 +1788,7 @@ The standalone commands continue to work and serve the **same** unified app:
   This is the same launch surface used by `scripts/test-smoke-local.sh`
   and the `pr-tests` GitHub Actions workflow.
 
-Flags (apply to `run`, `judge`, `faces scan`):
+Flags (apply to `run`, `watch`, `judge`, `faces scan`):
 
 - `--no-web` — terminal-only mode, no server started.
 - `--web` — force-enable (overrides `PYIMGTAG_NO_WEB=1`).
@@ -1928,31 +1944,32 @@ a default server cannot see them at all. No tool deletes anything.
 
 | Variable | Used by | Effect |
 |---|---|---|
-| `PYIMGTAG_BACKEND` | `pyimgtag run` / `pyimgtag judge` | Default vision backend (`ollama` / `anthropic` / `openai` / `gemini`). Overridden by `--backend`. |
+| `PYIMGTAG_BACKEND` | `pyimgtag run` / `watch` / `judge` / `events name` | Default backend (`ollama` / `anthropic` / `openai` / `gemini`). Overridden by `--backend`. |
 | `PYIMGTAG_VOCABULARY` | `pyimgtag run` / `pyimgtag query --include-children` | Default controlled-vocabulary file. Overridden by `--vocabulary`. |
 | `PYIMGTAG_PROMPT_TEMPLATE` | `pyimgtag run` | Default custom prompt template file. Overridden by `--prompt-template`. |
-| `OLLAMA_URL` | `pyimgtag run` / `judge` / `preflight` | Default Ollama base URL (default `http://localhost:11434`). Overridden by `--ollama-url`. |
+| `OLLAMA_URL` | `pyimgtag run` / `watch` / `judge` / `preflight` / `events name` | Default Ollama base URL (default `http://localhost:11434`). Overridden by `--ollama-url`. |
 | `ANTHROPIC_API_KEY` | `--backend anthropic` | Auth for Claude. Overridden by `--api-key`. |
 | `OPENAI_API_KEY` | `--backend openai` | Auth for OpenAI. Overridden by `--api-key`. |
 | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | `--backend gemini` | Auth for Gemini (either name accepted). Overridden by `--api-key`. |
 | `IMMICH_API_KEY` | `pyimgtag immich-sync` | Auth for the immich server. Overridden by `--api-key`. |
-
-> **API key security:** Prefer env vars over `--api-key`. The `--api-key` argument is
-> visible to other users in `ps aux` process listings on shared machines.
 | `PYIMGTAG_MCP_ENABLE_WRITES` | `pyimgtag mcp` | `1` / `true` / `yes` / `on` registers the write tools (same as `--enable-writes`). Unset = read-only. |
 | `PYIMGTAG_NO_WEB` | All commands that start the dashboard | `1` / `true` / `yes` disables the dashboard by default (same as `--no-web`). |
 | `PYIMGTAG_MAP_TILES` | `/map` page | Raster tile URL template (default `https://tile.openstreetmap.org/{z}/{x}/{y}.png`). Point at a LAN/offline tile server to keep browsing private — see [Map tiles and privacy](#map-tiles-and-privacy). |
 | `PYIMGTAG_MAP_TILES_ATTRIBUTION` | `/map` page | Attribution line drawn on the map (default `© OpenStreetMap contributors`). |
+| `PYIMGTAG_FACE_MODEL_DIR` | `pyimgtag faces` | Directory holding pre-downloaded dlib `.dat` files for offline/air-gapped installs (default `~/.cache/pyimgtag/face_models/`). |
 | `PYIMGTAG_SEARCH_MODEL_DIR` | `pyimgtag index` / `search` / `/search` / `mcp` (`search_photos`) | Directory holding the CLIP ONNX files. Point it at pre-downloaded models for an air-gapped install (default `~/.cache/pyimgtag/search_models/`). Overridden by `--model-dir`. |
 | `PYIMGTAG_NO_UPDATE_CHECK` | All `pyimgtag` invocations | Skip the PyPI update check on startup. |
 | `PYIMGTAG_NO_MIGRATION_BACKUP` | Anything that opens the progress DB | `1` skips the `<db>.bak-v<N>` copy written before an existing database is migrated to a newer schema (see [Database upgrades](#database-upgrades)). |
 | `PYIMGTAG_USE_PHOTOSCRIPT` | `--write-back` / faces import | `1` / `true` / `yes` opts into the in-process [photoscript](https://pypi.org/project/photoscript/) path instead of the default `osascript` subprocess. |
-| `PYIMGTAG_PARSE_ERROR_LOG` | `pyimgtag run` | Path to write JSON-parse error log (opt-in; disabled by default). May contain photo descriptions — do not store in a synced or shared directory. |
+| `PYIMGTAG_PARSE_ERROR_LOG` | `pyimgtag run` / `judge` | Path to write JSON-parse error log (opt-in; disabled by default). May contain photo descriptions — do not store in a synced or shared directory. |
 | `PYIMGTAG_DB` | Every command with `--db`, and `python -m pyimgtag.webapp` | Progress-DB path to use when `--db` is not given (`--db` wins; an empty value is ignored). Like `--db`, a path from the variable counts as chosen, so read-only commands (`status`, `query`, `tags list`, …) refuse a missing file instead of creating it. `watch --install-service` writes the path into the service as `--db`. |
 | `PYIMGTAG_LOG_LEVEL` | `python -m pyimgtag.webapp` | uvicorn log level (default `info`). |
 | `HOST` / `PORT` | `python -m pyimgtag.webapp` | Bind host / port for the standalone launcher (default `127.0.0.1:8000`). |
 | `PYIMGTAG_SCREENSHOT_DB` | `tests/local/test_webapp_screenshots.py` | Walk the screenshot suite against an existing DB instead of a sandboxed one. |
 | `BASE_URL` / `PYIMGTAG_E2E_HEADLESS` | `tests/e2e/` Playwright suite | Override smoke-test target URL / run with a visible browser. |
+
+> **API key security:** Prefer env vars over `--api-key`. The `--api-key` argument is
+> visible to other users in `ps aux` process listings on shared machines.
 
 ## Contributing
 

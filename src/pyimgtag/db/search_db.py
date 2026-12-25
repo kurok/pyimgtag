@@ -162,8 +162,13 @@ class SearchDB:
 
         if allowed_paths is not None and not allowed_paths:
             return []
+        if limit is not None and limit <= 0:
+            return []
 
-        rows = self._conn.execute("SELECT file_path, embedding FROM image_embeddings").fetchall()
+        rows = self._conn.execute(
+            "SELECT file_path, embedding FROM image_embeddings WHERE dim = ?",
+            (int(query.shape[0]),),
+        ).fetchall()
         if allowed_paths is not None:
             rows = [r for r in rows if r[0] in allowed_paths]
         if exclude_paths:
@@ -179,7 +184,7 @@ class SearchDB:
         q = query.astype("float32") / norm if norm else query.astype("float32")
         scores = matrix @ q
 
-        order = np.argsort(-scores)[: max(0, limit)] if limit else np.argsort(-scores)
+        order = np.argsort(-scores)[:limit] if limit is not None else np.argsort(-scores)
         out: list[tuple[str, float]] = []
         for i in order:
             score = float(scores[i])

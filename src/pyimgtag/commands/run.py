@@ -1091,6 +1091,7 @@ def _write_metadata(
     rich_desc: str | None,
     args: argparse.Namespace,
     vocabulary: Vocabulary | None = None,
+    progress_db: ProgressDB | None = None,
 ) -> str | None:
     """Write metadata for one image: sidecar-only, direct, or auto-fallback.
 
@@ -1106,6 +1107,7 @@ def _write_metadata(
     )
 
     hierarchical = _hierarchical_for(result, args, vocabulary)
+    rating = _rating_for(result, args, progress_db)
 
     if args.sidecar_only:
         err = write_xmp_sidecar(
@@ -1113,6 +1115,7 @@ def _write_metadata(
             description=rich_desc,
             keywords=result.tags,
             hierarchical=hierarchical,
+            rating=rating,
         )
         if err:
             print(f"  Sidecar write failed: {err}", file=sys.stderr)
@@ -1131,6 +1134,7 @@ def _write_metadata(
             description=rich_desc,
             keywords=result.tags,
             hierarchical=hierarchical,
+            rating=rating,
         )
         if err:
             print(f"  Sidecar write failed: {err}", file=sys.stderr)
@@ -1143,11 +1147,27 @@ def _write_metadata(
         keywords=result.tags,
         fmt=args.metadata_format,
         hierarchical=hierarchical,
+        rating=rating,
     )
     if err:
         print(f"  EXIF write failed: {err}", file=sys.stderr)
         return None
     return "exif"
+
+
+def _rating_for(
+    result: ImageResult, args: argparse.Namespace, progress_db: ProgressDB | None
+) -> int | None:
+    """Return XMP 1–5 star rating for *result* when ``--write-rating`` is set."""
+    if not getattr(args, "write_rating", False) or progress_db is None:
+        return None
+    from pyimgtag.hierarchy import stars_from_score
+
+    row = progress_db.get_judge_result(result.file_path)
+    if row is None:
+        return None
+    raw_score = row.get("score") or row.get("weighted_score")
+    return stars_from_score(raw_score) if raw_score else None
 
 
 def _hierarchical_for(
@@ -1238,6 +1258,9 @@ def _finalize_result(
     vocabulary: Vocabulary | None = None,
 ) -> None:
     """Mark done in DB, handle write-back, append to results list, print progress."""
+    if result.phash is None:
+        result.phash = phash_map.get(str(file_path))
+
     if progress_db is not None:
         progress_db.mark_done(file_path, result)
 
@@ -1275,7 +1298,7 @@ def _finalize_result(
                     print(f"    description: {rich_desc[:80]}", file=sys.stderr)
                 print(f"    keywords: {', '.join(result.tags)}", file=sys.stderr)
         else:
-            wrote = _write_metadata(result, rich_desc, args, vocabulary)
+            wrote = _write_metadata(result, rich_desc, args, vocabulary, progress_db)
             if wrote == "sidecar":
                 stats["sidecars_written"] += 1
                 written.append(wrote)
@@ -1285,7 +1308,6 @@ def _finalize_result(
             else:
                 stats["metadata_write_failures"] += 1
 
-    result.phash = phash_map.get(str(file_path))
     results.append(result)
     stats["processed"] += 1
 

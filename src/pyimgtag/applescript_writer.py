@@ -487,7 +487,12 @@ def write_to_photos(
         existing = read_keywords_from_photos(file_path)
         if existing is None:
             return "append mode: failed to read existing keywords, write aborted"
-        cleaned_existing = [k for k in existing if not k.lower().startswith("score:")]
+        writing_score = any(t.lower().startswith("score:") for t in tags)
+        cleaned_existing = (
+            [k for k in existing if not k.lower().startswith("score:")]
+            if writing_score
+            else list(existing)
+        )
         seen: set[str] = set(t.lower() for t in tags)
         merged = list(tags)
         for k in cleaned_existing:
@@ -526,8 +531,11 @@ def _build_album_applescript(album_name: str, file_names: list[str]) -> str:
     """
     safe_album = _escape_applescript_string(album_name)
     lookups = "\n".join(
-        f"{_filename_scan_block(_escape_applescript_string(name), indent='    ')}\n"
-        f"    if found is not missing value then set end of matches to found"
+        "  set theItem to missing value\n"
+        "  try\n"
+        f"{_lookup_block(name, indent='    ')}"
+        "  end try\n"
+        "  if theItem is not missing value then set end of matches to theItem"
         for name in file_names
     )
     return f"""tell application "Photos"

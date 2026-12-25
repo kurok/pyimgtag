@@ -132,9 +132,13 @@ class ImmichClient:
         """
         search_filter: dict[str, Any] = {"originalFileName": {"eq": filename}}
         if taken_at is not None:
+            # Naive local EXIF timestamps have no UTC offset, so widen the
+            # server-side UTC filter across all timezones (±15h) and let
+            # match_asset enforce ±1 min against Immich's localDateTime.
+            window = timedelta(hours=15) if taken_at.tzinfo is None else MATCH_WINDOW
             search_filter["takenAt"] = {
-                "gte": _isoformat(taken_at - MATCH_WINDOW),
-                "lte": _isoformat(taken_at + MATCH_WINDOW),
+                "gte": _isoformat(taken_at - window),
+                "lte": _isoformat(taken_at + window),
             }
         payload: dict[str, Any] = {"filter": search_filter, "size": _PAGE_SIZE}
         data = self._request("POST", "/search/metadata", payload) or {}
@@ -237,7 +241,10 @@ def match_asset(file_name: str, taken_at: datetime | None, candidates: list[dict
         # Ambiguity is reported, never resolved by picking one: a burst of
         # identically named frames would otherwise get a coin toss.
         return MatchResult(file_name, reason=f"{len(viable)} assets matched; ambiguous")
-    return MatchResult(file_name, asset_id=str(viable[0].get("id")))
+    raw_id = viable[0].get("id")
+    if not raw_id:
+        return MatchResult(file_name, reason="matched asset is missing an id")
+    return MatchResult(file_name, asset_id=str(raw_id))
 
 
 def _parse_iso(value: str | None) -> datetime | None:

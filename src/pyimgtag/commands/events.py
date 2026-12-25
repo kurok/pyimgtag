@@ -397,10 +397,11 @@ def _naming_client(args: argparse.Namespace) -> Any:
         )
 
     from pyimgtag.ollama_client import OllamaClient
+    from pyimgtag.ollama_defaults import ollama_url_from_env
 
-    kwargs: dict[str, Any] = {}
-    if getattr(args, "ollama_url", None):
-        kwargs["base_url"] = args.ollama_url
+    kwargs: dict[str, Any] = {
+        "base_url": getattr(args, "ollama_url", None) or ollama_url_from_env()
+    }
     if getattr(args, "model", None):
         kwargs["model"] = args.model
     client = OllamaClient(**kwargs)
@@ -485,8 +486,10 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
     import os
     import shutil
 
+    dry_run = bool(getattr(args, "dry_run", False))
     root = Path(args.export_dir).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        root.mkdir(parents=True, exist_ok=True)
     made = linked = skipped = 0
     # Two events can legitimately share a name -- consecutive days of one trip
     # both read "Lisbon — June 2024" -- and without this they would silently
@@ -494,13 +497,17 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
     used: set[str] = set()
     for event in events:
         folder = root / _unique_dirname(event, used)
-        folder.mkdir(exist_ok=True)
+        if not dry_run:
+            folder.mkdir(exist_ok=True)
         made += 1
         for source in sorted(db.event_paths(event["id"])):
             src = Path(source)
             dest = folder / src.name
             if dest.exists() or dest.is_symlink():
                 skipped += 1
+                continue
+            if dry_run:
+                linked += 1
                 continue
             try:
                 if args.copy:
@@ -514,8 +521,9 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
                 print(f"  {src}: {exc}", file=sys.stderr)
                 skipped += 1
     verb = "copied" if args.copy else "linked"
+    prefix = "[dry-run] Would create " if dry_run else ""
     print(
-        f"{made} folder(s) under {root}; {linked} photo(s) {verb}, {skipped} skipped.",
+        f"{prefix}{made} folder(s) under {root}; {linked} photo(s) {verb}, {skipped} skipped.",
         file=sys.stderr,
     )
     return 0

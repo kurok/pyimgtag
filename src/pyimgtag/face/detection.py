@@ -32,9 +32,16 @@ def _check_face_recognition() -> None:
 
 def _load_and_resize(image_path: Path, max_dim: int) -> Image.Image:
     """Load an image, converting HEIC if needed, and resize to fit max_dim."""
+    from pyimgtag.heic_converter import sips_available
+
+    with contextlib.suppress(ImportError):
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()  # pragma: no cover
+
     converted: Path | None = None
     path = image_path
-    if is_heic(image_path):
+    if is_heic(image_path) and sips_available():
         # convert_heic_to_jpeg with no output_dir hands us a JPEG inside a
         # fresh temp dir that *we* own — clean it up once pixels are loaded.
         converted = convert_heic_to_jpeg(image_path)
@@ -57,8 +64,8 @@ def _load_and_resize(image_path: Path, max_dim: int) -> Image.Image:
     w, h = img.size
     if max(w, h) > max_dim:
         scale = max_dim / max(w, h)
-        new_w = int(w * scale)
-        new_h = int(h * scale)
+        new_w = max(1, int(w * scale))
+        new_h = max(1, int(h * scale))
         img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)  # type: ignore[assignment]
 
     return img

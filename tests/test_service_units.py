@@ -61,7 +61,7 @@ def test_render_systemd_unit_golden():
         "\n"
         "[Service]\n"
         "Type=simple\n"
-        "ExecStart=/py -m pyimgtag watch --input-dir '/Pics/my photos'\n"
+        'ExecStart=/py -m pyimgtag watch --input-dir "/Pics/my photos"\n'
         "Restart=on-failure\n"
         "RestartSec=30\n"
         "Environment=PYIMGTAG_NO_WEB=1\n"

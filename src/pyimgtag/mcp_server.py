@@ -118,7 +118,11 @@ _SQLITE_INT_MAX = 2**63 - 1
 
 
 def _valid_event_id(event_id: object) -> bool:
-    return isinstance(event_id, int) and 0 < event_id <= _SQLITE_INT_MAX
+    return (
+        isinstance(event_id, int)
+        and not isinstance(event_id, bool)
+        and 0 < event_id <= _SQLITE_INT_MAX
+    )
 
 
 def _event_exists(db: ProgressDB, event_id: object) -> bool:

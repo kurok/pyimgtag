@@ -214,6 +214,24 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
             return 1
 
     exts = {e.strip().lstrip(".").lower() for e in args.extensions.split(",") if e.strip()}
+    video_extensions: set[str] = set()
+    if getattr(args, "include_video", False):
+        from pyimgtag.video import DEFAULT_VIDEO_EXTENSIONS, ffmpeg_available
+
+        raw_video_exts = getattr(args, "video_extensions", None)
+        video_extensions = (
+            {e.strip().lstrip(".").lower() for e in raw_video_exts.split(",") if e.strip()}
+            if raw_video_exts
+            else set(DEFAULT_VIDEO_EXTENSIONS)
+        )
+        if not ffmpeg_available():
+            print(
+                "Warning: --include-video needs ffmpeg and ffprobe on PATH; "
+                "videos will be skipped. Install ffmpeg to score them.",
+                file=sys.stderr,
+            )
+            video_extensions = set()
+        exts |= video_extensions
 
     if not getattr(args, "photos_library", None) and not getattr(args, "input_dir", None):
         print("Error: one of --input-dir or --photos-library is required", file=sys.stderr)
@@ -241,6 +259,12 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
         except (PermissionError, FileNotFoundError) as exc:
             print(f"Error scanning directory: {exc}", file=sys.stderr)
             return 1
+
+    if video_extensions and files:
+        from pyimgtag.scanner import partition_media
+
+        images, videos = partition_media(files, video_extensions=video_extensions)
+        files = sorted([*images, *videos])
 
     if not files:
         print("No image files found.", file=sys.stderr)

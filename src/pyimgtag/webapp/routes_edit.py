@@ -198,7 +198,9 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     from pyimgtag.cleanup_drift import prune_drift, scan_drift
 
     try:
-        report = scan_drift(db)
+        # Only ``disk_missing_paths`` are pruned by the web action, so skip
+        # the expensive Photos.app AppleScript enumeration here.
+        report = scan_drift(db, fetch_membership=lambda: (set(), None))
     except Exception as exc:  # noqa: BLE001 — surface to the UI as job error
         logger.exception("drift job: scan failed")
         with _JOB_LOCK:

@@ -22,6 +22,7 @@ sleep 1
 
 cat > /tmp/pyimgtag-demo-run.sh <<'RUN'
 export PYIMGTAG_NO_UPDATE_CHECK=1
+export PYIMGTAG_NO_WEB=1
 cd /tmp/pyimgtag-demo && rm -f demo.db
 P=$'\033[1;32m$\033[0m '
 typ(){ printf '%s' "$P"; local s="$1" i; for ((i=0;i<${#s};i++)); do printf '%s' "${s:i:1}"; sleep 0.02; done; printf '\n'; }

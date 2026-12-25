@@ -6,7 +6,7 @@ set -euo pipefail
 INPUT_DIR="${1:-~/Pictures/exported}"
 
 echo "=== step 1: detect faces and compute embeddings ==="
-pyimgtag faces scan --input-dir "$INPUT_DIR" --verbose
+pyimgtag faces scan --input-dir "$INPUT_DIR"
 
 echo ""
 echo "=== step 2: cluster faces into person groups ==="

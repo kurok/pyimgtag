@@ -23,4 +23,4 @@ pyimgtag reprocess --status error
 echo ""
 echo "=== reprocess ALL (e.g. after improving prompt/model) ==="
 echo "# Uncomment the line below to reset everything:"
-echo "# pyimgtag reprocess"
+echo "# pyimgtag reprocess --yes"

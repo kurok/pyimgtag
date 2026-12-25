@@ -861,9 +861,10 @@ def _write_person_keywords(
     if getattr(args, "hierarchical_keywords", False):
         from pyimgtag.hierarchy import keyword_paths
 
-        # The names are already the person names; People|<name> is the branch
-        # every photo manager expects to find a face in.
-        hierarchical = keyword_paths(people=keywords)
+        # Strip any "person:" flat-keyword prefix so the hierarchical branch
+        # stays People|<name>, matching Lightroom/digiKam and `export --format digikam`.
+        people = [kw.removeprefix("person:") for kw in keywords]
+        hierarchical = keyword_paths(people=people)
 
     if args.sidecar_only:
         return write_xmp_sidecar(image_path, keywords=keywords, hierarchical=hierarchical)

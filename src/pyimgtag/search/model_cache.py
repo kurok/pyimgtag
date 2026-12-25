@@ -129,7 +129,7 @@ def _download(model: ModelFile, dest: Path, *, progress: bool = True) -> None:
             f"The download was truncated or the file is not the pinned revision "
             f"({MODEL_REVISION})."
         )
-    tmp.rename(dest)
+    tmp.replace(dest)
 
 
 def ensure_file(model: ModelFile, directory: Path | None = None, *, progress: bool = True) -> Path:

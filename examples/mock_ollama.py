@@ -97,6 +97,27 @@ _RESPONSES: list[dict[str, Any]] = [
     },
 ]
 
+_JUDGE_RESPONSES: list[dict[str, Any]] = [
+    {"score": 2, "reason": "Blurry screenshot with low visual interest and no clear subject."},
+    {"score": 7, "reason": "Crisp street architecture with balanced framing and natural daylight."},
+    {
+        "score": 8,
+        "reason": "Warm candlelit composition with inviting mood and clear subject focus.",
+    },
+    {
+        "score": 9,
+        "reason": "Strong alpine depth, clean exposure, and compelling leading trail lines.",
+    },
+    {
+        "score": 5,
+        "reason": "Adequately exposed office scene with cluttered background and flat light.",
+    },
+    {
+        "score": 9,
+        "reason": "Vibrant golden-hour color, balanced horizon, and clean wave reflections.",
+    },
+]
+
 _counter: list[int] = [0]
 _lock = threading.Lock()
 
@@ -130,10 +151,17 @@ class MockOllamaHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length", 0))
-        self.rfile.read(length)
+        raw_body = self.rfile.read(length)
+        is_judge = False
+        with contextlib.suppress(Exception):
+            payload = json.loads(raw_body)
+            msgs = payload.get("messages") or []
+            prompt = " ".join(str(m.get("content", "")) for m in msgs if isinstance(m, dict))
+            is_judge = "photography judge" in prompt.lower()
 
         with _lock:
-            resp = _RESPONSES[_counter[0] % len(_RESPONSES)]
+            pool = _JUDGE_RESPONSES if is_judge else _RESPONSES
+            resp = pool[_counter[0] % len(pool)]
             _counter[0] += 1
 
         body = json.dumps({"message": {"content": json.dumps(resp)}}).encode()

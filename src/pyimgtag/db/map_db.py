@@ -149,7 +149,7 @@ class MapDB:
         Months with no dated photos are simply absent.
         """
         rows = self._conn.execute(
-            "SELECT substr(pi.image_date, 1, 7) AS m, COUNT(*), "
+            "SELECT replace(substr(pi.image_date, 1, 7), ':', '-') AS m, COUNT(*), "
             "AVG(COALESCE(js.score, js.weighted_score)), "
             "SUM(CASE WHEN pi.cleanup_class = 'delete' THEN 1 ELSE 0 END), "
             "SUM(CASE WHEN pi.cleanup_class = 'review' THEN 1 ELSE 0 END), "
@@ -167,21 +167,23 @@ class MapDB:
         The shape matches :meth:`timeline_months` with ``period`` set to a
         ``YYYY-MM-DD`` day. An unknown or malformed month yields an empty list.
         """
-        prefix = str(month)[:7]
+        prefix = str(month)[:7].replace(":", "-")
         if len(prefix) != 7:
             return []
+        colon_prefix = prefix.replace("-", ":")
         rows = self._conn.execute(
-            "SELECT substr(pi.image_date, 1, 10) AS d, COUNT(*), "
+            "SELECT replace(substr(pi.image_date, 1, 10), ':', '-') AS d, COUNT(*), "
             "AVG(COALESCE(js.score, js.weighted_score)), "
             "SUM(CASE WHEN pi.cleanup_class = 'delete' THEN 1 ELSE 0 END), "
             "SUM(CASE WHEN pi.cleanup_class = 'review' THEN 1 ELSE 0 END), "
             "SUM(CASE WHEN pi.cleanup_class = 'keep' THEN 1 ELSE 0 END) "
             "FROM processed_images pi "
             "LEFT JOIN judge_scores js ON js.file_path = pi.file_path "
-            "WHERE pi.image_date >= ? AND pi.image_date < ? "
+            "WHERE ((pi.image_date >= ? AND pi.image_date < ?) "
+            "   OR (pi.image_date >= ? AND pi.image_date < ?)) "
             "AND length(pi.image_date) >= 10 "
             "GROUP BY d ORDER BY d",
-            (prefix, prefix + "\uffff"),
+            (prefix, prefix + "\uffff", colon_prefix, colon_prefix + "\uffff"),
         ).fetchall()
         return [self._period_row(r) for r in rows]
 

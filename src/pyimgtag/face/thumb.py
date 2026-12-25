@@ -45,9 +45,14 @@ def face_thumbnail_b64(
 
     converted = None
     try:
-        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic
+        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
 
-        if is_heic(image_path):
+        with contextlib.suppress(ImportError):
+            import pillow_heif
+
+            pillow_heif.register_heif_opener()  # pragma: no cover
+
+        if is_heic(image_path) and sips_available():
             # convert_heic_to_jpeg with no output_dir hands us a JPEG inside a
             # fresh temp dir that *we* own — clean it up once pixels are read.
             converted = convert_heic_to_jpeg(image_path)
@@ -61,7 +66,7 @@ def face_thumbnail_b64(
             # bbox coords are in detection space (max_dim=1280); scale to full image.
             if max(iw, ih) > _DETECT_MAX_DIM:
                 det_scale = _DETECT_MAX_DIM / max(iw, ih)
-                rw = int(iw * det_scale)
+                rw = max(1, int(iw * det_scale))
                 inv = iw / rw
                 bbox_x = round(bbox_x * inv)
                 bbox_y = round(bbox_y * inv)

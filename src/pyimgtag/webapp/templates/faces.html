@@ -405,16 +405,10 @@ async function openAssignModal() {
     return;
   }
   if (!persons.length) { alert('No persons yet — use "New person from selected" instead.'); return; }
-  const opts = persons.map(p =>
-    '<option value="' + p.id + '">' +
-    (p.label ? p.label : ('Person ' + p.id + ' (auto)')) +
-    ' — ' + p.face_count + ' faces' +
-    '</option>'
-  ).join('');
   openModal(
     'Assign faces to person',
     _selected.size + ' face(s) selected.',
-    '<select class="inp" id="m-person-sel" style="width:100%">' + opts + '</select>',
+    '<select class="inp" id="m-person-sel" style="width:100%"></select>',
     'Assign', 'btn-primary',
     async () => {
       const personId = Number(document.getElementById('m-person-sel').value);
@@ -430,6 +424,13 @@ async function openAssignModal() {
       loadUnassigned();
     }
   );
+  const sel = document.getElementById('m-person-sel');
+  for (const p of persons) {
+    const opt = document.createElement('option');
+    opt.value = String(p.id);
+    opt.textContent = (p.label ? p.label : ('Person ' + p.id + ' (auto)')) + ' — ' + p.face_count + ' faces';
+    sel.appendChild(opt);
+  }
 }
 
 // ── Rename / merge modal ─────────────────────────────────────────────────────

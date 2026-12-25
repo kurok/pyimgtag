@@ -230,7 +230,8 @@ def build_events_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.post("/api/events/{event_id}/name")
     async def rename_event(event_id: int, payload: dict = Body(...)) -> dict:
-        name = str(payload.get("name", "")).strip()
+        raw_name = payload.get("name")
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
         if not name:
             raise HTTPException(status_code=400, detail="name must not be empty")
         if not db.rename_event(event_id, name[:120]):
