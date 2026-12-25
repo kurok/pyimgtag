@@ -76,6 +76,24 @@ def render_dedup_html(api_base: str = "") -> str:
     )
 
 
+def _validate_move_to(move_to: str) -> str | None:
+    """Validate a quarantine directory path from the web UI.
+
+    Rejects empty strings, relative paths, and filesystem roots (e.g. ``/`` or
+    ``C:\\``) so a bad input cannot scatter quarantined files across cwd or
+    overwrite originals in place.
+    """
+    if not move_to:
+        return "move_to_required"
+    expanded = Path(move_to).expanduser()
+    if not expanded.is_absolute():
+        return "move_to_must_be_absolute"
+    resolved = expanded.resolve()
+    if resolved == resolved.parent:
+        return "move_to_cannot_be_root"
+    return None
+
+
 def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> dict:
     """Move every non-keeper of one group into *move_to*. Returns a small report."""
     moved = 0
@@ -102,6 +120,11 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             acted = True
             continue
         dest = free_destination(quarantine_destination(path, move_to))
+        if Path(move_to).expanduser().resolve() == Path(path).resolve().parent:
+            errors.append(
+                f"{Path(path).name}: quarantine folder must differ from the photo's directory"
+            )
+            continue
         # Record before moving, so no file reaches the quarantine unrecorded.
         db.record_dedup_action(group["id"], path, ACTION_MOVE, str(dest))
         try:
@@ -234,8 +257,9 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
     async def apply(body: _ApplyBody = Body(...)) -> Any:
         """Move the losing copies of the selected groups into a quarantine dir."""
         move_to = (body.move_to or "").strip()
-        if not move_to:
-            return JSONResponse(status_code=400, content={"ok": False, "error": "move_to_required"})
+        move_err = _validate_move_to(move_to)
+        if move_err is not None:
+            return JSONResponse(status_code=400, content={"ok": False, "error": move_err})
         if not body.group_ids:
             return JSONResponse(
                 status_code=400, content={"ok": False, "error": "no_groups_selected"}

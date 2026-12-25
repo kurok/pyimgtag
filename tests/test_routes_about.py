@@ -30,11 +30,9 @@ from pyimgtag.webapp.routes_about import build_about_router, render_about_html  
 @pytest.fixture(autouse=True)
 def _reset_cache():
     """The PyPI cache is a module-level singleton — reset around each test."""
-    _CACHE["at"] = 0.0
-    _CACHE["value"] = None
+    update_check.reset_cache()
     yield
-    _CACHE["at"] = 0.0
-    _CACHE["value"] = None
+    update_check.reset_cache()
 
 
 class TestParseVersion:

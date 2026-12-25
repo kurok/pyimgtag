@@ -16,6 +16,22 @@ from pathlib import Path
 BROWSER_OPEN_DELAY = 1.0
 
 
+_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _browser_url(host: str, port: int, open_path: str) -> str:
+    """Format a connectable browser URL for *host* (handling wildcard & IPv6)."""
+    if host in ("0.0.0.0", ""):  # nosec B104 — mapping bind-all wildcard to loopback
+        display = "127.0.0.1"
+    elif host == "::":
+        display = "[::1]"
+    elif ":" in host and not host.startswith("["):
+        display = f"[{host}]"
+    else:
+        display = host
+    return f"http://{display}:{port}{open_path}"
+
+
 def serve_unified(
     db_path: str | Path | None,
     host: str,
@@ -59,10 +75,20 @@ def serve_unified(
             file=sys.stderr,
         )
         return 1
+    non_loopback = host.strip().lower() not in _LOOPBACK_BIND_HOSTS
+    if non_loopback:
+        print(
+            f"Warning: binding {label} to {host}:{port} exposes it without authentication.",
+            file=sys.stderr,
+        )
     try:
         from pyimgtag.webapp.unified_app import create_unified_app
 
-        app = create_unified_app(db_path=db_path)
+        app = (
+            create_unified_app(db_path=db_path, allow_remote=True)
+            if non_loopback
+            else create_unified_app(db_path=db_path)
+        )
     except ImportError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -73,7 +99,7 @@ def serve_unified(
     if banner:
         print(banner, flush=True)
     if open_browser:
-        url = f"http://{host}:{port}{open_path}"
+        url = _browser_url(host, port, open_path)
 
         def _open() -> None:
             import webbrowser
@@ -88,7 +114,9 @@ def serve_unified(
 
     try:
         uvicorn.run(app, host=host, port=port, log_level=log_level)
-    except OSError as exc:
+    except (OSError, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and exc.code in (0, None):
+            return 0
         # Most commonly the port is already in use (EADDRINUSE).
         print(f"Error: could not start {label} on {host}:{port}: {exc}", file=sys.stderr)
         return 1

@@ -285,7 +285,13 @@ def _show(args: argparse.Namespace, db: ProgressDB) -> int:
     return 0
 
 
-def _event_facts(db: ProgressDB, event: dict) -> str:
+def _event_facts(
+    db: ProgressDB,
+    event: dict,
+    *,
+    rows_by_path: dict[str, dict] | None = None,
+    people_by_path: dict[str, set[str]] | None = None,
+) -> str:
     """The metadata-only description a naming model is given.
 
     Image bytes are never part of this. Naming reads what the tagger already
@@ -293,7 +299,10 @@ def _event_facts(db: ProgressDB, event: dict) -> str:
     model and stops a photo reaching a cloud backend that never saw one.
     """
     paths = db.event_paths(event["id"])
-    rows = [row for row in db.query_images(status="ok") if row["file_path"] in paths]
+    if rows_by_path is not None:
+        rows = [rows_by_path[p] for p in paths if p in rows_by_path]
+    else:
+        rows = [row for row in db.query_images(status="ok") if row["file_path"] in paths]
 
     tags: dict[str, int] = {}
     hints: dict[str, int] = {}
@@ -313,13 +322,19 @@ def _event_facts(db: ProgressDB, event: dict) -> str:
     def _top(counter: dict[str, int], n: int) -> list[str]:
         return [k for k, _ in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]]
 
-    people = sorted(
-        {
-            person.label
-            for person in db.get_persons()
-            if person.label and db.paths_for_person_label(person.label) & paths
-        }
-    )
+    if people_by_path is not None:
+        found_people: set[str] = set()
+        for p in paths:
+            found_people.update(people_by_path.get(p, ()))
+        people = sorted(found_people)
+    else:
+        people = sorted(
+            {
+                person.label
+                for person in db.get_persons()
+                if person.label and db.paths_for_person_label(person.label) & paths
+            }
+        )
 
     lines = [
         f"Dates: {event['started_at']} to {event['ended_at']}",
@@ -353,22 +368,42 @@ def _name(args: argparse.Namespace, db: ProgressDB) -> int:
                 file=sys.stderr,
             )
 
+    # Pre-index rows and person labels once so naming E events is O(N)
+    # rather than re-scanning the whole library per event.
+    rows_by_path: dict[str, dict] | None = None
+    people_by_path: dict[str, set[str]] | None = None
+    if client is not None:
+        rows_by_path = {r["file_path"]: r for r in db.query_images(status="ok")}
+        people_by_path = {}
+        for person in db.get_persons():
+            if not person.label:
+                continue
+            for path in db.paths_for_person_label(person.label):
+                people_by_path.setdefault(path, set()).add(person.label)
+
     named = 0
-    for event in pending:
-        if client is None:
-            continue
-        facts = _event_facts(db, event)
-        try:
-            suggestion = client(_NAME_PROMPT.format(facts=facts))
-        except Exception as exc:  # noqa: BLE001 — one failure must not end the run
-            print(f"  event {event['id']}: naming failed ({exc})", file=sys.stderr)
-            continue
-        cleaned = " ".join(str(suggestion).strip().splitlines()[:1].__iter__()).strip(" .\"'")
-        if cleaned:
-            db.set_event_name(event["id"], cleaned[:120], "model")
-            named += 1
-            if args.verbose:
-                print(f"  {event['id']}: {cleaned}", file=sys.stderr)
+    try:
+        for event in pending:
+            if client is None:
+                continue
+            facts = _event_facts(
+                db, event, rows_by_path=rows_by_path, people_by_path=people_by_path
+            )
+            try:
+                suggestion = client(_NAME_PROMPT.format(facts=facts))
+            except Exception as exc:  # noqa: BLE001 — one failure must not end the run
+                print(f"  event {event['id']}: naming failed ({exc})", file=sys.stderr)
+                continue
+            cleaned = " ".join(str(suggestion).strip().splitlines()[:1].__iter__()).strip(" .\"'")
+            if cleaned:
+                db.set_event_name(event["id"], cleaned[:120], "model")
+                named += 1
+                if args.verbose:
+                    print(f"  {event['id']}: {cleaned}", file=sys.stderr)
+    finally:
+        closer = getattr(client, "close", None)
+        if callable(closer):
+            closer()
 
     print(
         f"{named} event(s) named by the model; {len(pending) - named} kept their generated name.",
@@ -405,7 +440,14 @@ def _naming_client(args: argparse.Namespace) -> Any:
     if getattr(args, "model", None):
         kwargs["model"] = args.model
     client = OllamaClient(**kwargs)
-    return lambda prompt: client.generate_text(prompt)
+
+    def _call(prompt: str) -> str:
+        return client.generate_text(prompt)
+
+    closer = getattr(client, "close", None)
+    if callable(closer):
+        _call.close = closer  # type: ignore[attr-defined]
+    return _call
 
 
 def _rename(args: argparse.Namespace, db: ProgressDB) -> int:

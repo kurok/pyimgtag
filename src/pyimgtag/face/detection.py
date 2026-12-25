@@ -6,7 +6,7 @@ import contextlib
 import logging
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from pyimgtag._face_dep_check import _ensure_face_dep
 from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic
@@ -49,8 +49,10 @@ def _load_and_resize(image_path: Path, max_dim: int) -> Image.Image:
             path = converted
 
     try:
-        img = Image.open(path)
-        img.load()
+        with Image.open(path) as raw:
+            transposed = ImageOps.exif_transpose(raw) or raw
+            transposed.load()
+            img = transposed.copy()
     finally:
         if converted is not None:
             converted.unlink(missing_ok=True)

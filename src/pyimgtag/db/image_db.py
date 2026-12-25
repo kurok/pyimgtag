@@ -918,19 +918,42 @@ class ImageDB:
         )
         self._conn.commit()
 
+    _DELETE_BATCH_SIZE: int = 500
+    _SATELLITE_DELETE_TABLES: tuple[tuple[str, str], ...] = (
+        ("judge_scores", "file_path"),
+        ("image_embeddings", "file_path"),
+        ("event_members", "file_path"),
+        ("dedup_members", "file_path"),
+        ("faces", "image_path"),
+        ("face_scanned_images", "image_path"),
+    )
+
+    def _delete_satellite_rows(self, paths: list[str]) -> None:
+        """Remove orphaned rows for *paths* from satellite tables inside an active tx."""
+        for start in range(0, len(paths), self._DELETE_BATCH_SIZE):
+            chunk = paths[start : start + self._DELETE_BATCH_SIZE]
+            placeholders = ",".join("?" * len(chunk))
+            for table, col in self._SATELLITE_DELETE_TABLES:
+                self._conn.execute(
+                    f"DELETE FROM {table} WHERE {col} IN ({placeholders})",  # nosec B608
+                    chunk,
+                )
+
     def delete_image(self, file_path: str) -> bool:
-        """Delete a single row from ``processed_images`` by file_path.
+        """Delete a photo from ``processed_images`` and all satellite tables.
 
         Used by the Edit page after successfully removing the photo from
         Apple Photos so a re-scan does not re-process the now-trashed
-        image. Returns True if a row was deleted, False if the path was
-        not present.
+        image and deleted photos never linger in search, events, dedup,
+        faces, or judge views. Returns True if a row was deleted from
+        ``processed_images``, False if the path was not present.
         """
-        cur = self._conn.execute(
-            "DELETE FROM processed_images WHERE file_path = ?",
-            (file_path,),
-        )
-        self._conn.commit()
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM processed_images WHERE file_path = ?",
+                (file_path,),
+            )
+            self._delete_satellite_rows([file_path])
         return cur.rowcount > 0
 
     def iter_image_paths(self, batch_size: int = _DEFAULT_PATH_BATCH_SIZE) -> "Iterator[str]":
@@ -966,22 +989,27 @@ class ImageDB:
             last_path = rows[-1][0]
 
     def delete_image_rows(self, paths: list[str]) -> int:
-        """Bulk-delete rows from ``processed_images`` matching *paths*.
+        """Bulk-delete rows from ``processed_images`` and satellite tables matching *paths*.
 
-        Uses a single ``DELETE … WHERE file_path IN (…)`` statement so the
-        returned ``rowcount`` is accurate without any before/after COUNT(*)
-        queries. Returns the number of rows actually removed (which may be
-        smaller than ``len(paths)`` when some paths were already gone).
+        Chunks deletes in batches of 500 inside a single transaction so large
+        prunes stay well below SQLite's bind-variable limit and never leave
+        orphaned rows in search/events/dedup/faces/judge tables. Returns the
+        number of rows removed from ``processed_images``.
         """
         if not paths:
             return 0
-        placeholders = ",".join("?" * len(paths))
-        cur = self._conn.execute(
-            f"DELETE FROM processed_images WHERE file_path IN ({placeholders})",  # nosec B608
-            paths,
-        )
-        self._conn.commit()
-        return cur.rowcount
+        deleted = 0
+        with self._conn:
+            for start in range(0, len(paths), self._DELETE_BATCH_SIZE):
+                chunk = paths[start : start + self._DELETE_BATCH_SIZE]
+                placeholders = ",".join("?" * len(chunk))
+                cur = self._conn.execute(
+                    f"DELETE FROM processed_images WHERE file_path IN ({placeholders})",  # nosec B608
+                    chunk,
+                )
+                deleted += cur.rowcount
+            self._delete_satellite_rows(paths)
+        return deleted
 
     @staticmethod
     def _image_row_to_dict(row: tuple) -> dict:

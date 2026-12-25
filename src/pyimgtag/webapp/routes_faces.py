@@ -356,66 +356,83 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
             raise HTTPException(status_code=404, detail="Face not found")
 
         image_path = face["image_path"]
-        converted = None
-        try:
-            if is_heic(image_path):
-                # convert_heic_to_jpeg with no output_dir hands us a JPEG inside
-                # a fresh temp dir that *we* own — clean it up after decoding.
-                converted = convert_heic_to_jpeg(image_path)
-                image_path = str(converted)
-            img = Image.open(image_path).convert("RGB")
-        except Exception as exc:  # noqa: BLE001 — PIL/HEIC decode can fail many ways
-            # Strip CR/LF from the request-influenced values so they cannot
-            # forge extra log lines (CodeQL py/log-injection).
-            logger.warning(
-                "face preview: could not read image %s for face %s: %s",
-                str(image_path).replace("\n", " ").replace("\r", " "),
-                str(face_id).replace("\n", " ").replace("\r", " "),
-                str(exc).replace("\n", " ").replace("\r", " "),
-            )
-            raise HTTPException(status_code=404, detail="Image not readable") from exc
-        finally:
-            if converted is not None:
-                converted.unlink(missing_ok=True)
-                with contextlib.suppress(OSError):
-                    converted.parent.rmdir()  # removes the owned mkdtemp dir only when empty
 
-        # Scale bbox from detection space (max_dim=1280) to full-image coords.
-        # face.detection resizes images to 1280px on the long side before detecting,
-        # so all stored bbox values are in that coordinate space.
-        detect_max = 1280
-        iw, ih = img.size
-        if max(iw, ih) > detect_max:
-            det_scale = detect_max / max(iw, ih)
-            rw = int(iw * det_scale)
-            inv = iw / rw
-            bx = round(face["bbox_x"] * inv)
-            by = round(face["bbox_y"] * inv)
-            bw = round(face["bbox_w"] * inv)
-            bh = round(face["bbox_h"] * inv)
-        else:
-            bx = face["bbox_x"]
-            by = face["bbox_y"]
-            bw = face["bbox_w"]
-            bh = face["bbox_h"]
+        def _render_preview() -> bytes | None:
+            from pyimgtag.heic_converter import sips_available
 
-        draw = ImageDraw.Draw(img)
-        lw = max(2, round(max(bw, bh) / 30))
-        draw.rectangle([bx, by, bx + bw, by + bh], outline="red", width=lw)
+            with contextlib.suppress(ImportError):
+                import pillow_heif
 
-        # Crop to the face region with generous padding so the preview is an
-        # enlarged face image rather than a tiny red box on a full photo.
-        pad = int(max(bw, bh) * 0.8)
-        left = max(0, bx - pad)
-        top = max(0, by - pad)
-        right = min(iw, bx + bw + pad)
-        bottom = min(ih, by + bh + pad)
-        cropped = img.crop((left, top, right, bottom))
-        cropped.thumbnail((400, 400), Image.Resampling.LANCZOS)
+                pillow_heif.register_heif_opener()  # pragma: no cover
 
-        buf = BytesIO()
-        cropped.save(buf, format="JPEG", quality=85)
-        return Response(content=buf.getvalue(), media_type="image/jpeg")
+            local_path = image_path
+            converted = None
+            try:
+                if is_heic(local_path) and sips_available():
+                    # convert_heic_to_jpeg with no output_dir hands us a JPEG inside
+                    # a fresh temp dir that *we* own — clean it up after decoding.
+                    converted = convert_heic_to_jpeg(local_path)
+                    local_path = str(converted)
+                from PIL import ImageOps
+
+                with Image.open(local_path) as raw_img:
+                    transposed = ImageOps.exif_transpose(raw_img) or raw_img
+                    img = transposed.convert("RGB")
+            except Exception as exc:  # noqa: BLE001 — PIL/HEIC decode can fail many ways
+                # Strip CR/LF from the request-influenced values so they cannot
+                # forge extra log lines (CodeQL py/log-injection).
+                logger.warning(
+                    "face preview: could not read image %s for face %s: %s",
+                    str(local_path).replace("\n", " ").replace("\r", " "),
+                    str(face_id).replace("\n", " ").replace("\r", " "),
+                    str(exc).replace("\n", " ").replace("\r", " "),
+                )
+                return None
+            finally:
+                if converted is not None:
+                    converted.unlink(missing_ok=True)
+                    with contextlib.suppress(OSError):
+                        converted.parent.rmdir()  # removes owned mkdtemp dir only when empty
+
+            # Scale bbox from detection space (max_dim=1280) to full-image coords.
+            detect_max = 1280
+            iw, ih = img.size
+            if max(iw, ih) > detect_max:
+                det_scale = detect_max / max(iw, ih)
+                rw = max(1, int(iw * det_scale))
+                inv = iw / rw
+                bx = round(face["bbox_x"] * inv)
+                by = round(face["bbox_y"] * inv)
+                bw = round(face["bbox_w"] * inv)
+                bh = round(face["bbox_h"] * inv)
+            else:
+                bx = face["bbox_x"]
+                by = face["bbox_y"]
+                bw = face["bbox_w"]
+                bh = face["bbox_h"]
+
+            draw = ImageDraw.Draw(img)
+            lw = max(2, round(max(bw, bh) / 30))
+            draw.rectangle([bx, by, bx + bw, by + bh], outline="red", width=lw)
+
+            pad = int(max(bw, bh) * 0.8)
+            left = max(0, bx - pad)
+            top = max(0, by - pad)
+            right = min(iw, bx + bw + pad)
+            bottom = min(ih, by + bh + pad)
+            if right <= left or bottom <= top:
+                return None
+            cropped = img.crop((left, top, right, bottom))
+            cropped.thumbnail((400, 400), Image.Resampling.LANCZOS)
+
+            buf = BytesIO()
+            cropped.save(buf, format="JPEG", quality=85)
+            return buf.getvalue()
+
+        jpeg = await asyncio.to_thread(_render_preview)
+        if jpeg is None:
+            raise HTTPException(status_code=404, detail="Image not readable")
+        return Response(content=jpeg, media_type="image/jpeg")
 
     async def update_label(person_id: int, body: _LabelBody = Body(...)) -> dict:
         db.update_person_label(person_id, body.label)

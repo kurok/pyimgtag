@@ -441,10 +441,11 @@ async function removeTag(img, tag, container) {
   const prev = (img.tags || []).slice();
   img.tags = prev.filter(t => t !== tag);
   try {
-    await apiFetch('{{ api_base }}/api/images/tags', {
+    const updated = await apiFetch('{{ api_base }}/api/images/tags', {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({file_path: img.file_path, tags: img.tags}),
     });
+    if (updated && Array.isArray(updated.tags)) img.tags = updated.tags;
   } catch (err) {
     img.tags = prev;
     alert('Failed to remove tag: ' + err.message);
@@ -456,10 +457,11 @@ async function addTag(img, tag, container) {
   const prev = (img.tags || []).slice();
   img.tags = [...new Set([...prev, tag])];
   try {
-    await apiFetch('{{ api_base }}/api/images/tags', {
+    const updated = await apiFetch('{{ api_base }}/api/images/tags', {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({file_path: img.file_path, tags: img.tags}),
     });
+    if (updated && Array.isArray(updated.tags)) img.tags = updated.tags;
   } catch (err) {
     img.tags = prev;
     alert('Failed to add tag: ' + err.message);

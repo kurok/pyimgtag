@@ -325,12 +325,17 @@ async function pollStatus() {
     ev.appendChild(li);
   }
   if (d.state === 'done' || d.state === 'error') {
+    const wasPolling = _polling;
     if (_pollHandle) { clearInterval(_pollHandle); _pollHandle = null; }
     _polling = false;
     document.getElementById('finalSummary').textContent =
-      'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed.';
-    loadMarked();
-    loadDrift();
+      d.state === 'error'
+        ? 'Failed: ' + (d.last_error || 'unknown error')
+        : 'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed.';
+    if (wasPolling) {
+      loadMarked();
+      loadDrift();
+    }
   }
 }
 

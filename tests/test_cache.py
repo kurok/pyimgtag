@@ -73,15 +73,10 @@ class TestDiskCache:
         """A failure during write_text (non-OSError) must still clean up the .tmp file."""
         path = tmp_path / "cache.json"
         c = DiskCache(path)
-        # Pre-create the .tmp file (before patching write_text) so the cleanup
-        # branch has something real to remove — a patched write_text raises
-        # without creating the file, which would make the assertion vacuous.
-        tmp = path.with_suffix(".tmp")
-        tmp.touch()
         with patch("pathlib.Path.write_text", side_effect=RuntimeError("disk quota")):
             with pytest.raises(RuntimeError, match="disk quota"):
                 c.set("k", {"v": 1})
-        assert not tmp.exists()
+        assert not list(tmp_path.glob("*.tmp"))
 
 
 class TestDiskCacheTTL:

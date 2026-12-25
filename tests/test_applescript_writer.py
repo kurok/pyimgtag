@@ -1382,12 +1382,12 @@ class TestBuildMembershipApplescript:
 
         script = _build_membership_applescript()
         assert 'tell application "Photos"' in script
-        assert "get media items" in script
+        assert "id of every media item" in script
+        assert "filename of every media item" in script
         # id and filename joined by a tab (ASCII 9), lines by lf (ASCII 10)
         assert "ASCII character 9" in script
         assert "ASCII character 10" in script
-        assert "id of p" in script
-        assert "filename of p" in script
+        assert "text item delimiters" in script
         # per-item try block keeps a single bad photo from killing traversal
         assert "try" in script
         assert "return out" in script

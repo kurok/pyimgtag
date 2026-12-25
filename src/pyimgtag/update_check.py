@@ -10,6 +10,7 @@ invocation or page refresh.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
 
@@ -17,7 +18,9 @@ logger = logging.getLogger(__name__)
 
 _PYPI_URL = "https://pypi.org/pypi/pyimgtag/json"
 _CACHE_TTL_SECONDS = 3600.0
-_CACHE: dict[str, Any] = {"at": 0.0, "value": None}
+_ERROR_CACHE_TTL_SECONDS = 300.0
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[str, Any] = {"at": 0.0, "value": None, "failed_at": 0.0}
 
 
 def _parse_version(s: str) -> tuple[int, ...]:
@@ -71,19 +74,33 @@ def _fetch_latest_pypi(timeout: float = 3.0) -> str | None:
 
 
 def latest_pypi_version(now: float | None = None) -> str | None:
-    """Return the latest version, hitting PyPI at most once per hour."""
+    """Return the latest version, hitting PyPI at most once per hour.
+
+    Failed lookups (e.g. offline hosts) are negative-cached for 5 minutes so
+    repeated callers do not block for 3s on every request.
+    """
     if now is None:
         now = time.monotonic()
-    if _CACHE["value"] is not None and (now - _CACHE["at"]) < _CACHE_TTL_SECONDS:
-        return _CACHE["value"]  # type: ignore[return-value]
+    with _CACHE_LOCK:
+        if _CACHE["value"] is not None and (now - _CACHE["at"]) < _CACHE_TTL_SECONDS:
+            return _CACHE["value"]  # type: ignore[return-value]
+        failed_at = _CACHE.get("failed_at", 0.0)
+        if failed_at > 0.0 and 0.0 <= (now - failed_at) < _ERROR_CACHE_TTL_SECONDS:
+            return None
     fresh = _fetch_latest_pypi()
-    if fresh is not None:
-        _CACHE["value"] = fresh
-        _CACHE["at"] = now
+    with _CACHE_LOCK:
+        if fresh is not None:
+            _CACHE["value"] = fresh
+            _CACHE["at"] = now
+            _CACHE["failed_at"] = 0.0
+        else:
+            _CACHE["failed_at"] = now
     return fresh
 
 
 def reset_cache() -> None:
     """Drop the cached PyPI version so the next lookup re-fetches."""
-    _CACHE["value"] = None
-    _CACHE["at"] = 0.0
+    with _CACHE_LOCK:
+        _CACHE["value"] = None
+        _CACHE["at"] = 0.0
+        _CACHE["failed_at"] = 0.0

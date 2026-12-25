@@ -37,10 +37,11 @@ class EventsDB:
     # --- reads -------------------------------------------------------------
 
     def list_events(self, limit: int | None = None) -> list[dict]:
-        """Every event, newest first, with its photo count and place."""
+        """Every event, newest first, with its photo count, place, and cover path."""
         sql = """
             SELECT e.id, e.name, e.named_by, e.started_at, e.ended_at, e.place,
-                   e.trip_id, COUNT(m.file_path) AS photo_count
+                   e.trip_id, COUNT(m.file_path) AS photo_count,
+                   MIN(m.file_path) AS cover
               FROM events e
               LEFT JOIN event_members m ON m.event_id = e.id
              GROUP BY e.id
@@ -50,10 +51,13 @@ class EventsDB:
             sql += f" LIMIT {int(limit)}"  # nosec B608 — int-cast, not interpolated input
         # The shared connection returns plain tuples (no row_factory is set on
         # it), so rows are mapped by position rather than by dict(row).
-        return [self._row_to_event(row, photo_count=row[7]) for row in self._conn.execute(sql)]
+        return [
+            self._row_to_event(row, photo_count=row[7], cover=row[8])
+            for row in self._conn.execute(sql)
+        ]
 
     @staticmethod
-    def _row_to_event(row: tuple, photo_count: int | None = None) -> dict:
+    def _row_to_event(row: tuple, photo_count: int | None = None, cover: str | None = None) -> dict:
         """Map an ``events`` row (in column order) to a dict."""
         event = {
             "id": int(row[0]),
@@ -66,6 +70,7 @@ class EventsDB:
         }
         if photo_count is not None:
             event["photo_count"] = int(photo_count)
+            event["cover"] = cover
         return event
 
     def get_event(self, event_id: int) -> dict | None:
@@ -170,34 +175,34 @@ class EventsDB:
         claimed: set[int] = set()
         created = updated = 0
 
-        for cluster in clusters:
-            members = set(cluster["members"])
-            best_id, best_score = None, 0.0
-            for event_id, paths in stored.items():
-                if event_id in claimed or not paths:
-                    continue
-                # Overlap measured against the stored side: adding twenty
-                # photos to a five-photo event should still be the same event.
-                score = len(members & paths) / len(paths)
-                if score > best_score:
-                    best_id, best_score = event_id, score
+        with self._conn:
+            for cluster in clusters:
+                members = set(cluster["members"])
+                best_id, best_score = None, 0.0
+                for event_id, paths in stored.items():
+                    if event_id in claimed or not paths:
+                        continue
+                    # Overlap measured against the stored side: adding twenty
+                    # photos to a five-photo event should still be the same event.
+                    score = len(members & paths) / len(paths)
+                    if score > best_score:
+                        best_id, best_score = event_id, score
 
-            if best_id is not None and best_score >= _OVERLAP_THRESHOLD:
-                claimed.add(best_id)
-                self._update_event(best_id, cluster)
-                updated += 1
-            else:
-                self._insert_event(cluster)
-                created += 1
+                if best_id is not None and best_score >= _OVERLAP_THRESHOLD:
+                    claimed.add(best_id)
+                    self._update_event(best_id, cluster)
+                    updated += 1
+                else:
+                    self._insert_event(cluster)
+                    created += 1
 
-        removed = 0
-        for event_id in stored:
-            if event_id not in claimed:
-                self._conn.execute("DELETE FROM event_members WHERE event_id = ?", (event_id,))
-                self._conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
-                removed += 1
+            removed = 0
+            for event_id in stored:
+                if event_id not in claimed:
+                    self._conn.execute("DELETE FROM event_members WHERE event_id = ?", (event_id,))
+                    self._conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+                    removed += 1
 
-        self._conn.commit()
         return {"created": created, "updated": updated, "removed": removed}
 
     def _insert_event(self, cluster: dict) -> int:

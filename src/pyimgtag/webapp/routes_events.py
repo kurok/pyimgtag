@@ -214,11 +214,6 @@ def build_events_router(db: ProgressDB, api_base: str = "") -> Any:
     async def list_events() -> dict:
         """Every event with a cover photo for the card grid."""
         events = db.list_events()
-        for event in events:
-            members = sorted(db.event_paths(event["id"]))
-            # First photo by path: stable between loads, which matters more
-            # for a cover than picking the "best" one would.
-            event["cover"] = members[0] if members else None
         return {"events": events, "stats": db.event_stats()}
 
     @router.get("/api/events/{event_id}")

@@ -261,7 +261,7 @@ def _table(title: str, rows: list[dict], label_key: str = "value") -> str:
 
 
 def _histogram(hist: dict[str, int]) -> str:
-    top = max(hist.values()) or 1
+    top = max(hist.values(), default=0) or 1
     bars = "".join(
         f"<div style='height:{100 * v / top:.0f}%'><b>{v}</b><span>{_e(k)}</span></div>"
         for k, v in hist.items()

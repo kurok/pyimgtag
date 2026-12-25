@@ -202,6 +202,7 @@ def build_server(
     _register_read_tools(server, db, image_cls, Path(model_dir) if model_dir else None)
     if enable_writes:
         _register_write_tools(server, db, root)
+    server._pyimgtag_db = db  # type: ignore[attr-defined]
     return server
 
 
@@ -585,7 +586,14 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
                 "error": "no export root configured",
                 "hint": "Start the server with 'pyimgtag mcp --export-root DIR' to allow exports.",
             }
-        dest = (export_root / dest_subdir).resolve() if dest_subdir else export_root
+        try:
+            dest = (export_root / dest_subdir).resolve() if dest_subdir else export_root
+        except (OSError, ValueError) as exc:
+            return {
+                "error": "invalid destination",
+                "dest_subdir": dest_subdir,
+                "detail": str(exc),
+            }
         if not dest.is_relative_to(export_root):
             return {
                 "error": "destination outside export root",
@@ -594,7 +602,14 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
             }
         exported: list[dict] = []
         errors: list[dict] = []
-        dest.mkdir(parents=True, exist_ok=True)
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return {
+                "error": "could not create destination",
+                "dest": str(dest),
+                "detail": str(exc),
+            }
         for path in paths:
             known = db.get_known_file_path(path)
             if known is None:
@@ -651,7 +666,12 @@ def serve_stdio(
     server = build_server(
         db_path, enable_writes=enable_writes, export_root=export_root, model_dir=model_dir
     )
-    anyio.run(_serve_stdio_until_answered, server)
+    try:
+        anyio.run(_serve_stdio_until_answered, server)
+    finally:
+        db = getattr(server, "_pyimgtag_db", None)
+        if db is not None:
+            db.close()
 
 
 #: After stdin closes, how long the server keeps going to answer the requests
@@ -690,8 +710,12 @@ async def _serve_stdio_until_answered(server: MCPServer) -> None:
     drained = {"event": anyio.Event()}
 
     def _settle(request_id: object) -> None:
-        key = coerce_request_id(request_id)  # type: ignore[arg-type]
-        if pending[key] > 1:
+        try:
+            key = coerce_request_id(request_id)  # type: ignore[arg-type]
+            count = pending[key]
+        except TypeError:
+            return
+        if count > 1:
             pending[key] -= 1
         else:
             pending.pop(key, None)
@@ -727,16 +751,17 @@ async def _serve_stdio_until_answered(server: MCPServer) -> None:
 
         async def pump_out() -> None:
             # Closing wire_out when the server is done ends the transport's
-            # writer, as the SDK's own run does.
+            # writer, as the SDK's own run does. Settle AFTER sending so EOF
+            # draining never closes wire_out before the last reply flushes.
             async with from_server, wire_out:
                 async for item in from_server:
+                    await wire_out.send(item)
                     message = getattr(item, "message", None)
                     if (
                         isinstance(message, JSONRPCResponse | JSONRPCError)
                         and message.id is not None
                     ):
                         _settle(message.id)
-                    await wire_out.send(item)
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(pump_in)

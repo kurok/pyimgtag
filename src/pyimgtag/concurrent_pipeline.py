@@ -161,6 +161,7 @@ def run_pipeline(
     session: Any = None,
     on_interrupt: Callable[[], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    remaining_budget: Callable[[], int] | None = None,
     describe: Callable[[T], str] | None = None,
 ) -> bool:
     """Run ``prepare`` over ``items`` concurrently, ``finalize`` them in order.
@@ -213,9 +214,21 @@ def run_pipeline(
     try:
         try:
             while True:
-                while not exhausted and len(pending) < max_pending:
+                while not exhausted:
                     if should_stop is not None and should_stop():
                         exhausted = True
+                        break
+                    in_flight = len(pending) + sum(
+                        1 for v in buffer.values() if v is not _SKIPPED and v is not None
+                    )
+                    cap = max_pending
+                    if remaining_budget is not None:
+                        budget = remaining_budget()
+                        if budget <= 0:
+                            exhausted = True
+                            break
+                        cap = min(cap, budget)
+                    if in_flight >= cap:
                         break
                     if session is not None:
                         session.wait_if_paused()

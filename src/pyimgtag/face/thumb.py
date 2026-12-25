@@ -8,7 +8,7 @@ import io
 import logging
 import math
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,8 @@ def face_thumbnail_b64(
                 converted = convert_heic_to_jpeg(image_path)
                 src_path = str(converted)
 
-        with Image.open(src_path) as src:
+        with Image.open(src_path) as raw_src:
+            src = ImageOps.exif_transpose(raw_src) or raw_src
             iw, ih = src.size
 
             # bbox coords are in detection space (max_dim=1280); scale to full image.
