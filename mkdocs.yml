@@ -36,7 +36,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Platform Setup: platform-setup.md
-  - Windows 16 GB CPU Models: windows-cpu-models.md
+  - 16 GB RAM Model Guide: low-ram-models.md
   - Interop Verification: interop-verification.md
   - Changelog: changelog.md
   - Contributing: contributing.md

@@ -16,6 +16,12 @@ brew install ollama exiftool
 ollama pull gemma4:e4b
 ```
 
+> **16 GB RAM Mac (≤ 12 GB budget)?** The default `gemma4:e4b` (~9.6 GB on disk)
+> is tight on 16 GB machines (shared unified memory on Apple Silicon, or CPU
+> RAM on Intel). Pull a lighter vision model such as `gemma3:4b` or
+> `qwen3-vl:4b` and cap Ollama's memory — see the
+> [16 GB RAM Model Guide (Linux, Windows, macOS)](low-ram-models.md).
+
 ### Installation
 
 ```bash
@@ -149,6 +155,11 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull gemma4:e4b
 ```
 
+> **16 GB RAM CPU-only Linux (≤ 12 GB budget)?** The default `gemma4:e4b`
+> (~9.6 GB on disk) is too tight for 16 GB CPU inference. Pull a lighter vision
+> model such as `gemma3:4b` or `qwen3-vl:4b` and configure systemd limits — see
+> the [16 GB RAM Model Guide (Linux, Windows, macOS)](low-ram-models.md).
+
 ### Installation
 
 ```bash
@@ -238,7 +249,7 @@ pyimgtag run --input-dir ~/Pictures/export --output-json results.json
     > `gemma4:e4b` (~9.6 GB on disk) is too tight for CPU-only 16 GB Windows
     > machines. Pull a lighter vision model such as `gemma3:4b` or `qwen3-vl:4b`
     > and cap Ollama's memory usage — see the
-    > [Windows CPU Model Guide (16 GB RAM)](windows-cpu-models.md).
+    > [16 GB RAM Model Guide (Linux, Windows, macOS)](low-ram-models.md).
 
 - exiftool — choose one method:
     - **Chocolatey:** `choco install exiftool`

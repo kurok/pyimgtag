@@ -169,6 +169,7 @@ brew install exiftool
 # Prerequisites
 brew install ollama exiftool
 ollama pull gemma4:e4b
+# On a 16 GB RAM Mac (<= 12 GB budget), use gemma3:4b instead — see docs/low-ram-models.md
 
 # Install
 pip install "pyimgtag[all]"   # pillow-heif, photoscript, osxphotos, rawpy, face-recognition, fastapi, uvicorn, Vision OCR, MCP server
@@ -234,6 +235,7 @@ sudo pacman -S perl-image-exiftool python
 # Install Ollama
 curl -fsSL https://ollama.com/install.sh | sh
 ollama pull gemma4:e4b
+# On a 16 GB RAM CPU-only Linux PC (<= 12 GB budget), use gemma3:4b instead — see docs/low-ram-models.md
 
 # Install pyimgtag
 pip install "pyimgtag[heic]"   # includes pillow-heif for HEIC
@@ -277,7 +279,7 @@ winget install OliverBetz.ExifTool
 
 ollama pull gemma4:e4b
 # On a 16 GB RAM CPU-only Windows PC (<= 12 GB budget for Ollama + pyimgtag),
-# use a smaller vision model such as gemma3:4b instead — see docs/windows-cpu-models.md
+# use a smaller vision model such as gemma3:4b instead — see docs/low-ram-models.md
 
 # Install pyimgtag
 pip install "pyimgtag[heic]"
@@ -303,7 +305,7 @@ pyimgtag judge --input-dir C:\Users\Me\Pictures\exported --min-score 7
 pyimgtag status
 ```
 
-**Note:** On Windows, use `\` path separators or quote paths with spaces: `"C:\My Photos"`. For CPU-only Windows machines with **16 GB total RAM** (keeping Ollama + pyimgtag ≤ 12 GB), see [docs/windows-cpu-models.md](docs/windows-cpu-models.md) for recommended vision models, Ollama memory-cap environment variables, and CPU-safe flags.
+**Note:** On Windows, use `\` path separators or quote paths with spaces: `"C:\My Photos"`. For **16 GB total RAM** systems on **Linux, Windows, or macOS** (keeping Ollama + pyimgtag ≤ 12 GB), see [docs/low-ram-models.md](docs/low-ram-models.md) for recommended vision models, Ollama memory-cap environment variables, and CPU-safe flags.
 
 #### Checking what `--write-exif` wrote (Windows, non-ASCII paths)
 
