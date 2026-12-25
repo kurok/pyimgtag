@@ -20,7 +20,8 @@ The web action is deliberately narrower than the CLI:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
@@ -80,16 +81,16 @@ def _validate_move_to(move_to: str) -> str | None:
     """Validate a quarantine directory path from the web UI.
 
     Rejects empty strings, relative paths, and filesystem roots (e.g. ``/`` or
-    ``C:\\``) so a bad input cannot scatter quarantined files across cwd or
-    overwrite originals in place.
+    ``C:\\``) using lexical checks so a bad input cannot scatter quarantined
+    files across cwd or overwrite originals in place.
     """
     if not move_to:
         return "move_to_required"
-    expanded = Path(move_to).expanduser()
-    if not expanded.is_absolute():
+    expanded = os.path.expanduser(move_to)
+    if not os.path.isabs(expanded):
         return "move_to_must_be_absolute"
-    resolved = expanded.resolve()
-    if resolved == resolved.parent:
+    pure = PurePath(os.path.normpath(expanded))
+    if pure == pure.parent:
         return "move_to_cannot_be_root"
     return None
 
@@ -120,7 +121,9 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             acted = True
             continue
         dest = free_destination(quarantine_destination(path, move_to))
-        if Path(move_to).expanduser().resolve() == Path(path).resolve().parent:
+        dest_parent = PurePath(os.path.normpath(os.path.expanduser(move_to)))
+        src_parent = PurePath(os.path.normpath(path)).parent
+        if dest_parent == src_parent:
             errors.append(
                 f"{Path(path).name}: quarantine folder must differ from the photo's directory"
             )
@@ -257,13 +260,15 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
     async def apply(body: _ApplyBody = Body(...)) -> Any:
         """Move the losing copies of the selected groups into a quarantine dir."""
         move_to = (body.move_to or "").strip()
-        move_err = _validate_move_to(move_to)
-        if move_err is not None:
-            return JSONResponse(status_code=400, content={"ok": False, "error": move_err})
+        if not move_to:
+            return JSONResponse(status_code=400, content={"ok": False, "error": "move_to_required"})
         if not body.group_ids:
             return JSONResponse(
                 status_code=400, content={"ok": False, "error": "no_groups_selected"}
             )
+        move_err = _validate_move_to(move_to)
+        if move_err is not None:
+            return JSONResponse(status_code=400, content={"ok": False, "error": move_err})
 
         def _run() -> dict:
             with mutation_lock:

@@ -358,8 +358,6 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         image_path = face["image_path"]
 
         def _render_preview() -> bytes | None:
-            from pyimgtag.heic_converter import sips_available
-
             with contextlib.suppress(ImportError):
                 import pillow_heif
 
@@ -368,11 +366,14 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
             local_path = image_path
             converted = None
             try:
-                if is_heic(local_path) and sips_available():
+                if is_heic(local_path):
                     # convert_heic_to_jpeg with no output_dir hands us a JPEG inside
                     # a fresh temp dir that *we* own — clean it up after decoding.
-                    converted = convert_heic_to_jpeg(local_path)
-                    local_path = str(converted)
+                    # On non-macOS hosts without sips, RuntimeError falls through to
+                    # Pillow + pillow_heif.
+                    with contextlib.suppress(RuntimeError):
+                        converted = convert_heic_to_jpeg(local_path)
+                        local_path = str(converted)
                 from PIL import ImageOps
 
                 with Image.open(local_path) as raw_img:

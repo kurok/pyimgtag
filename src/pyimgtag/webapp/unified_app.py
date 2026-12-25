@@ -101,10 +101,8 @@ def create_unified_app(
 
     @asynccontextmanager
     async def _lifespan(_app: Any):
-        try:
+        with db:
             yield
-        finally:
-            db.close()
 
     app = FastAPI(
         title="pyimgtag",
