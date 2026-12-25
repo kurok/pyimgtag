@@ -286,16 +286,16 @@ def test_judge_db_sorts_untagged_photos_deterministically(tmp_path):
 
 
 def test_search_db_limit_zero_and_mixed_dimensions(tmp_path):
-    from pathlib import Path
-
     import numpy as np
 
+    a = tmp_path / "a.jpg"
+    b = tmp_path / "b.jpg"
     with ProgressDB(db_path=tmp_path / "test.db") as db:
-        db.upsert_embedding(Path("/a.jpg"), "m2", np.array([1.0, 0.0], dtype=np.float32))
-        db.upsert_embedding(Path("/b.jpg"), "m3", np.array([1.0, 0.0, 0.0], dtype=np.float32))
+        db.upsert_embedding(a, "m2", np.array([1.0, 0.0], dtype=np.float32))
+        db.upsert_embedding(b, "m3", np.array([1.0, 0.0, 0.0], dtype=np.float32))
         assert db.search_similar(np.array([1.0, 0.0], dtype=np.float32), limit=0) == []
         hits = db.search_similar(np.array([1.0, 0.0], dtype=np.float32), limit=5)
-        assert [p for p, _ in hits] == ["/a.jpg"]
+        assert [p for p, _ in hits] == [str(a)]
 
 
 def test_events_do_not_merge_distant_cities_across_gpsless_photo():
