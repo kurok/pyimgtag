@@ -36,6 +36,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Platform Setup: platform-setup.md
+  - 16 GB RAM Model Guide: low-ram-models.md
   - Interop Verification: interop-verification.md
   - Changelog: changelog.md
   - Contributing: contributing.md
