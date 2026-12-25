@@ -60,6 +60,9 @@
     .img-judge.judge-high{background:rgba(34,139,34,.85)}
     .img-judge.judge-mid{background:rgba(255,159,10,.85)}
     .img-judge.judge-low{background:rgba(255,59,48,.85)}
+    .img-video-badge{position:absolute;bottom:8px;left:8px;font-size:10px;font-weight:700;
+                     padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.68);
+                     color:#fff;letter-spacing:.4px;pointer-events:none}
   </style>
 </head>
 <body>
@@ -236,26 +239,30 @@ function openLightbox(path) {
   const img = document.getElementById('lightboxImg');
   const video = document.getElementById('lightboxVideo');
   const lower = String(path).toLowerCase();
+  const simLink = document.getElementById('lightboxSimilar');
   if (_VIDEO_SUFFIXES.some((s) => lower.endsWith(s))) {
     // The video endpoint answers range requests, which is what lets a clip
     // start playing before it has all downloaded.
+    lb.setAttribute('aria-label', 'Video viewer');
     img.style.display = 'none';
     img.removeAttribute('src');
     video.style.display = 'block';
     video.src = '{{ api_base }}/video?path=' + encodeURIComponent(path);
-    document.getElementById('lightboxSimilar').href =
-      '/search?similar_to=' + encodeURIComponent(path);
+    if (simLink) simLink.style.display = 'none';
     lb.classList.add('open');
     _lightboxOpened();
     return;
   }
+  lb.setAttribute('aria-label', 'Photo viewer');
   video.style.display = 'none';
   video.removeAttribute('src');
   img.style.display = 'block';
   img.src = '{{ api_base }}/original?path=' + encodeURIComponent(path);
   // /review cannot rank anything itself; the Search page owns the index.
-  document.getElementById('lightboxSimilar').href =
-    '/search?similar_to=' + encodeURIComponent(path);
+  if (simLink) {
+    simLink.style.display = '';
+    simLink.href = '/search?similar_to=' + encodeURIComponent(path);
+  }
   lb.classList.add('open');
   _lightboxOpened();
 }
@@ -317,6 +324,12 @@ function renderGrid(items) {
       if (thumbEl.parentNode) thumbEl.parentNode.replaceChild(ph, thumbEl);
     };
     thumbWrap.appendChild(thumbEl);
+    if (img.media_type === 'video' || _VIDEO_SUFFIXES.some((s) => String(img.file_path || '').toLowerCase().endsWith(s))) {
+      const vbadge = document.createElement('span');
+      vbadge.className = 'img-video-badge';
+      vbadge.textContent = '\u25b6 VIDEO';
+      thumbWrap.appendChild(vbadge);
+    }
     if (img.cleanup_class === 'delete' || img.cleanup_class === 'review') {
       const badge = document.createElement('span');
       badge.className = 'img-badge ' +
@@ -441,10 +454,11 @@ async function removeTag(img, tag, container) {
   const prev = (img.tags || []).slice();
   img.tags = prev.filter(t => t !== tag);
   try {
-    await apiFetch('{{ api_base }}/api/images/tags', {
+    const updated = await apiFetch('{{ api_base }}/api/images/tags', {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({file_path: img.file_path, tags: img.tags}),
     });
+    if (updated && Array.isArray(updated.tags)) img.tags = updated.tags;
   } catch (err) {
     img.tags = prev;
     alert('Failed to remove tag: ' + err.message);
@@ -456,10 +470,11 @@ async function addTag(img, tag, container) {
   const prev = (img.tags || []).slice();
   img.tags = [...new Set([...prev, tag])];
   try {
-    await apiFetch('{{ api_base }}/api/images/tags', {
+    const updated = await apiFetch('{{ api_base }}/api/images/tags', {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({file_path: img.file_path, tags: img.tags}),
     });
+    if (updated && Array.isArray(updated.tags)) img.tags = updated.tags;
   } catch (err) {
     img.tags = prev;
     alert('Failed to add tag: ' + err.message);

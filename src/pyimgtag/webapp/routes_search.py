@@ -247,17 +247,22 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
             "fastapi is required for the search UI. Install with: pip install 'pyimgtag[review]'"
         ) from exc
 
+    import asyncio
+    import threading
+
     router = APIRouter()
     # One embedder for the process: loading the text tower costs ~64 MB, and
     # reloading it per keystroke-driven request would dominate the search.
     cached: dict[str, Any] = {}
+    embedder_lock = threading.Lock()
 
     def _embedder() -> Any:
-        if "embedder" not in cached:
-            from pyimgtag.search.embedder import load_embedder
+        with embedder_lock:
+            if "embedder" not in cached:
+                from pyimgtag.search.embedder import load_embedder
 
-            cached["embedder"] = load_embedder(progress=False)
-        return cached["embedder"]
+                cached["embedder"] = load_embedder(progress=False)
+            return cached["embedder"]
 
     @router.get("/", response_class=HTMLResponse)
     async def index() -> str:
@@ -283,13 +288,16 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
         """
         from pyimgtag.filters import parse_year
 
-        if bool(q) == bool(similar_to):
+        q_clean = q.strip() if q is not None else None
+        if q is not None and not q_clean:
+            raise HTTPException(status_code=400, detail="q must not be blank")
+        if bool(q_clean) == bool(similar_to):
             raise HTTPException(
                 status_code=400,
                 detail="pass either q or similar_to, not both and not neither",
             )
 
-        stats = db.embedding_stats()
+        stats = await asyncio.to_thread(db.embedding_stats)
         if not stats["count"]:
             # Not an error: a library that has never been indexed is a normal
             # state, and the page should say what to do about it.
@@ -307,7 +315,7 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
         if similar_to:
             # The fast path: an indexed photo already has its vector, so
             # "More like this" costs one row read and never loads a model.
-            stored = db.get_embedding(similar_to)
+            stored = await asyncio.to_thread(db.get_embedding, similar_to)
             if stored is None:
                 return {
                     "available": False,
@@ -320,7 +328,7 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
 
         try:
             # Query-by-example needs no model at all when the example is indexed.
-            embedder = None if stored is not None else _embedder()
+            embedder = None if stored is not None else await asyncio.to_thread(_embedder)
         except ImportError:
             logger.warning("Semantic search is unavailable: the [search] extra is missing")
             return {
@@ -352,27 +360,39 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
                     date_prefix = parse_year(year)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
-            rows = db.query_images(
-                tag=tag, city=city, date_prefix=date_prefix, min_judge_score=min_score
+            rows = await asyncio.to_thread(
+                db.query_images,
+                tag=tag,
+                city=city,
+                date_prefix=date_prefix,
+                min_judge_score=min_score,
             )
             allowed = {r["file_path"] for r in rows}
         if person:
-            people = db.paths_for_person_label(person)
+            people = await asyncio.to_thread(db.paths_for_person_label, person)
             allowed = people if allowed is None else (allowed & people)
 
         # One ranking path for both modes; only the vector differs.
-        if stored is not None:
-            vector = stored
-        else:
-            assert embedder is not None  # nosec B101 — guarded by the branch above
-            vector = embedder.embed_text(q or "")
-        hits = db.search_similar(
-            vector,
-            limit=max(1, min(top, 200)),
-            allowed_paths=allowed,
-            min_score=min_similarity,
-            exclude_paths=exclude,
-        )
+        try:
+            if stored is not None:
+                vector = stored
+            else:
+                assert embedder is not None  # nosec B101 — guarded by the branch above
+                vector = await asyncio.to_thread(embedder.embed_text, q_clean or "")
+            hits = await asyncio.to_thread(
+                db.search_similar,
+                vector,
+                limit=max(1, min(top, 200)),
+                allowed_paths=allowed,
+                min_score=min_similarity,
+                exclude_paths=exclude,
+            )
+        except Exception:
+            logger.exception("Semantic search query failed")
+            return {
+                "available": False,
+                "message": "Semantic search failed. See the server log for details.",
+            }
         return {
             "available": True,
             "results": [{"file_path": p, "score": s} for p, s in hits],

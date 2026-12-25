@@ -20,7 +20,8 @@ The web action is deliberately narrower than the CLI:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
@@ -76,6 +77,24 @@ def render_dedup_html(api_base: str = "") -> str:
     )
 
 
+def _validate_move_to(move_to: str) -> str | None:
+    """Validate a quarantine directory path from the web UI.
+
+    Rejects empty strings, relative paths, and filesystem roots (e.g. ``/`` or
+    ``C:\\``) using lexical checks so a bad input cannot scatter quarantined
+    files across cwd or overwrite originals in place.
+    """
+    if not move_to:
+        return "move_to_required"
+    expanded = os.path.expanduser(move_to)
+    if not os.path.isabs(expanded):
+        return "move_to_must_be_absolute"
+    pure = PurePath(os.path.normpath(expanded))
+    if pure == pure.parent:
+        return "move_to_cannot_be_root"
+    return None
+
+
 def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> dict:
     """Move every non-keeper of one group into *move_to*. Returns a small report."""
     moved = 0
@@ -102,6 +121,13 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             acted = True
             continue
         dest = free_destination(quarantine_destination(path, move_to))
+        dest_parent = PurePath(os.path.normpath(os.path.expanduser(move_to)))
+        src_parent = PurePath(os.path.normpath(path)).parent
+        if dest_parent == src_parent:
+            errors.append(
+                f"{Path(path).name}: quarantine folder must differ from the photo's directory"
+            )
+            continue
         # Record before moving, so no file reaches the quarantine unrecorded.
         db.record_dedup_action(group["id"], path, ACTION_MOVE, str(dest))
         try:
@@ -240,6 +266,9 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
             return JSONResponse(
                 status_code=400, content={"ok": False, "error": "no_groups_selected"}
             )
+        move_err = _validate_move_to(move_to)
+        if move_err is not None:
+            return JSONResponse(status_code=400, content={"ok": False, "error": move_err})
 
         def _run() -> dict:
             with mutation_lock:

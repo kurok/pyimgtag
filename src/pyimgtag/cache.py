@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -86,8 +88,12 @@ class DiskCache:
 
     def _save(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{self._path.name}.", suffix=".tmp", dir=self._path.parent
+        )
+        tmp = Path(tmp_name)
         try:
+            os.close(fd)
             tmp.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._path)
         except Exception:

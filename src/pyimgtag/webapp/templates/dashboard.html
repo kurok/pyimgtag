@@ -119,9 +119,14 @@
       hideIdle();
       // `watch` idles between poll cycles while still "running" — label it so
       // the user can tell a live daemon from a batch run.
+      const isTerminal =
+        d.state === 'completed' || d.state === 'interrupted' || d.state === 'failed';
+      const isStopping = Boolean(d.stop_requested) && !isTerminal;
       const isWatching = d.command === 'watch' && (d.state || 'running') === 'running';
-      stateEl.textContent = isWatching ? 'watching' : (d.state || 'running');
-      stateEl.className = 'pill-state ' + (d.state || 'running');
+      stateEl.textContent = isStopping
+        ? 'stopping…'
+        : (isWatching ? 'watching' : (d.state || 'running'));
+      stateEl.className = 'pill-state ' + (isStopping ? 'pausing' : (d.state || 'running'));
       cmdEl.textContent = d.command || '';
       currentEl.innerHTML = '';
       if (d.current_item) {
@@ -137,11 +142,11 @@
         currentEl.textContent = '(no active item)';
       }
       setError(d.last_error || '');
-      pauseBtn.disabled = d.state !== 'running';
+      pauseBtn.disabled = d.state !== 'running' || isStopping;
       // Resuming is also allowed while a pause is still pending — the server
       // cancels a PAUSING state the same way it resumes a PAUSED one.
-      unpauseBtn.disabled = d.state !== 'paused' && d.state !== 'pausing';
-      stopBtn.disabled = d.state === 'completed' || d.state === 'interrupted' || d.state === 'failed';
+      unpauseBtn.disabled = (d.state !== 'paused' && d.state !== 'pausing') || isStopping;
+      stopBtn.disabled = isTerminal || isStopping;
       countersEl.innerHTML = '';
       for (const [k, v] of Object.entries(d.counters || {})) {
         const card = document.createElement('div');

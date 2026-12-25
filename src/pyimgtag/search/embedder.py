@@ -122,7 +122,9 @@ class ClipOnnxEmbedder:
         """Resize-shortest-edge, centre-crop, rescale and normalise, as CLIP expects."""
         import numpy as np
         from PIL import Image as PILImage
+        from PIL import ImageOps
 
+        image = ImageOps.exif_transpose(image) or image
         image = image.convert("RGB")
         width, height = image.size
         scale = _IMAGE_SIZE / min(width, height)

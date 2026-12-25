@@ -222,9 +222,13 @@ def install_service(
         path.write_text(render_launchd_plist(argv, log_path), encoding="utf-8")
         cmd = ["launchctl", "load", "-w", str(path)]
     else:
+        existed = path.exists()
         path.write_text(render_systemd_unit(argv), encoding="utf-8")
         run(["systemctl", "--user", "daemon-reload"])
         cmd = ["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME]
+        if existed and force:
+            run(cmd)
+            cmd = ["systemctl", "--user", "restart", SYSTEMD_UNIT_NAME]
     error = _failure(run(cmd), cmd)
     print(f"Wrote {path}", file=sys.stderr)
     if error:

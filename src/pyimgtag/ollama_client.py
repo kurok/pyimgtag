@@ -17,7 +17,7 @@ import threading
 from typing import Any
 
 import requests
-from PIL import Image
+from PIL import Image, ImageOps
 
 from pyimgtag._http_retry import MAX_ATTEMPTS, RETRY_STATUSES, post_with_retry
 from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
@@ -421,7 +421,8 @@ def prepare_image_b64(file_path: str, max_dim: int) -> str:
 
     try:
         with Image.open(open_path) as raw:
-            converted = raw.convert("RGB")
+            transposed = ImageOps.exif_transpose(raw) or raw
+            converted = transposed.convert("RGB")
             w, h = converted.size
             if max(w, h) > max_dim:
                 ratio = max_dim / max(w, h)

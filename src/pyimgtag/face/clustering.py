@@ -68,13 +68,12 @@ def cluster_faces(
             continue
         clusters.setdefault(int(label), []).append(face_id)
 
-    # Persist: create person rows and assign faces
+    # Persist: create person rows and assign faces in one batch per cluster
     result: dict[int, list[int]] = {}
     for cluster_label in sorted(clusters):
         fids = clusters[cluster_label]
         person_id = db.create_person(label=f"Person {cluster_label + 1}")
-        for fid in fids:
-            db.set_person_id(fid, person_id)
+        db.set_person_id_many(fids, person_id)
         result[person_id] = fids
 
     return result

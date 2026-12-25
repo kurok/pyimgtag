@@ -66,7 +66,7 @@
 </head>
 <body>
 {{ nav }}
-<div class="edit-wrap">
+<main id="main" class="edit-wrap">
   <div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.55">
     ⚠ <strong>This page performs irreversible operations on your Photos library.</strong>
     Actions here cannot be undone from within pyimgtag.
@@ -146,7 +146,7 @@
        id="finalSummary"></p>
     <ul class="events-list" id="eventsList"></ul>
   </div>
-</div>
+</main>
 <script>
 let _markedCount = 0;
 let _driftCount = 0;   // display-only: disk_missing + photos_missing
@@ -325,12 +325,17 @@ async function pollStatus() {
     ev.appendChild(li);
   }
   if (d.state === 'done' || d.state === 'error') {
+    const wasPolling = _polling;
     if (_pollHandle) { clearInterval(_pollHandle); _pollHandle = null; }
     _polling = false;
     document.getElementById('finalSummary').textContent =
-      'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed.';
-    loadMarked();
-    loadDrift();
+      d.state === 'error'
+        ? 'Failed: ' + (d.last_error || 'unknown error')
+        : 'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed.';
+    if (wasPolling) {
+      loadMarked();
+      loadDrift();
+    }
   }
 }
 

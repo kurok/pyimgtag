@@ -88,10 +88,64 @@ def _thumb_via_sips(image_path: str, size: int) -> bytes | None:
         return None
 
 
+def _thumb_via_ffmpeg(video_path: str, size: int) -> bytes | None:
+    """Extract a single frame from a video clip as a JPEG thumbnail via ffmpeg."""
+    import shutil
+    import subprocess  # nosec B404
+    import tempfile
+    from pathlib import Path as _P
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    try:
+        from PIL import Image
+
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+            tmp_path = tf.name
+        try:
+            proc = subprocess.run(  # nosec B603
+                [
+                    ffmpeg,
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    "0.5",
+                    "-i",
+                    video_path,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "4",
+                    "-y",
+                    tmp_path,
+                ],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if (
+                proc.returncode != 0
+                or not _P(tmp_path).exists()
+                or _P(tmp_path).stat().st_size == 0
+            ):
+                return None
+            with Image.open(tmp_path) as img:
+                img.thumbnail((size, size), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                img.convert("RGB").save(buf, format="JPEG", quality=75)
+                return buf.getvalue()
+        finally:
+            _P(tmp_path).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _make_thumbnail(image_path: str, size: int) -> bytes | None:
     """Return cached JPEG thumbnail bytes. Returns None on any failure."""
     try:
-        from PIL import Image, UnidentifiedImageError
+        from PIL import Image, ImageOps, UnidentifiedImageError
     except ImportError:
         return None
 
@@ -108,7 +162,8 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
 
     data: bytes | None = None
     try:
-        with Image.open(image_path) as img:
+        with Image.open(image_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img) or raw_img
             img.thumbnail((size, size), Image.Resampling.LANCZOS)
             img_rgb = img.convert("RGB")
             buf = io.BytesIO()
@@ -121,9 +176,13 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
         # breadcrumb so a systemic decode regression is discoverable in debug logs.
         logger.debug("thumbnail decode failed for %s: %s", image_path, exc)
 
-    # PIL failed (likely HEIC without pillow-heif installed) — try macOS sips.
-    if data is None and image_path.lower().endswith((".heic", ".heif")):
+    # PIL failed (likely HEIC without pillow-heif installed) — try macOS sips,
+    # or extract a keyframe via ffmpeg for video clips.
+    lower_path = image_path.lower()
+    if data is None and lower_path.endswith((".heic", ".heif")):
         data = _thumb_via_sips(image_path, size)
+    elif data is None and lower_path.endswith(tuple(_VIDEO_MIME_BY_SUFFIX)):
+        data = _thumb_via_ffmpeg(image_path, size)
 
     if data is None:
         return None
@@ -157,6 +216,8 @@ def _serve_original(safe_path: str) -> tuple[bytes, str] | None:
         suffix = p.suffix.lower()
         if suffix in _MIME_BY_SUFFIX:
             return p.read_bytes(), _MIME_BY_SUFFIX[suffix]
+        if suffix in _VIDEO_MIME_BY_SUFFIX:
+            return p.read_bytes(), _VIDEO_MIME_BY_SUFFIX[suffix]
     except OSError:
         return None
     # HEIC / RAW — decode to a high-quality JPEG the browser can render.

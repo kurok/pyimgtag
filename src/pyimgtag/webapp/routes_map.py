@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 #: Attribution used when ``PYIMGTAG_MAP_TILES_ATTRIBUTION`` is unset.
-DEFAULT_TILE_ATTRIBUTION = "&copy; OpenStreetMap contributors"
+DEFAULT_TILE_ATTRIBUTION = "© OpenStreetMap contributors"
 
 #: Photos listed in a leaf popover before it switches to "show as grid".
 POPOVER_LIMIT = 12

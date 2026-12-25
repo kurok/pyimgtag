@@ -475,6 +475,9 @@ def _concurrent_tagging(ctx: _RunContext, jobs: int) -> bool:
             ctx.session.mark_interrupted()
         print("\nInterrupted.", file=sys.stderr)
 
+    def _remaining_budget() -> int:
+        return max(0, int(args.limit) - stats["processed"])
+
     return run_pipeline(
         _items(),
         _prepare,
@@ -483,6 +486,7 @@ def _concurrent_tagging(ctx: _RunContext, jobs: int) -> bool:
         session=ctx.session,
         on_interrupt=_on_interrupt,
         should_stop=_should_stop,
+        remaining_budget=_remaining_budget if args.limit else None,
         describe=lambda item: str(item[0]),
     )
 

@@ -66,22 +66,20 @@ def cmd_dedup(args: argparse.Namespace) -> int:
 
 
 def _measure(path: Path) -> tuple[str | None, int | None, int | None]:
-    """Return ``(phash, width, height)`` for an image, or ``(None, None, None)``."""
+    """Return ``(phash, width, height)`` for an image in a single open."""
+    import imagehash
     from PIL import Image
 
-    from pyimgtag.dedup import compute_phash
+    # Importing pyimgtag.dedup registers pillow_heif when installed.
+    import pyimgtag.dedup  # noqa: F401
 
-    phash = compute_phash(path)
-    width: int | None = None
-    height: int | None = None
     try:
         with Image.open(path) as img:
             width, height = img.size
+            phash = str(imagehash.phash(img))
+            return phash, width, height
     except (OSError, ValueError, TypeError):
-        # Dimensions are optional metadata for ranking; an undecodable or
-        # truncated image still gets its phash and is reported without them.
-        pass
-    return phash, width, height
+        return None, None, None
 
 
 def _resolve_prefer(args: argparse.Namespace) -> tuple[str, ...]:

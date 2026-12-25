@@ -170,7 +170,10 @@ def build_about_router() -> Any:
             "fastapi is required for the about page. Install with: pip install 'pyimgtag[review]'"
         ) from exc
 
+    import asyncio
+
     router = APIRouter()
+    refreshed_for: set[str] = set()
 
     @router.get("/", response_class=HTMLResponse)
     async def about() -> str:
@@ -180,12 +183,13 @@ def build_about_router() -> Any:
     async def version() -> dict:
         from pyimgtag import __version__
 
-        latest = latest_pypi_version()
-        # If the cached PyPI version is older than what is installed, the cache
-        # is stale (user just upgraded). Force one fresh fetch to correct it.
-        if latest and is_newer(__version__, latest):
+        latest = await asyncio.to_thread(latest_pypi_version)
+        # If the cached PyPI version is older than what is installed, force one
+        # fresh fetch per installed version (not on every request on dev builds).
+        if latest and is_newer(__version__, latest) and __version__ not in refreshed_for:
+            refreshed_for.add(__version__)
             reset_cache()
-            latest = latest_pypi_version()
+            latest = await asyncio.to_thread(latest_pypi_version)
         update = bool(latest and is_newer(latest, __version__))
         return {"installed": __version__, "latest": latest, "update": update}
 

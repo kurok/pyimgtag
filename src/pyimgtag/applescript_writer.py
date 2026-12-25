@@ -81,8 +81,10 @@ def is_applescript_available() -> bool:
 def _escape_applescript_string(value: str) -> str:
     """Escape a string for safe embedding in an AppleScript string literal.
 
-    Replaces backslashes first, then double-quotes, then strips newlines.
+    Strips NUL bytes, replaces backslashes first, then double-quotes, then
+    replaces newlines with spaces.
     """
+    value = value.replace("\x00", "")
     value = value.replace("\\", "\\\\")
     value = value.replace('"', '\\"')
     # Newlines are not valid inside AppleScript string literals; replace with a space.
@@ -441,11 +443,18 @@ def read_keywords_from_photos(file_path: str) -> list[str] | None:
     if not _IS_MACOS:
         return None
     file_name = PurePosixPath(file_path).name
-    reader = _read_via_photoscript if _use_photoscript() else _read_via_osascript
+    use_ps = _use_photoscript()
 
     last: list[str] | None = None
     for attempt in range(_READ_RETRY_ATTEMPTS):
-        last = reader(file_name)
+        if use_ps:
+            last = _read_via_photoscript(file_name)
+            if last is None:
+                # Mirror write_to_photos: fall back to osascript for non-UUID
+                # filenames or whenever photoscript cannot find the item.
+                last = _read_via_osascript(file_name)
+        else:
+            last = _read_via_osascript(file_name)
         if last is not None:
             return last
         # The first call hit Photos before it was ready; pause briefly
@@ -632,24 +641,26 @@ def reveal_in_photos(file_path: str) -> str | None:
 def _build_membership_applescript() -> str:
     """Bulk AppleScript that returns the full ``id\\tfilename`` membership map.
 
-    One call dumps every media item in the library so the drift cleanup
-    can decide presence in O(1) Python lookups rather than spawning one
-    osascript per DB row. Each output line is ``<id>\\t<filename>``;
-    callers drop blank lines defensively.
-
-    A per-item ``try`` block keeps a single misbehaving photo (iCloud-
-    only, broken alias, etc.) from killing the whole traversal.
+    Fetches ``id`` and ``filename`` lists in two bulk AppleEvents and joins
+    them in O(N) using ``text item delimiters``, avoiding per-item IPC and
+    O(N²) string concatenation on 20k+ photo libraries.
     """
     return (
         'tell application "Photos"\n'
-        '    set out to ""\n'
+        "    set ids to id of every media item\n"
+        "    set names to filename of every media item\n"
         "    set lf to ASCII character 10\n"
         "    set ht to ASCII character 9\n"
-        "    repeat with p in (get media items)\n"
+        "    set rows to {}\n"
+        "    set n to count of ids\n"
+        "    repeat with i from 1 to n\n"
         "        try\n"
-        "            set out to out & (id of p) & ht & (filename of p) & lf\n"
+        "            set end of rows to (item i of ids) & ht & (item i of names)\n"
         "        end try\n"
         "    end repeat\n"
+        "    set AppleScript's text item delimiters to lf\n"
+        "    set out to rows as text\n"
+        '    set AppleScript\'s text item delimiters to ""\n'
         "    return out\n"
         "end tell"
     )

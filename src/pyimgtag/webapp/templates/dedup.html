@@ -42,6 +42,9 @@
     code{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;background:var(--bg);
          padding:2px 6px;border-radius:4px}
     .note{font-size:12px;color:var(--muted);padding:4px 32px 0;line-height:1.5}
+    .banner{display:none;margin:12px 32px 0;padding:10px 14px;border-radius:8px;font-size:13px;line-height:1.4}
+    .banner.err{display:block;background:rgba(255,59,48,.1);color:var(--danger);border:1px solid rgba(255,59,48,.2)}
+    .banner.ok{display:block;background:rgba(52,199,89,.12);color:#1a7f50;border:1px solid rgba(52,199,89,.25)}
   </style>
 </head>
 <body>
@@ -68,6 +71,7 @@
 <p class="note">Applying moves every non-kept copy into a quarantine folder — nothing is deleted and
   every move is reversible with Undo. Photos inside an Apple Photos library are never touched on
   disk; they are only recorded so <code>pyimgtag dedup resolve --write-back</code> can tag them.</p>
+<div id="banner" class="banner" role="status"></div>
 <div id="content"></div>
 {{ modal_html }}
 {{ modal_js }}
@@ -173,24 +177,67 @@ function askQuarantine(title, sub, onDir) {
   });
 }
 
+let _busy = false;
+
 async function postJSON(url, body) {
   const r = await fetch(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(body),
   });
-  return r.json();
+  let data = {};
+  try { data = await r.json(); } catch (_) {}
+  if (!r.ok && !data.error && !(data.errors && data.errors.length)) {
+    data.error = 'HTTP ' + r.status;
+  }
+  return data;
+}
+
+const ERROR_MESSAGES = {
+  move_to_required: 'Please enter a quarantine folder path.',
+  move_to_must_be_absolute: 'Quarantine folder must be an absolute path (for example /path/to/quarantine or ~/pyimgtag-duplicates).',
+  move_to_cannot_be_root: 'Quarantine folder cannot be the filesystem root directory.',
+  no_groups_selected: 'Select at least one duplicate group to apply.',
+};
+
+function setBanner(kind, message) {
+  const b = document.getElementById('banner');
+  if (!b) return;
+  if (!message) { b.className = 'banner'; b.textContent = ''; return; }
+  b.className = 'banner ' + kind;
+  b.textContent = message;
+}
+
+function showErrors(res) {
+  if (res.errors && res.errors.length) {
+    setBanner('err', res.errors.join(' · '));
+    return true;
+  }
+  if (res.error) {
+    setBanner('err', ERROR_MESSAGES[res.error] || res.error);
+    return true;
+  }
+  return false;
 }
 
 async function applyIds(ids, dir) {
-  const keep = {};
-  ids.forEach(id => {
-    const group = GROUPS.find(g => g.id === id);
-    if (group) keep[String(id)] = keptPath(group);
-  });
-  const res = await postJSON('{{ api_base }}/api/apply', {group_ids: ids, move_to: dir, keep: keep});
-  if (res.errors && res.errors.length) window.alert(res.errors.join('\n'));
-  load();
+  if (_busy) return;
+  _busy = true;
+  try {
+    const keep = {};
+    ids.forEach(id => {
+      const group = GROUPS.find(g => g.id === id);
+      if (group) keep[String(id)] = keptPath(group);
+    });
+    const res = await postJSON('{{ api_base }}/api/apply', {group_ids: ids, move_to: dir, keep: keep});
+    if (!showErrors(res)) {
+      const moved = res.moved || 0;
+      setBanner('ok', 'Moved ' + moved + (moved === 1 ? ' copy' : ' copies') + ' to ' + dir + '. Check "show resolved" to undo.');
+    }
+    await load();
+  } finally {
+    _busy = false;
+  }
 }
 
 function applyGroup(id) {
@@ -208,15 +255,24 @@ function applyAll() {
 }
 
 async function undoGroup(id) {
-  const res = await postJSON('{{ api_base }}/api/undo', {group_id: id});
-  if (res.errors && res.errors.length) window.alert(res.errors.join('\n'));
-  load();
+  if (_busy) return;
+  _busy = true;
+  try {
+    const res = await postJSON('{{ api_base }}/api/undo', {group_id: id});
+    if (!showErrors(res)) {
+      setBanner('ok', 'Restored Group ' + id + ' from quarantine.');
+    }
+    await load();
+  } finally {
+    _busy = false;
+  }
 }
 
 async function load() {
   const prefer = document.getElementById('preferSel').value;
   const incl = document.getElementById('inclResolved').checked ? 1 : 0;
   const r = await fetch('{{ api_base }}/api/groups?include_resolved=' + incl + '&prefer=' + encodeURIComponent(prefer));
+  if (!r.ok) return;
   render(await r.json());
 }
 load();

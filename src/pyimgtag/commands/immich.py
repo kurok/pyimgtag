@@ -110,15 +110,25 @@ def cmd_immich_sync(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
 
-    client = ImmichClient(args.url, api_key)
-    with ProgressDB(db_path=args.db) as db:
-        rows = db.export_rows()
+    try:
+        with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
+            rows = db.export_rows()
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     rows = [r for r in rows if r.get("status") == "ok"]
     if args.limit:
         rows = rows[: args.limit]
     if not rows:
         print("Nothing to sync: the database has no processed images.", file=sys.stderr)
         return 0
+
+    with ImmichClient(args.url, api_key) as client:
+        return _run_sync(args, client, rows, apply=apply)
+
+
+def _run_sync(args: argparse.Namespace, client: Any, rows: list[dict], *, apply: bool) -> int:
+    from pyimgtag.immich import ImmichError
 
     try:
         plan = build_plan(

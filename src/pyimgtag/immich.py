@@ -93,15 +93,42 @@ class ImmichClient:
         self.base_url = url.rstrip("/")
         if not self.base_url.endswith("/api"):
             self.base_url += "/api"
+        self._owns_session = session is None
         self._session = session or requests.Session()
         self._session.headers.update({"x-api-key": api_key, "Accept": "application/json"})
 
+    def close(self) -> None:
+        """Release the underlying HTTP session when owned by this client."""
+        if self._owns_session and hasattr(self._session, "close"):
+            self._session.close()
+
+    def __enter__(self) -> ImmichClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    _WRITE_BATCH_SIZE = 500
+    _RETRY_STATUSES = frozenset({429, 502, 503, 504})
+
     def _request(self, method: str, path: str, payload: dict | None = None) -> Any:
+        import time
+
         url = f"{self.base_url}{path}"
-        try:
-            response = self._session.request(method, url, json=payload, timeout=_TIMEOUT)
-        except requests.RequestException as exc:
-            raise ImmichError(f"{method} {path} failed: {exc}") from exc
+        response = None
+        for attempt in range(3):
+            try:
+                response = self._session.request(method, url, json=payload, timeout=_TIMEOUT)
+            except requests.RequestException as exc:
+                if attempt < 2:
+                    time.sleep(0.5 * (2**attempt))
+                    continue
+                raise ImmichError(f"{method} {path} failed: {exc}") from exc
+            if response.status_code in self._RETRY_STATUSES and attempt < 2:
+                time.sleep(0.5 * (2**attempt))
+                continue
+            break
+        assert response is not None  # nosec B101 — loop executes at least once
         if response.status_code >= 400:
             # The body often names the problem ("invalid api key"); the status
             # alone sends people to the wrong place.
@@ -169,7 +196,7 @@ class ImmichClient:
         return {str(r["value"]): str(r["id"]) for r in rows if r.get("id") and r.get("value")}
 
     def tag_assets(self, tag_ids: list[str], asset_ids: list[str]) -> None:
-        """Attach tags to assets in bulk.
+        """Attach tags to assets in bulk, chunked to avoid payload limits.
 
         ``PUT /tags/assets`` is set semantics on immich's side, so running
         this twice with the same arguments leaves the same state -- which is
@@ -177,13 +204,17 @@ class ImmichClient:
         """
         if not tag_ids or not asset_ids:
             return
-        self._request("PUT", "/tags/assets", {"tagIds": tag_ids, "assetIds": asset_ids})
+        for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
+            chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
+            self._request("PUT", "/tags/assets", {"tagIds": tag_ids, "assetIds": chunk})
 
     def set_favorite(self, asset_ids: list[str], favorite: bool = True) -> None:
-        """Mark assets as favourites."""
+        """Mark assets as favourites, chunked to avoid payload limits."""
         if not asset_ids:
             return
-        self._request("PUT", "/assets", {"ids": asset_ids, "isFavorite": favorite})
+        for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
+            chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
+            self._request("PUT", "/assets", {"ids": chunk, "isFavorite": favorite})
 
 
 def _isoformat(value: datetime) -> str:

@@ -351,7 +351,12 @@ class AnthropicClient(BaseCloudClient):
         }
 
     def _extract_text(self, data: Any) -> str | None:
-        return data["content"][0]["text"]
+        content = data["content"]
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text" and "text" in block:
+                text = block["text"]
+                return text if text is None or isinstance(text, str) else str(text)
+        return content[0]["text"]
 
 
 class OpenAIClient(BaseCloudClient):

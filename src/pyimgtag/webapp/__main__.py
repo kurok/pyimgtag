@@ -32,7 +32,16 @@ def main() -> None:
     force_utf8_console()
 
     host = os.environ.get("HOST", "127.0.0.1")
-    port = int(os.environ.get("PORT", "8000"))
+    raw_port = os.environ.get("PORT", "8000").strip() or "8000"
+    try:
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            raise ValueError("out of range")
+    except ValueError:
+        import sys
+
+        print(f"Error: invalid PORT={raw_port!r} (expected integer 1-65535)", file=sys.stderr)
+        raise SystemExit(1) from None
     log_level = os.environ.get("PYIMGTAG_LOG_LEVEL", "info")
     db_path = resolve_db_path(None)
 

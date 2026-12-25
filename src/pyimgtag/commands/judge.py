@@ -423,6 +423,9 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
         if session is not None and not interrupted:
             session.mark_completed()
     finally:
+        closer = getattr(ollama, "close", None)
+        if callable(closer):
+            closer()
         if dashboard is not None:
             dashboard.stop()
         run_registry.set_current(None)

@@ -206,13 +206,19 @@ class FaceDB:
         """
         if not face_ids:
             return {}
-        placeholders = ",".join("?" * len(face_ids))
-        rows = self._conn.execute(
-            f"SELECT id, embedding FROM faces WHERE id IN ({placeholders}) "  # nosec B608
-            "AND embedding IS NOT NULL",
-            list(face_ids),
-        ).fetchall()
-        return {r[0]: self._blob_to_embedding(r[1]) for r in rows}
+        out: dict[int, np.ndarray] = {}
+        ids = list(face_ids)
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self._conn.execute(
+                f"SELECT id, embedding FROM faces WHERE id IN ({placeholders}) "  # nosec B608
+                "AND embedding IS NOT NULL",
+                chunk,
+            ).fetchall()
+            for r in rows:
+                out[r[0]] = self._blob_to_embedding(r[1])
+        return out
 
     def get_person_embeddings(self, person_id: int) -> list[np.ndarray]:
         """Return the embeddings of the faces currently assigned to a person."""
@@ -406,17 +412,22 @@ class FaceDB:
         """
         if not person_ids:
             return 0
-        placeholders = ",".join("?" * len(person_ids))
-        self._conn.execute(
-            f"UPDATE faces SET person_id = NULL WHERE person_id IN ({placeholders})",  # nosec B608
-            person_ids,
-        )
-        cur = self._conn.execute(
-            f"DELETE FROM persons WHERE id IN ({placeholders})",  # nosec B608
-            person_ids,
-        )
-        self._conn.commit()
-        return cur.rowcount
+        deleted = 0
+        ids = list(person_ids)
+        with self._conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                placeholders = ",".join("?" * len(chunk))
+                self._conn.execute(
+                    f"UPDATE faces SET person_id = NULL WHERE person_id IN ({placeholders})",  # nosec B608
+                    chunk,
+                )
+                cur = self._conn.execute(
+                    f"DELETE FROM persons WHERE id IN ({placeholders})",  # nosec B608
+                    chunk,
+                )
+                deleted += cur.rowcount
+        return deleted
 
     def clear_auto_persons(self) -> None:
         """Delete all auto-clustered persons that are not trusted or confirmed.
@@ -424,21 +435,12 @@ class FaceDB:
         Resets person_id to NULL on their faces so they can be re-clustered.
         Persons imported from Photos (trusted=1) or manually confirmed are preserved.
         """
-        auto_ids = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT id FROM persons WHERE trusted = 0 AND confirmed = 0"
-            ).fetchall()
-        ]
-        if not auto_ids:
-            return
-        placeholders = ",".join("?" * len(auto_ids))
-        self._conn.execute(
-            f"UPDATE faces SET person_id = NULL WHERE person_id IN ({placeholders})",  # nosec B608
-            auto_ids,
-        )
-        self._conn.execute(f"DELETE FROM persons WHERE id IN ({placeholders})", auto_ids)  # nosec B608
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE faces SET person_id = NULL "
+                "WHERE person_id IN (SELECT id FROM persons WHERE trusted = 0 AND confirmed = 0)"
+            )
+            self._conn.execute("DELETE FROM persons WHERE trusted = 0 AND confirmed = 0")
 
     def reset_all_faces(self, *, dry_run: bool = False) -> dict[str, int]:
         """Delete every face, every person, and the face-scan cache.

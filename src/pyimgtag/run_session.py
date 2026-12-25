@@ -213,6 +213,7 @@ class RunSession:
                 "run_id": self.run_id,
                 "command": self.command,
                 "state": self._state.value,
+                "stop_requested": self._stop_requested,
                 "counters": dict(self._counters),
                 "current_item": self._current_item,
                 "started_at": self.started_at,

@@ -177,7 +177,7 @@ function render(tags) {
 
 function filterTags(q) {
   const lower = q.toLowerCase();
-  render(lower ? allTags.filter(t => t.tag.includes(lower)) : allTags);
+  render(lower ? allTags.filter(t => t.tag.toLowerCase().includes(lower)) : allTags);
 }
 
 load();
