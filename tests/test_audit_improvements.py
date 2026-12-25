@@ -328,3 +328,32 @@ def test_insights_empty_histogram_and_run_session_stop_requested():
     assert s.snapshot()["stop_requested"] is False
     s.request_stop()
     assert s.snapshot()["stop_requested"] is True
+
+
+def test_review_thumbnail_applies_exif_orientation_and_map_attribution_not_double_escaped(tmp_path):
+    import io
+
+    from PIL import Image
+
+    from pyimgtag.webapp.routes_map import render_map_html
+    from pyimgtag.webapp.routes_review import _make_thumbnail
+
+    # Landscape 200x100 raw image with EXIF Orientation=6 (Rotate 90° CW -> portrait 100x200).
+    img = Image.new("RGB", (200, 100), color=(40, 120, 200))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    p = tmp_path / "rot6.jpg"
+    img.save(p, format="JPEG", exif=exif)
+
+    thumb_bytes = _make_thumbnail(str(p), 120)
+    assert thumb_bytes is not None
+    with Image.open(io.BytesIO(thumb_bytes)) as thumb:
+        w, h = thumb.size
+    assert h > w, f"Expected upright portrait thumbnail, got {w}x{h}"
+
+    map_html = render_map_html("/map")
+    assert (
+        "\\u00a9 OpenStreetMap contributors" in map_html
+        or "© OpenStreetMap contributors" in map_html
+    )
+    assert "&amp;copy;" not in map_html

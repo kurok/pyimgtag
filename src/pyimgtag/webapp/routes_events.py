@@ -48,6 +48,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
                  gap:10px;max-width:90vw;max-height:74vh;overflow:auto;padding:4px}
     #detail-grid img{width:100%;height:110px;object-fit:cover;border-radius:6px;display:block}
     #detail-title{color:#fff;font-size:17px;font-weight:600}
+    #detail-close{position:fixed;top:16px;right:24px;color:#fff;font-size:32px;
+                  cursor:pointer;line-height:1;background:none;border:none;padding:0;
+                  font-family:inherit}
   </style>
 </head>
 <body>
@@ -59,7 +62,10 @@ __NAV__
 <div id="summary"></div>
 <div id="cards"></div>
 
-<div id="detail" onclick="if (event.target === this) this.classList.remove('open')">
+<div id="detail" role="dialog" aria-modal="true"
+     onclick="if (event.target === this) this.classList.remove('open')">
+  <button id="detail-close" type="button" aria-label="Close"
+          onclick="document.getElementById('detail').classList.remove('open')">&times;</button>
   <div id="detail-title"></div>
   <div id="detail-grid"></div>
 </div>
@@ -123,8 +129,8 @@ async function load() {
     const dates = (ev.started_at || '').slice(0, 10) +
                   (((ev.ended_at || '').slice(0, 10) !== (ev.started_at || '').slice(0, 10))
                     ? ' – ' + (ev.ended_at || '').slice(0, 10) : '');
-    meta.textContent = [dates, ev.place, ev.photo_count + ' photos']
-      .filter(Boolean).join(' · ');
+    const nLabel = ev.photo_count + (ev.photo_count === 1 ? ' photo' : ' photos');
+    meta.textContent = [dates, ev.place, nLabel].filter(Boolean).join(' · ');
     if (ev.trip_id !== null && ev.trip_id !== undefined) {
       const trip = document.createElement('span');
       trip.className = 'ev-trip';
@@ -168,6 +174,9 @@ async function openDetail(ev) {
   document.getElementById('detail').classList.add('open');
 }
 
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.getElementById('detail').classList.remove('open');
+});
 load();
 </script>
 </body>

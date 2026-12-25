@@ -145,7 +145,7 @@ def _thumb_via_ffmpeg(video_path: str, size: int) -> bytes | None:
 def _make_thumbnail(image_path: str, size: int) -> bytes | None:
     """Return cached JPEG thumbnail bytes. Returns None on any failure."""
     try:
-        from PIL import Image, UnidentifiedImageError
+        from PIL import Image, ImageOps, UnidentifiedImageError
     except ImportError:
         return None
 
@@ -162,7 +162,8 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
 
     data: bytes | None = None
     try:
-        with Image.open(image_path) as img:
+        with Image.open(image_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img) or raw_img
             img.thumbnail((size, size), Image.Resampling.LANCZOS)
             img_rgb = img.convert("RGB")
             buf = io.BytesIO()

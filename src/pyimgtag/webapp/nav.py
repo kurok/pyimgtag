@@ -21,8 +21,8 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 .nav::-webkit-scrollbar{display:none}
 .nav>*{flex-shrink:0}
 .nav-logo{font-size:17px;font-weight:700;letter-spacing:-.4px;color:var(--text);
-          margin-right:32px;text-decoration:none}
-.nav-link{font-size:13px;color:var(--muted);padding:0 12px;height:52px;display:flex;
+          margin-right:18px;text-decoration:none}
+.nav-link{font-size:13px;color:var(--muted);padding:0 9px;height:52px;display:flex;
           align-items:center;text-decoration:none;border-bottom:2px solid transparent;
           transition:color .15s}
 .nav-link:hover{color:var(--text)}
@@ -30,9 +30,9 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 .nav-spacer{flex:1}
 .nav-status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
 .nav-version{font-family:ui-monospace,'SF Mono',monospace;font-size:11px;
-             color:var(--muted);padding:0 14px;text-decoration:none;
+             color:var(--muted);padding:0 10px;text-decoration:none;
              border-left:1px solid var(--border);height:52px;display:flex;
-             align-items:center;letter-spacing:.3px}
+             align-items:center;letter-spacing:.2px}
 .nav-version:hover{color:var(--accent)}
 .nav-version.update-available{color:var(--accent);font-weight:600}
 .nav-version.update-available::after{content:'\\2191';margin-left:6px;font-weight:700}
@@ -62,7 +62,8 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 .tag-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:5px;
           font-size:11px;font-weight:500;background:#e8f0fe;color:#1a73e8}
 .img-card{background:var(--surface);border-radius:var(--radius-md);box-shadow:var(--shadow-md);
-          overflow:hidden;transition:transform .15s,box-shadow .15s}
+          overflow:hidden;transition:transform .15s,box-shadow .15s;
+          display:flex;flex-direction:column}
 .img-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .img-thumb-wrap{position:relative}
 .img-thumb{width:100%;aspect-ratio:4/3;object-fit:cover;background:#e5e5ea;display:block}
@@ -72,13 +73,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
            border:1px solid rgba(255,59,48,.2)}
 .badge-rev{background:rgba(255,159,10,.12);color:var(--warn);
            border:1px solid rgba(255,159,10,.2)}
-.img-body{padding:10px 12px 12px}
+.img-body{padding:10px 12px 12px;display:flex;flex-direction:column;flex:1}
 .img-name{font-size:12px;font-weight:500;color:var(--text);margin-bottom:2px;
           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .img-scene{font-size:11px;color:var(--muted);margin-bottom:6px;
            display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .img-tags{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
-.img-actions{display:flex;gap:5px}
+.img-actions{display:flex;gap:5px;margin-top:auto;padding-top:4px}
 .img-btn{flex:1;padding:6px;border-radius:6px;font-size:10px;font-weight:600;
          border:none;cursor:pointer;transition:opacity .15s}
 .btn-keep{background:rgba(52,199,89,.1);color:#1a7f50}
@@ -127,9 +128,13 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 .empty-state code{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;
                   background:var(--bg);padding:2px 6px;border-radius:4px}
 .empty-state a{color:var(--accent)}
+@media (max-width:1120px){
+  .nav{flex-wrap:wrap;height:auto;padding:4px 12px;row-gap:0;overflow-x:visible}
+  .nav-logo{margin-right:12px;padding:6px 0}
+  .nav-link{height:34px;padding:0 8px}
+  .nav-version{height:34px;border-left:none;padding:0 8px}
+}
 @media (max-width:900px){
-  .nav{padding:0 12px}
-  .nav-logo{margin-right:12px}
   .page-hdr{flex-wrap:wrap;padding:20px 16px 0}
   .pills{flex-wrap:wrap;padding:12px 16px 0}
 }
@@ -358,7 +363,7 @@ def render_nav(active: str, status_html: str = "") -> str:
 
     status = f'<span class="nav-status">{status_html}</span>' if status_html else ""
     version_link = (
-        f'<a class="nav-version" href="/about" title="About / wiki / version" '
+        f'<a class="nav-version" href="/about" title="v{_ver} — About / wiki / version" '
         f'data-version="{_ver}">v{_ver}</a>'
     )
     return (

@@ -185,7 +185,7 @@ async function search() {
     showLoadError(wrap, err.message, retryFor(err, search));
     return;
   }
-  count.textContent = rows.length + ' results';
+  count.textContent = rows.length + (rows.length === 1 ? ' result' : ' results');
   wrap.innerHTML = '';
   if (!rows.length) {
     renderEmpty(wrap, 'No images match these filters',

@@ -12,8 +12,12 @@
     .panel{margin:16px 32px 0;background:var(--surface);border-radius:var(--radius-md);
            box-shadow:var(--shadow-sm);padding:18px 20px}
     .panel h2{font-size:14px;font-weight:600;margin-bottom:14px;letter-spacing:-.2px}
-    .chart{display:flex;align-items:flex-end;gap:2px;height:180px;overflow-x:auto;
-           padding-bottom:26px;position:relative}
+    .chart{display:flex;align-items:flex-end;gap:4px;height:180px;overflow-x:auto;
+           padding:6px 6px 28px 6px;position:relative}
+    .chart.labeled{gap:10px}
+    .chart.labeled .bar{flex:0 0 54px;min-width:54px}
+    .hidden-days:empty{display:none}
+    .query-link{margin-top:14px}
     .chart .bar{flex:0 0 14px;min-width:14px;background:var(--accent);border-radius:3px 3px 0 0;
                 min-height:2px;cursor:pointer;position:relative;transition:opacity .12s}
     .chart .bar:hover{opacity:.75}
@@ -100,8 +104,12 @@ function barClass(row) {
   return 'bar';
 }
 
+function plural(n, word) {
+  return n.toLocaleString() + ' ' + word + (n === 1 ? '' : 's');
+}
+
 function barTitle(row) {
-  const bits = [row.period + ': ' + row.count + ' photos'];
+  const bits = [row.period + ': ' + plural(row.count, 'photo')];
   if (row.avg_judge_score != null) bits.push('avg judge ' + row.avg_judge_score);
   const flagged = (row.cleanup.delete || 0) + (row.cleanup.review || 0);
   if (flagged) bits.push(flagged + ' flagged for cleanup');
@@ -111,12 +119,13 @@ function barTitle(row) {
 function renderChart(rows, onPick, selected, labelFor) {
   const chart = el('div', 'chart');
   const max = Math.max(1, ...rows.map((r) => r.count));
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     const bar = el('div', barClass(row));
     bar.style.height = Math.max(2, Math.round((row.count / max) * 150)) + 'px';
     bar.title = barTitle(row);
     if (row.period === selected) bar.classList.add('sel');
-    const label = labelFor(row);
+    const label = labelFor(row, i);
     if (label) bar.appendChild(el('span', 'yr', label));
     bar.addEventListener('click', () => onPick(row.period));
     chart.appendChild(bar);
@@ -153,12 +162,14 @@ async function loadMonths() {
     return;
   }
   document.getElementById('meta').textContent =
-    data.total.toLocaleString() + ' dated photos · ' + MONTHS.length + ' months';
+    plural(data.total, 'dated photo') + ' · ' + plural(MONTHS.length, 'month');
   const panel = el('div', 'panel');
   panel.appendChild(el('h2', null, 'Photos per month'));
-  // Only label January so a decade of bars stays readable.
+  // Show every month label for small libraries; label January (+ first bar) for long histories.
+  const showEveryMonth = MONTHS.length <= 18;
   const chart = renderChart(MONTHS, pickMonth, selectedMonth,
-    (row) => (row.period.endsWith('-01') ? row.period.slice(0, 4) : ''));
+    (row, idx) => showEveryMonth ? row.period : (idx === 0 || row.period.endsWith('-01') ? row.period.slice(0, 4) : ''));
+  if (showEveryMonth) chart.classList.add('labeled');
   chart.id = 'months-chart';
   panel.appendChild(chart);
   content.appendChild(panel);
@@ -176,7 +187,7 @@ async function pickMonth(month) {
   DAYS = data.days || [];
   const panel = document.querySelector('.hidden-days');
   panel.innerHTML = '';
-  panel.appendChild(el('h2', null, month + ' — ' + data.total.toLocaleString() + ' photos'));
+  panel.appendChild(el('h2', null, month + ' — ' + plural(data.total, 'photo')));
   if (!DAYS.length) {
     panel.appendChild(el('p', 'hint', 'No photos with a full date in this month.'));
     return;
@@ -223,7 +234,7 @@ async function pickDay(day) {
     wrap.appendChild(link);
   }
   grid.appendChild(wrap);
-  const all = el('p', 'hint');
+  const all = el('p', 'hint query-link');
   const a = document.createElement('a');
   a.href = '/query?day=' + encodeURIComponent(day);
   a.textContent = 'Open this day in Query';
