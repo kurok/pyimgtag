@@ -3,10 +3,9 @@
 # Query the results DB with filters, then launch the web review UI.
 set -euo pipefail
 
-echo "=== query: outdoor high-significance photos ==="
+echo "=== query: outdoor leisure photos ==="
 pyimgtag query \
-  --scene outdoor_leisure outdoor_travel \
-  --significance high \
+  --scene-category outdoor_leisure \
   --format table
 
 echo ""

@@ -426,7 +426,7 @@ def prepare_image_b64(file_path: str, max_dim: int) -> str:
             if max(w, h) > max_dim:
                 ratio = max_dim / max(w, h)
                 converted = converted.resize(
-                    (int(w * ratio), int(h * ratio)), Image.Resampling.LANCZOS
+                    (max(1, int(w * ratio)), max(1, int(h * ratio))), Image.Resampling.LANCZOS
                 )
             buf = io.BytesIO()
             converted.save(buf, format="JPEG", quality=_JPEG_QUALITY)

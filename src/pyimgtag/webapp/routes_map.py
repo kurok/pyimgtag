@@ -47,6 +47,8 @@ def tile_config() -> dict[str, str]:
 
 def render_map_html(api_base: str = "") -> str:
     """Return the map page HTML with the given API base prefix inserted."""
+    import html
+
     from pyimgtag.webapp.nav import NAV_STYLES, render_nav
     from pyimgtag.webapp.templating import Markup, render
 
@@ -56,10 +58,10 @@ def render_map_html(api_base: str = "") -> str:
         api_base=Markup(api_base),
         nav=Markup(render_nav("map")),
         nav_styles=Markup(NAV_STYLES),
-        # Autoescaped: the tile URL and attribution come from the
-        # environment, so they are the one untrusted input on this page.
+        # Leaflet inserts attribution via innerHTML, so HTML-escape it here
+        # rather than relying on Jinja's `tojson` filter alone.
         tile_url=tiles["url"],
-        tile_attribution=tiles["attribution"],
+        tile_attribution=html.escape(tiles["attribution"], quote=True),
         leaf_zoom=LEAF_ZOOM,
         popover_limit=POPOVER_LIMIT,
     )

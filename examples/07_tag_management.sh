@@ -11,8 +11,8 @@ echo "=== rename 'golden-hour' → 'golden_hour' ==="
 pyimgtag tags rename golden-hour golden_hour
 
 echo ""
-echo "=== merge 'city' and 'street' into 'urban' ==="
-pyimgtag tags merge city street --into urban
+echo "=== merge 'city' into 'urban' ==="
+pyimgtag tags merge city urban
 
 echo ""
 echo "=== delete 'screenshot' tag ==="

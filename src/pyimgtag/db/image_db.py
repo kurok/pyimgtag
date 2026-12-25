@@ -81,7 +81,7 @@ class ImageDB:
             mtime = 0.0
         self._conn.execute(
             """
-            INSERT OR REPLACE INTO processed_images
+            INSERT INTO processed_images
                 (file_path, file_size, file_mtime, tags, scene_summary,
                  processed_at, status, error_message,
                  scene_category, emotional_tone, cleanup_class, has_text,
@@ -90,6 +90,31 @@ class ImageDB:
                  phash, gps_lat, gps_lon, media_type, duration_sec,
                  nearest_country_code)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(file_path) DO UPDATE SET
+                file_size = excluded.file_size,
+                file_mtime = excluded.file_mtime,
+                tags = excluded.tags,
+                scene_summary = excluded.scene_summary,
+                processed_at = excluded.processed_at,
+                status = excluded.status,
+                error_message = excluded.error_message,
+                scene_category = excluded.scene_category,
+                emotional_tone = excluded.emotional_tone,
+                cleanup_class = excluded.cleanup_class,
+                has_text = excluded.has_text,
+                text_summary = excluded.text_summary,
+                event_hint = excluded.event_hint,
+                significance = excluded.significance,
+                nearest_city = excluded.nearest_city,
+                nearest_region = excluded.nearest_region,
+                nearest_country = excluded.nearest_country,
+                image_date = excluded.image_date,
+                phash = COALESCE(excluded.phash, processed_images.phash),
+                gps_lat = excluded.gps_lat,
+                gps_lon = excluded.gps_lon,
+                media_type = excluded.media_type,
+                duration_sec = excluded.duration_sec,
+                nearest_country_code = excluded.nearest_country_code
             """,
             (
                 str(file_path),
@@ -784,7 +809,8 @@ class ImageDB:
             "SELECT pi.file_path, pi.tags, pi.scene_summary, pi.processed_at, "
             "pi.status, pi.cleanup_class, pi.scene_category, pi.emotional_tone, "
             "pi.event_hint, pi.significance, pi.error_message, "
-            "js.weighted_score, js.verdict, js.reason, pi.gps_lat, pi.gps_lon "
+            "js.weighted_score, js.verdict, js.reason, pi.gps_lat, pi.gps_lon, "
+            "pi.nearest_city, pi.nearest_region, pi.nearest_country, pi.image_date "
             "FROM processed_images pi "
             "LEFT JOIN judge_scores js ON js.file_path = pi.file_path "
             + joined_where  # nosec B608
@@ -823,7 +849,8 @@ class ImageDB:
             "SELECT pi.file_path, pi.tags, pi.scene_summary, pi.processed_at, "
             "pi.status, pi.cleanup_class, pi.scene_category, pi.emotional_tone, "
             "pi.event_hint, pi.significance, pi.error_message, "
-            "js.weighted_score, js.verdict, js.reason, pi.gps_lat, pi.gps_lon "
+            "js.weighted_score, js.verdict, js.reason, pi.gps_lat, pi.gps_lon, "
+            "pi.nearest_city, pi.nearest_region, pi.nearest_country, pi.image_date "
             "FROM processed_images pi "
             "LEFT JOIN judge_scores js ON js.file_path = pi.file_path "
             "WHERE pi.file_path = ?",
@@ -847,8 +874,9 @@ class ImageDB:
         row = self._conn.execute(
             "SELECT file_path FROM processed_images WHERE file_path = ? "
             "UNION SELECT file_path FROM judge_scores WHERE file_path = ? "
+            "UNION SELECT file_path FROM image_embeddings WHERE file_path = ? "
             "LIMIT 1",
-            (file_path, file_path),
+            (file_path, file_path, file_path),
         ).fetchone()
         return row[0] if row else None
 
@@ -992,6 +1020,10 @@ class ImageDB:
             "judge_reason": row[13] if len(row) > 13 else None,
             "gps_lat": row[14] if len(row) > 14 else None,
             "gps_lon": row[15] if len(row) > 15 else None,
+            "nearest_city": row[16] if len(row) > 16 else None,
+            "nearest_region": row[17] if len(row) > 17 else None,
+            "nearest_country": row[18] if len(row) > 18 else None,
+            "image_date": row[19] if len(row) > 19 else None,
         }
 
     def is_fresh(self, file_path: Path) -> bool:
@@ -1014,7 +1046,8 @@ class ImageDB:
             """
             SELECT tags, scene_summary, status, error_message,
                    scene_category, emotional_tone, cleanup_class,
-                   has_text, text_summary, event_hint, significance
+                   has_text, text_summary, event_hint, significance,
+                   phash, media_type, duration_sec
             FROM processed_images
             WHERE file_path = ?
             """,
@@ -1034,6 +1067,9 @@ class ImageDB:
             text_summary,
             event_hint,
             significance,
+            phash,
+            media_type,
+            duration_sec,
         ) = row
         try:
             tags: list[str] = json.loads(tags_raw) if tags_raw else []
@@ -1053,6 +1089,9 @@ class ImageDB:
             text_summary=text_summary,
             event_hint=event_hint,
             significance=significance,
+            phash=phash,
+            media_type=media_type or "image",
+            duration_sec=duration_sec,
         )
 
     def is_complete_cached(self, file_path: Path) -> bool:

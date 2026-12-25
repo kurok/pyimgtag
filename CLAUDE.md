@@ -42,8 +42,9 @@ pre-commit run --all-files
 
 ```
 src/pyimgtag/
-  main.py              CLI entry point, subcommand dispatch (run/status/reprocess/preflight/cleanup/
-                       cleanup-drift/review/faces/query/judge/tags/dedup/insights/mcp/prompt/watch)
+  main.py              CLI entry point, subcommand dispatch (run/watch/status/reprocess/preflight/
+                       cleanup/cleanup-drift/review/faces/query/index/search/events/export/
+                       immich-sync/judge/tags/dedup/insights/mcp/prompt)
   models.py            Data classes (ExifData, TagResult, GeoResult, ImageResult)
   scanner.py           Directory and Photos library scanning
   exif_reader.py       EXIF GPS + date (exiftool primary, Pillow fallback)
@@ -99,7 +100,7 @@ src/pyimgtag/
   heic_converter.py    HEIC to JPEG conversion (macOS sips)
   raw_converter.py     RAW image thumbnail extraction (exiftool)
   cache.py             Simple JSON file cache
-  judge_scorer.py      Score aggregation (legacy 13-criterion weighting)
+  judge_scorer.py      Compatibility score helper (passes through single 1–10 score)
   preflight.py         Shared preflight helpers
   run_session.py / run_registry.py  Run lifecycle/session tracking
   cleanup_drift.py     Drift detection for DB rows whose backing file is gone
@@ -141,8 +142,9 @@ src/pyimgtag/
   webapp/serve.py      serve_unified(): the one foreground launcher (uvicorn, browser-open
                        delay, "port in use" -> exit 1) behind `review`, `faces ui` and
                        `python -m pyimgtag.webapp`
-  webapp/              FastAPI dashboard + review/faces/tags/query/judge/insights/map/timeline/
-                       dedup UIs; page HTML/CSS/JS lives in webapp/templates/*.html, rendered via
+  webapp/              FastAPI dashboard + review/faces/tags/query/search/events/judge/insights/
+                       map/timeline/dedup/edit/about UIs; page HTML/CSS/JS lives in
+                       webapp/templates/*.html, rendered via
                        Jinja2 (webapp/templating.py). webapp/static/ holds vendored front-end
                        assets (Leaflet, BSD-2) served by routes_static.py at /static — no CDN
                        anywhere; the only external request is map tiles (PYIMGTAG_MAP_TILES)
@@ -290,7 +292,7 @@ PR description must use the repo template (`.github/pull_request_template.md`):
 
 ## Important Notes
 
-- CLI uses subcommands: `pyimgtag run`, `pyimgtag watch`, `pyimgtag status`, `pyimgtag reprocess`, `pyimgtag preflight`, `pyimgtag cleanup`, `pyimgtag cleanup-drift`, `pyimgtag review`, `pyimgtag faces`, `pyimgtag query`, `pyimgtag judge`, `pyimgtag tags`, `pyimgtag dedup`, `pyimgtag insights`, `pyimgtag mcp`, `pyimgtag prompt`
+- CLI uses subcommands: `pyimgtag run`, `pyimgtag watch`, `pyimgtag status`, `pyimgtag reprocess`, `pyimgtag preflight`, `pyimgtag cleanup`, `pyimgtag cleanup-drift`, `pyimgtag review`, `pyimgtag faces`, `pyimgtag query`, `pyimgtag index`, `pyimgtag search`, `pyimgtag events`, `pyimgtag export`, `pyimgtag immich-sync`, `pyimgtag judge`, `pyimgtag tags`, `pyimgtag dedup`, `pyimgtag insights`, `pyimgtag mcp`, `pyimgtag prompt`
 - `--write-back` flag enables writing tags/description back to Apple Photos via AppleScript
 - One Ollama call per image with structured JSON prompt (rich metadata)
 - EXIF GPS is source of truth for location — model does not guess location

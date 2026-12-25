@@ -87,7 +87,7 @@ class FaceDB:
         """
         rows = self._conn.execute(
             "SELECT id, image_path, bbox_x, bbox_y, bbox_w, bbox_h, confidence, person_id "
-            "FROM faces WHERE image_path LIKE ? OR image_path LIKE ?",
+            "FROM faces WHERE (image_path LIKE ? OR image_path LIKE ?) AND ignored = 0",
             (f"%/{uuid}.%", f"{uuid}.%"),
         ).fetchall()
         return [

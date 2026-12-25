@@ -143,9 +143,24 @@ def render_launchd_plist(argv: Sequence[str], log_path: Path, label: str = LAUNC
 """
 
 
+def _quote_systemd_arg(arg: str) -> str:
+    """Quote one argument for systemd ``ExecStart=`` safely.
+
+    Systemd expands ``%`` specifiers even inside quotes, interprets backslashes
+    inside single quotes, and splits directives on newlines. Double-quoting
+    with ``\\``, ``\"``, and ``%`` escaped avoids all three hazards.
+    """
+    if "\n" in arg or "\r" in arg:
+        raise ValueError("systemd ExecStart arguments must not contain newlines")
+    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    if not escaped or any(c.isspace() or c in "'\"\\;%" for c in arg):
+        return f'"{escaped}"'
+    return escaped
+
+
 def render_systemd_unit(argv: Sequence[str]) -> str:
     """Return a systemd *user* unit that keeps ``argv`` running."""
-    exec_start = " ".join(shlex.quote(a) for a in argv)
+    exec_start = " ".join(_quote_systemd_arg(a) for a in argv)
     return f"""[Unit]
 Description=pyimgtag watch — continuous incremental photo tagging
 After=default.target
@@ -164,7 +179,7 @@ WantedBy=default.target
 
 
 def _windows_recipe(argv: Sequence[str]) -> str:
-    cmd = subprocess.list2cmdline(list(argv))
+    cmd = subprocess.list2cmdline(list(argv)).replace('"', '\\"')
     return (
         "Windows: service automation is not implemented. Create a scheduled task that\n"
         "starts at logon and keeps running, e.g. from an elevated PowerShell:\n\n"

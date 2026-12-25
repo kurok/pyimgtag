@@ -35,6 +35,7 @@ from math import comb
 from pathlib import Path, PurePath
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
+from pyimgtag.raw_converter import RAW_EXTENSIONS as _RAW_DOT_EXTENSIONS
 
 #: Default Hamming distance for ``pyimgtag dedup scan`` (matches ``run --dedup-threshold``).
 DEFAULT_THRESHOLD = 5
@@ -52,7 +53,7 @@ KIND_BURST = "burst"
 _MAX_PAIRWISE_HASHES = 64
 
 #: RAW extensions preferred over every rendered format when picking the keeper.
-RAW_EXTENSIONS: frozenset[str] = frozenset({"cr2", "nef", "arw", "dng", "raf", "orf", "rw2"})
+RAW_EXTENSIONS: frozenset[str] = frozenset(ext.lstrip(".") for ext in _RAW_DOT_EXTENSIONS)
 
 # Lower rank == more preferred.
 _FORMAT_RANK: dict[str, int] = {
@@ -364,11 +365,15 @@ def _fsync_dir(path: Path) -> None:
     """Persist a rename on POSIX (directories cannot be opened on Windows)."""
     if os.name != "posix":
         return
-    fd = os.open(path, os.O_RDONLY)
     try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        # Some filesystems (exFAT, SMB, NFS, FUSE) reject directory fsync.
+        pass
 
 
 def candidates_from_members(members: Sequence[dict]) -> list[PhotoCandidate]:

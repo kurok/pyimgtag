@@ -45,6 +45,16 @@ def build_plan(
     for row in rows:
         file_name = row.get("file_name") or Path(row["file_path"]).name
         taken_at = _taken_at(row)
+        if taken_at is None:
+            from pyimgtag.immich import MatchResult
+
+            result = MatchResult(
+                file_name,
+                file_path=row["file_path"],
+                reason="no capture date locally; filename alone is not enough",
+            )
+            plan.unmatched.append(result)
+            continue
         candidates = client.search_by_filename(file_name, taken_at)
         result = match_asset(file_name, taken_at, candidates)
         result.file_path = row["file_path"]  # only the caller knows the path

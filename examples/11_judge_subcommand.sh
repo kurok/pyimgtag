@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wiki: https://github.com/kurok/pyimgtag/wiki/Scoring-Photos
-# Score photos with the 13-criterion professional quality rubric.
+# Score photos on an integer 1–10 scale with a natural-language reason.
 set -euo pipefail
 
 PHOTOS_DIR="${1:-~/Pictures/exported}"
@@ -19,8 +19,8 @@ pyimgtag judge \
 
 echo ""
 
-# --- Example 2: Verbose per-criterion breakdown ---
-echo "-- 2. Verbose breakdown (first 5 images) --"
+# --- Example 2: Verbose output with score and reason ---
+echo "-- 2. Verbose output (first 5 images) --"
 pyimgtag judge \
   --input-dir "$PHOTOS_DIR" \
   --limit 5 \
@@ -30,11 +30,11 @@ pyimgtag judge \
 echo ""
 
 # --- Example 3: Filter by minimum score ---
-echo "-- 3. Only show photos scoring 4.0 or above --"
+echo "-- 3. Only show photos scoring 7 or above --"
 pyimgtag judge \
   --input-dir "$PHOTOS_DIR" \
   --limit 20 \
-  --min-score 4.0 \
+  --min-score 7 \
   --ollama-url "$OLLAMA_URL"
 
 echo ""
@@ -50,7 +50,7 @@ pyimgtag judge \
 echo "Saved to /tmp/judge_ranking.json"
 if command -v jq &>/dev/null; then
   echo "Top result:"
-  jq '.[0] | {file_name, weighted_score, verdict}' /tmp/judge_ranking.json
+  jq '.[0] | {file_name, score, reason}' /tmp/judge_ranking.json
 fi
 
 echo ""
@@ -69,11 +69,11 @@ echo ""
 if [[ "$(uname)" == "Darwin" ]]; then
   PHOTOS_LIB="${PHOTOS_LIB:-$HOME/Pictures/Photos Library.photoslibrary}"
   if [[ -d "$PHOTOS_LIB" ]]; then
-    echo "-- 6. Score from Photos library (first 10, min score 3.5) --"
+    echo "-- 6. Score from Photos library (first 10, min score 7) --"
     pyimgtag judge \
       --photos-library "$PHOTOS_LIB" \
       --limit 10 \
-      --min-score 3.5 \
+      --min-score 7 \
       --output-json /tmp/judge_photos_lib.json \
       --ollama-url "$OLLAMA_URL"
     echo "Saved to /tmp/judge_photos_lib.json"

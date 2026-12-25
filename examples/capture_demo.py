@@ -13,6 +13,7 @@ Requires: pyimgtag installed (pip install -e ".[dev]")
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,11 +30,17 @@ DEMO_DB = "/tmp/pyimgtag-demo.db"
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
     """Run a command and return combined stdout+stderr as a string."""
+    env = {
+        **os.environ,
+        "PYIMGTAG_NO_WEB": "1",
+        "PYIMGTAG_NO_UPDATE_CHECK": "1",
+    }
     result = subprocess.run(
         cmd,
         capture_output=True,
         text=True,
         cwd=str(cwd or REPO_ROOT),
+        env=env,
     )
     return (result.stdout + result.stderr).strip()
 

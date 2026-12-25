@@ -562,6 +562,14 @@ def _add_run_flags(run_p: argparse.ArgumentParser) -> None:
         ),
     )
     run_p.add_argument(
+        "--write-rating",
+        action="store_true",
+        help=(
+            "With --write-exif or --sidecar-only: map any stored 1-10 judge score "
+            "onto the XMP 1-5 star rating"
+        ),
+    )
+    run_p.add_argument(
         "--include-video",
         action="store_true",
         help=(
@@ -1026,6 +1034,11 @@ def _add_faces_subcommand(subparsers: Any) -> None:
         ),
     )
     faces_ui.add_argument("--port", type=int, default=8766, help="Port (default: 8766)")
+    faces_ui.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser",
+    )
 
     _RESET_YES_HELP = (
         "Perform the reset (without it, only a preview of what would be removed is shown)"

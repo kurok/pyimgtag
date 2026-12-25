@@ -1,6 +1,6 @@
 # Platform Setup Guide
 
-pyimgtag core features (AI tagging, geocoding, HEIC/RAW conversion, duplicate detection, JSON/CSV export) work on all platforms. Apple Photos integration (library scanning, keyword write-back, face management) is macOS-only.
+pyimgtag core features (AI tagging, geocoding, HEIC/RAW conversion, duplicate detection, face clustering/matching, semantic search, JSON/CSV export) work on all platforms. Apple Photos integration (library scanning, keyword write-back, Photos face import, Photos albums) and Apple Vision screen OCR (`faces capture-names`) are macOS-only.
 
 ---
 
@@ -30,11 +30,10 @@ cd pyimgtag
 pip install -e ".[all,dev]"
 ```
 
-Face features additionally require `face_recognition_models`, installed separately from git:
-
-```bash
-pip install "face_recognition_models @ git+https://github.com/ageitgey/face_recognition_models"
-```
+Face features (`[face]` or `[all]`) download the required dlib `.dat` model
+files automatically on first use to `~/.cache/pyimgtag/face_models/` (~130 MB).
+For air-gapped installs, set `PYIMGTAG_FACE_MODEL_DIR` to a directory holding
+the `.dat` files.
 
 ### Available Features
 
@@ -57,7 +56,7 @@ pip install "face_recognition_models @ git+https://github.com/ageitgey/face_reco
 **Tag Photos library with write-back:**
 
 ```bash
-pyimgtag run --write-back
+pyimgtag run --photos-library ~/Pictures/Photos\ Library.photoslibrary --write-back
 ```
 
 **Score photos with judge:**
@@ -90,9 +89,8 @@ pyimgtag faces capture-names --screenshot ~/Desktop/people.png --languages ru-RU
 
 `capture-names` detects + embeds the face under each People tile, reads the
 caption beneath it with Apple's Vision OCR, and applies the recognized name to
-the matching cluster. Install with `pip install 'pyimgtag[ocr,face]'` (macOS only;
-`[face]` also requires `face_recognition_models` from git — see the note at the
-bottom of this page).
+the matching cluster. Install with `pip install 'pyimgtag[ocr,face]'` (macOS
+only; face model `.dat` files download automatically on first use).
 
 **Process exported HEIC photos:**
 
@@ -330,18 +328,21 @@ pyimgtag run --input-dir "C:\Users\YourName\Pictures" --output-json results.json
 | `[heic]` | pillow-heif | HEIC support on Linux/Windows |
 | `[photos]` | photoscript | Faster in-process Apple Photos access (macOS) |
 | `[photos-db]` | osxphotos | `faces import-photos` reads names from the Photos library DB (macOS) |
-| `[face]` | face-recognition, scikit-learn, setuptools | Face detection / clustering (also needs `face_recognition_models`, see below) |
+| `[face]` | face-recognition, scikit-learn | Face detection / clustering (models auto-download to `~/.cache/pyimgtag/face_models/`) |
 | `[ocr]` | pyobjc-framework-Vision, pyobjc-framework-Quartz | `faces capture-names` screen OCR (macOS only) |
-| `[review]` | fastapi, uvicorn, pydantic | Local web review / dashboard UIs |
+| `[review]` | fastapi, uvicorn, pydantic, jinja2 | Local web review / dashboard UIs |
+| `[dedup]` | send2trash | OS-trash support for `dedup resolve --delete --yes` |
 | `[raw]` | rawpy | RAW file support (all platforms) |
-| `[all]` | heic + photos + photos-db + face + ocr + review + raw | All optional runtime features |
-| `[dev]` | pytest, pytest-xdist, pytest-cov, httpx2 | Development and testing |
-| `[lint]` | mypy, ruff | Linting and type checking |
+| `[vocab]` | pyyaml | YAML controlled-vocabulary files (`--vocabulary`) |
+| `[mcp]` | mcp | Local MCP stdio server (`pyimgtag mcp`) |
+| `[search]` | onnxruntime, tokenizers, numpy | Local CLIP ONNX semantic search (`index` / `search`) |
+| `[all]` | All 11 runtime extras above | All optional runtime features (macOS-only deps skipped on Linux/Windows) |
+| `[dev]` | pytest, pytest-xdist, pytest-cov, httpx2, mcp | Development and testing |
+| `[lint]` | mypy, ruff, types-requests | Linting and type checking |
 | `[security]` | bandit, pip-audit | Security scanning |
+| `[screenshot]` | playwright, Pillow | Local webapp screenshot smoke suite |
+| `[e2e]` | playwright, pytest-playwright, requests | End-to-end Playwright smoke suite |
 
-> **Note:** the `[face]` (and `[all]`) extras still need `face_recognition_models`
-> installed separately — it only exists at a git URL and cannot be published to PyPI:
->
-> ```bash
-> pip install "face_recognition_models @ git+https://github.com/ageitgey/face_recognition_models"
-> ```
+> **Offline / air-gapped face models:** `pyimgtag` downloads the four dlib
+> `.dat` model files automatically on first use to `~/.cache/pyimgtag/face_models/`.
+> To use pre-downloaded files offline, set `PYIMGTAG_FACE_MODEL_DIR=/path/to/models`.

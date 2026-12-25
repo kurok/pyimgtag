@@ -114,12 +114,12 @@ class JudgeDB:
     # rating_* keys distinct from the legacy ``judge_*`` clauses on
     # ``query_images`` keeps the Judge UI's API surface independent.
     _JUDGE_QUERY_SORTS: dict[str, str] = {
-        "rating_desc": "js.weighted_score DESC NULLS LAST, pi.file_path ASC",
-        "rating_asc": "js.weighted_score ASC NULLS LAST, pi.file_path ASC",
-        "path_asc": "pi.file_path ASC",
-        "path_desc": "pi.file_path DESC",
-        "shot_desc": "pi.image_date DESC NULLS LAST, pi.file_path ASC",
-        "shot_asc": "pi.image_date ASC NULLS LAST, pi.file_path ASC",
+        "rating_desc": "js.weighted_score DESC NULLS LAST, js.file_path ASC",
+        "rating_asc": "js.weighted_score ASC NULLS LAST, js.file_path ASC",
+        "path_asc": "js.file_path ASC",
+        "path_desc": "js.file_path DESC",
+        "shot_desc": "pi.image_date DESC NULLS LAST, js.file_path ASC",
+        "shot_asc": "pi.image_date ASC NULLS LAST, js.file_path ASC",
     }
 
     def query_judge_results(

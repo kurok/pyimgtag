@@ -90,9 +90,12 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
     errors="replace" because ffmpeg's stderr is diagnostics rather than data,
     and one unmappable character in a log line must not end a run.
     """
-    proc = subprocess.run(  # noqa: S603  # nosec B603
-        argv, capture_output=True, timeout=_TIMEOUT_SECONDS, check=False
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603  # nosec B603
+            argv, capture_output=True, timeout=_TIMEOUT_SECONDS, check=False
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise VideoToolError(f"{Path(argv[0]).name} failed: {exc}") from exc
     return subprocess.CompletedProcess(
         proc.args,
         proc.returncode,
@@ -220,38 +223,44 @@ def extract_frames(
         raise VideoToolError("ffmpeg is not installed")
 
     info = probe(file_path)
+    owned_tmp = dest_dir is None
     directory = dest_dir or Path(tempfile.mkdtemp(prefix="pyimgtag-video-"))
     directory.mkdir(parents=True, exist_ok=True)
 
     frames: list[Path] = []
-    for index, position in enumerate(sample_positions(info.duration_sec, count)):
-        out = directory / f"frame{index:02d}.jpg"
-        proc = _run(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-loglevel",
-                "error",
-                # -ss before -i seeks by keyframe, which is fast and is why
-                # this stays cheap on a long clip.
-                "-ss",
-                f"{position:.3f}",
-                "-i",
-                str(file_path),
-                "-frames:v",
-                "1",
-                "-q:v",
-                "3",
-                "-y",
-                str(out),
-            ]
-        )
-        if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
-            frames.append(out)
+    try:
+        for index, position in enumerate(sample_positions(info.duration_sec, count)):
+            out = directory / f"frame{index:02d}.jpg"
+            proc = _run(
+                [
+                    ffmpeg,
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    # -ss before -i seeks by keyframe, which is fast and is why
+                    # this stays cheap on a long clip.
+                    "-ss",
+                    f"{position:.3f}",
+                    "-i",
+                    str(file_path),
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    "-y",
+                    str(out),
+                ]
+            )
+            if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
+                frames.append(out)
 
-    if not frames:
-        raise VideoToolError(f"ffmpeg decoded no frames from {Path(file_path).name}")
-    return frames
+        if not frames:
+            raise VideoToolError(f"ffmpeg decoded no frames from {Path(file_path).name}")
+        return frames
+    except Exception:
+        if owned_tmp:
+            shutil.rmtree(directory, ignore_errors=True)
+        raise
 
 
 def aggregate_frames(results: list[TagResult]) -> TagResult:
@@ -325,7 +334,7 @@ def aggregate_frames(results: list[TagResult]) -> TagResult:
     )
 
 
-def is_live_photo_sidecar(video_path: Path, siblings: set[str]) -> bool:
+def is_live_photo_sidecar(video_path: Path, siblings: set[str] | set[tuple[Path, str]]) -> bool:
     """True when this clip is the motion half of a Live Photo already covered.
 
     Apple writes ``IMG_1234.HEIC`` and ``IMG_1234.MOV`` for one capture. Tagging
@@ -333,7 +342,9 @@ def is_live_photo_sidecar(video_path: Path, siblings: set[str]) -> bool:
     as a three-second clip of it -- which is noise in every grid and doubles
     the model calls for nothing.
 
-    *siblings* is the set of lowercase stems of the still images being
-    processed alongside it.
+    *siblings* may be a set of ``(parent_dir, lowercase_stem)`` tuples (preferred,
+    so clips in other subdirectories are never dropped) or a legacy set of
+    lowercase stems.
     """
-    return video_path.stem.lower() in siblings
+    stem = video_path.stem.lower()
+    return (video_path.parent, stem) in siblings or stem in siblings

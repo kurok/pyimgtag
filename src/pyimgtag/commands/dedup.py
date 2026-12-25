@@ -265,7 +265,9 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
         return 2
 
     # Report-only unless an action flag is present; --dry-run forces it.
-    acting = bool(args.move_to or args.delete) and not args.dry_run
+    acting = bool(args.move_to or args.delete or getattr(args, "write_back", False)) and not (
+        args.dry_run
+    )
 
     with ProgressDB(db_path=args.db) as db:
         groups = [summarize_group(g, prefer) for g in db.list_dedup_groups()]
@@ -325,6 +327,7 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                         if err:
                             _say(f"       write-back failed: {err}", file=sys.stderr)
                             errors += 1
+                            continue
                         db.record_dedup_action(group["id"], path, ACTION_TAG)
                         group_acted = True
                     continue

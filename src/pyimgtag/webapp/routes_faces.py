@@ -181,6 +181,7 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         elif sort == "name_asc":
             visible.sort(key=lambda p: (p.label or "").lower())
         total = len(visible)
+        offset = max(offset, 0)
         page = visible[offset : offset + limit]
 
         async def _person_entry(p) -> dict:

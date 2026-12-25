@@ -165,7 +165,8 @@ class ReverseGeocoder:
             # body; surface it as an error so resolve() never caches it.
             return GeoResult(error=f"Geocoding failed for {lat},{lon}: {data['error']}")
 
-        addr = data.get("address", {})
+        addr_raw = data.get("address")
+        addr = addr_raw if isinstance(addr_raw, dict) else {}
         return _normalise(
             GeoResult(
                 nearest_place=addr.get("village") or addr.get("town") or addr.get("suburb"),

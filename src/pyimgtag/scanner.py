@@ -64,14 +64,16 @@ def _select(entries: Iterable[Path], exts: set[str], unsupported: list[Path] | N
     if unsupported is not None and left_out:
         # The motion half of a Live Photo (IMG_1.MOV next to IMG_1.HEIC) is
         # never tagged on its own, even with --include-video: not worth a word.
-        stills = {p.stem.lower() for p in files}
+        # Scoped to the same directory so an unrelated clip with the same stem
+        # in another folder is not misclassified as a sidecar.
+        stills = {(p.parent, p.stem.lower()) for p in files}
         unsupported.extend(
             sorted(
                 p
                 for p in left_out
                 if not (
                     p.suffix.lstrip(".").lower() in DEFAULT_VIDEO_EXTENSIONS
-                    and p.stem.lower() in stills
+                    and (p.parent, p.stem.lower()) in stills
                 )
             )
         )
@@ -84,18 +86,18 @@ def partition_media(paths: list[Path], video_extensions: set[str] | None = None)
     Apple writes ``IMG_1234.HEIC`` and ``IMG_1234.MOV`` for a single capture.
     Both would otherwise be tagged, putting one moment in the library twice --
     as a photo and as a three-second clip of it -- and doubling the model calls
-    for nothing. The clip is dropped when a still with the same stem is in the
-    same scan.
+    for nothing. The clip is dropped when a still with the same stem sits in the
+    same directory.
     """
     from pyimgtag.video import is_live_photo_sidecar
 
     exts = video_extensions or DEFAULT_VIDEO_EXTENSIONS
     images = [p for p in paths if p.suffix.lstrip(".").lower() not in exts]
-    still_stems = {p.stem.lower() for p in images}
+    still_siblings = {(p.parent, p.stem.lower()) for p in images}
     videos = [
         p
         for p in paths
-        if p.suffix.lstrip(".").lower() in exts and not is_live_photo_sidecar(p, still_stems)
+        if p.suffix.lstrip(".").lower() in exts and not is_live_photo_sidecar(p, still_siblings)
     ]
     return images, videos
 

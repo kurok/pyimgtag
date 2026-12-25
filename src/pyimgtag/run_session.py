@@ -76,7 +76,7 @@ class RunSession:
 
     def mark_running(self) -> None:
         with self._lock:
-            if self._state in _TERMINAL:
+            if self._state != RunState.STARTING:
                 return
             self._state = RunState.RUNNING
 
@@ -85,7 +85,7 @@ class RunSession:
             if self._state in _TERMINAL:
                 return
             self._state = RunState.COMPLETED
-        self._resume_event.set()
+            self._resume_event.set()
 
     def mark_failed(self, err: str) -> None:
         with self._lock:
@@ -93,14 +93,14 @@ class RunSession:
                 return
             self._state = RunState.FAILED
             self._last_error = err
-        self._resume_event.set()
+            self._resume_event.set()
 
     def mark_interrupted(self) -> None:
         with self._lock:
             if self._state in _TERMINAL:
                 return
             self._state = RunState.INTERRUPTED
-        self._resume_event.set()
+            self._resume_event.set()
 
     # -- pause gate --------------------------------------------------------
 
@@ -119,22 +119,20 @@ class RunSession:
             if self._state in _TERMINAL:
                 return
             self._state = RunState.RUNNING
-        self._resume_event.set()
+            self._resume_event.set()
 
     def request_stop(self) -> None:
         """Signal workers to stop after the current item finishes.
 
-        Sets the stop flag and unblocks any paused worker so it can see the
-        flag on its next ``wait_if_paused`` call, which will raise
-        ``KeyboardInterrupt`` to trigger the existing graceful-interrupt path.
+        Sets the stop flag without acquiring ``self._lock`` (so it is safe to
+        call from a signal handler without deadlocking) and unblocks any paused
+        worker so it can raise ``KeyboardInterrupt`` on its next check.
         """
-        with self._lock:
-            self._stop_requested = True
+        self._stop_requested = True
         self._resume_event.set()
 
     def is_stop_requested(self) -> bool:
-        with self._lock:
-            return self._stop_requested
+        return self._stop_requested
 
     def wait_if_paused(self, timeout: float | None = None) -> None:
         """Block while the session is paused; raise KeyboardInterrupt on stop.

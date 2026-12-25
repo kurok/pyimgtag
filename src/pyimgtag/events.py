@@ -168,11 +168,28 @@ def detect_events(
     unassigned.sort(key=lambda p: p.file_path)
 
     events: list[Event] = []
+    last_located: PhotoPoint | None = None
     for point in dated:
-        if events and not _breaks_event(events[-1].members[-1], point, gap_hours, distance_km):
-            events[-1].members.append(point)
-        else:
-            events.append(Event(members=[point]))
+        if events:
+            time_break = _breaks_event(events[-1].members[-1], point, gap_hours, distance_km)
+            loc_break = (
+                last_located is not None
+                and point.has_location
+                and haversine_km(
+                    last_located.lat,  # type: ignore[arg-type]
+                    last_located.lon,  # type: ignore[arg-type]
+                    point.lat,  # type: ignore[arg-type]
+                    point.lon,  # type: ignore[arg-type]
+                )
+                > distance_km
+            )
+            if not time_break and not loc_break:
+                events[-1].members.append(point)
+                if point.has_location:
+                    last_located = point
+                continue
+        events.append(Event(members=[point]))
+        last_located = point if point.has_location else None
 
     _link_trips(events, trip_radius_km)
     return events, unassigned

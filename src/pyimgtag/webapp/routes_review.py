@@ -8,7 +8,7 @@ import hashlib
 import io
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from pyimgtag.progress_db import ProgressDB
@@ -34,7 +34,7 @@ try:
 
     class _CleanupBody(_BaseModel):
         file_path: str
-        cleanup_class: str | None
+        cleanup_class: Literal["keep", "review", "delete"] | None
 
 except ImportError:  # pragma: no cover - pydantic ships with fastapi (review extra)
     _TagsBody = None  # type: ignore[assignment,misc]
@@ -129,7 +129,17 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
         return None
 
     _THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path.write_bytes(data)
+    import os
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".thumb-", suffix=".tmp", dir=_THUMB_DIR)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_name, cache_path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
     return data
 
 
@@ -186,6 +196,10 @@ def _read_video_range(safe_path: str, range_header: str | None) -> tuple | None:
     except OSError:
         return None
 
+    if total == 0:
+        return b"", media_type, 0, 0, 0
+
+    _MAX_OPEN_RANGE_CHUNK = 4 * 1024 * 1024  # 4 MiB cap on open-ended Range: bytes=N-
     start, end = 0, total - 1
     if range_header and range_header.startswith("bytes="):
         spec = range_header.removeprefix("bytes=").split(",")[0].strip()
@@ -195,6 +209,8 @@ def _read_video_range(safe_path: str, range_header: str | None) -> tuple | None:
                 start = int(first)
                 if last:
                     end = int(last)
+                else:
+                    end = min(total - 1, start + _MAX_OPEN_RANGE_CHUNK - 1)
             elif last:
                 # A suffix range ("bytes=-500") asks for the final N bytes.
                 start = max(0, total - int(last))
@@ -319,12 +335,22 @@ def build_review_router(db: ProgressDB, api_base: str = "") -> Any:
             return Response(status_code=404)
         chunk, media_type, start, end, total = result
 
+        if total == 0:
+            return Response(
+                content=b"",
+                media_type=media_type,
+                headers={"Accept-Ranges": "bytes", "Content-Length": "0"},
+                status_code=200,
+            )
+
         headers = {
             "Accept-Ranges": "bytes",
             "Content-Length": str(len(chunk)),
             "Content-Range": f"bytes {start}-{end}/{total}",
         }
-        partial = not (start == 0 and end == total - 1)
+        partial = bool(range_header and range_header.startswith("bytes=")) or not (
+            start == 0 and end == total - 1
+        )
         return Response(
             content=chunk,
             media_type=media_type,

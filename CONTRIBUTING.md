@@ -47,7 +47,7 @@ pyimgtag/
     filters.py        Date filter logic
     output_writer.py  JSON/CSV/JSONL output
     progress_db.py    SQLite progress DB with versioned migrations
-    judge_scorer.py   Score aggregation (legacy 13-criterion weighting)
+    judge_scorer.py   Compatibility score helper (single 1–10 score)
     cache.py          Simple JSON disk cache
     commands/         Per-subcommand handlers (run, judge, faces, query, ...)
     webapp/           FastAPI dashboard + review/faces/tags/query/judge UIs
@@ -278,12 +278,13 @@ A separate `pr-tests` workflow runs a Playwright Chromium smoke against the dash
 
 ## Release Process
 
-Releases are managed by the maintainers:
+Releases are managed by the maintainers (version is derived dynamically from
+git tags via `setuptools-scm` — no manual version bump in `pyproject.toml` or
+`__init__.py`):
 
-1. Version is bumped in `pyproject.toml` and `src/pyimgtag/__init__.py`
-2. A git tag is created: `git tag v0.2.0`
+1. Ensure `main` is green in CI
+2. Create and push an annotated or lightweight version tag: `git tag v0.x.y && git push origin v0.x.y`
 3. Tag push triggers automated GitHub Release + PyPI publish via GitHub Actions
-4. The release workflow verifies the tag version matches `pyproject.toml`
 
 Contributors do not need to bump versions -- maintainers handle this during the release cycle.
 

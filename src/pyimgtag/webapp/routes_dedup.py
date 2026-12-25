@@ -185,8 +185,10 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
         ) from exc
 
     import asyncio
+    import threading
 
     router = APIRouter()
+    mutation_lock = threading.Lock()
 
     @router.get("/", response_class=HTMLResponse)
     async def index() -> str:
@@ -240,46 +242,47 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
             )
 
         def _run() -> dict:
-            moved = tagged = 0
-            errors: list[str] = []
-            applied: list[int] = []
-            for group_id in body.group_ids:
-                raw = db.get_dedup_group(int(group_id))
-                if raw is None or raw.get("resolved_at"):
-                    errors.append(f"group {group_id}: not an unresolved group")
-                    continue
-                group = summarize_group(raw)
-                keep_path = body.keep.get(str(group_id)) or group["best_path"]
-                members = {m["file_path"]: m for m in group["members"]}
-                if keep_path not in members:
-                    errors.append(f"group {group_id}: keep path is not a member")
-                    continue
-                if not in_place(members[keep_path]):
-                    errors.append(
-                        f"group {group_id}: the copy to keep was already moved; "
-                        "undo the group first"
-                    )
-                    continue
-                stored = raw.get("keep_path")
-                acted = any(m.get("action") for m in raw["members"])
-                if acted and stored and keep_path != stored:
-                    errors.append(
-                        f"group {group_id}: a run already started keeping "
-                        f"{Path(stored).name}; undo the group to choose another copy"
-                    )
-                    continue
-                report = _apply_group(db, group, keep_path, move_to)
-                moved += report["moved"]
-                tagged += report["tagged"]
-                errors.extend(report["errors"])
-                applied.append(int(group_id))
-            return {
-                "ok": not errors,
-                "moved": moved,
-                "tagged": tagged,
-                "groups": applied,
-                "errors": errors,
-            }
+            with mutation_lock:
+                moved = tagged = 0
+                errors: list[str] = []
+                applied: list[int] = []
+                for group_id in body.group_ids:
+                    raw = db.get_dedup_group(int(group_id))
+                    if raw is None or raw.get("resolved_at"):
+                        errors.append(f"group {group_id}: not an unresolved group")
+                        continue
+                    group = summarize_group(raw)
+                    keep_path = body.keep.get(str(group_id)) or group["best_path"]
+                    members = {m["file_path"]: m for m in group["members"]}
+                    if keep_path not in members:
+                        errors.append(f"group {group_id}: keep path is not a member")
+                        continue
+                    if not in_place(members[keep_path]):
+                        errors.append(
+                            f"group {group_id}: the copy to keep was already moved; "
+                            "undo the group first"
+                        )
+                        continue
+                    stored = raw.get("keep_path")
+                    acted = any(m.get("action") for m in raw["members"])
+                    if acted and stored and keep_path != stored:
+                        errors.append(
+                            f"group {group_id}: a run already started keeping "
+                            f"{Path(stored).name}; undo the group to choose another copy"
+                        )
+                        continue
+                    report = _apply_group(db, group, keep_path, move_to)
+                    moved += report["moved"]
+                    tagged += report["tagged"]
+                    errors.extend(report["errors"])
+                    applied.append(int(group_id))
+                return {
+                    "ok": not errors,
+                    "moved": moved,
+                    "tagged": tagged,
+                    "groups": applied,
+                    "errors": errors,
+                }
 
         return await asyncio.to_thread(_run)
 
@@ -288,11 +291,12 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
         """Restore one group's quarantined copies and un-resolve it."""
 
         def _run() -> dict:
-            raw = db.get_dedup_group(int(body.group_id))
-            if raw is None:
-                return {"ok": False, "error": "group_not_found"}
-            report = _undo_group(db, raw)
-            return {"ok": not report["errors"], **report}
+            with mutation_lock:
+                raw = db.get_dedup_group(int(body.group_id))
+                if raw is None:
+                    return {"ok": False, "error": "group_not_found"}
+                report = _undo_group(db, raw)
+                return {"ok": not report["errors"], **report}
 
         result = await asyncio.to_thread(_run)
         if not result.get("ok") and result.get("error") == "group_not_found":

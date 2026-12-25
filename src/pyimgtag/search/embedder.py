@@ -142,12 +142,34 @@ class ClipOnnxEmbedder:
 
     def embed_image(self, path: Path) -> np.ndarray:
         """Embed one image file into the shared space."""
+        import contextlib
+        import os
+
         from PIL import Image as PILImage
+
+        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
+
+        with contextlib.suppress(ImportError):
+            import pillow_heif
+
+            pillow_heif.register_heif_opener()  # pragma: no cover
 
         if self._vision is None:
             self._vision = self._session(self._vision_path)
-        with PILImage.open(path) as image:
-            pixels = self._preprocess(image)
+        temp_jpeg: Path | None = None
+        open_path = path
+        if is_heic(path) and sips_available():
+            temp_jpeg = convert_heic_to_jpeg(path)
+            open_path = temp_jpeg
+        try:
+            with PILImage.open(open_path) as image:
+                pixels = self._preprocess(image)
+        finally:
+            if temp_jpeg is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp_jpeg)
+                    if not os.listdir(temp_jpeg.parent):
+                        temp_jpeg.parent.rmdir()
         out = self._vision.run(["image_embeds"], {"pixel_values": pixels})[0]
         return self._normalise(out[0])
 
