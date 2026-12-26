@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-26
+
+### Added
+- **16 GB RAM CPU-only Ollama model guide** (capped at ≤ 12 GB) for Linux, Windows, and macOS (#521), plus tag-driven release docs (#491).
+
+### Changed
+- **Hardened webapp security, DB consistency, and pipeline performance** (#523, #527): Host DNS-rebinding allowlist and cross-origin/cross-site CSRF middleware shared across unified and standalone dashboard apps.
+- **Type-check against the Python 3.12 floor** (#492) and remove unreachable EXIF date fallback (#504).
+
+### Fixed
+- **First-pass audit fixes** across pipeline, DB, webapp, EXIF thumbnail orientation, cross-platform HEIC/path handling, and docs (#522), plus phone-viewport horizontal nav scroll (#524).
+- **Deep-audit fixes** across ExifTool argfile/newline handling, sidecar merging, HEIC/video edge cases, quarantine path safety, export basename disambiguation, watch locking, LLM/judge score and GPS validation, CLIP search, SQLite DB helpers, and webapp routes (#526).
+- **Pass-3 audit fixes** (#527): face clustering pre-validation before `clear_auto_persons()`, group-photo lookalike protection, AppleScript `-2741` property-only fallback, atomic temp-file model caches, MCP dangling-symlink export guard, ExifTool `--` option guard, case-folded Photos drift check, cloud `DecompressionBombError` and non-string guards, `DiskCache`/geocoder resilience, dot-file/`._*` scanner filter, interrupt-safe pipeline drain, Immich/vocabulary/hierarchy/OCR/CLI edge cases, SQL `OFFSET` pagination, partially-acted dedup undo preservation, signed 64-bit webapp route bounds, remote `--web-host` and IPv6 URL formatting, streamed video `/review/original` + Judge `<video>` playback, and webapp template error/pagination fixes.
+
 ## [0.30.0] - 2026-11-16
 
 ### Added
