@@ -367,12 +367,14 @@ class TestFaceNamingFixes:
     def test_iter_reference_images_strips_and_skips_blank_names(self, tmp_path: Path):
         (tmp_path / "  Alice  .jpg").write_bytes(b"x")
         (tmp_path / "   .jpg").write_bytes(b"x")
-        padded_dir = tmp_path / "  Bob  "
+        # Windows silently strips trailing spaces from directory names on mkdir().
+        padded_dir = tmp_path / ("  Bob" if sys.platform == "win32" else "  Bob  ")
         padded_dir.mkdir()
         (padded_dir / "01.png").write_bytes(b"x")
-        blank_dir = tmp_path / "   "
-        blank_dir.mkdir()
-        (blank_dir / "01.jpg").write_bytes(b"x")
+        if sys.platform != "win32":
+            blank_dir = tmp_path / "   "
+            blank_dir.mkdir()
+            (blank_dir / "01.jpg").write_bytes(b"x")
 
         pairs = [(p.name, name) for p, name in _iter_reference_images(tmp_path)]
         names = [name for _, name in pairs]
