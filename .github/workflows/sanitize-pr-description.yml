@@ -1,20 +1,21 @@
 name: sanitize-pr-description
 
-# pull_request_target (not pull_request) so GITHUB_TOKEN keeps write access on
-# fork PRs — a plain pull_request event gets a read-only token for forks and the
-# pulls.update call would 403. Safe here: this workflow never checks out or
-# executes PR code; it only reads the PR body from the event payload and calls
-# the REST API.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize]
 
+# Read-only by default; only the job below may edit the pull request, and it
+# runs only for pull requests from this repository's own branches. A fork's
+# pull request never gets a write-scoped token from this workflow.
 permissions:
-  pull-requests: write
+  contents: read
 
 jobs:
   clean-pr:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
 
     steps:
       - name: Clean PR description
