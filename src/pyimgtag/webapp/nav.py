@@ -128,7 +128,7 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 .empty-state code{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;
                   background:var(--bg);padding:2px 6px;border-radius:4px}
 .empty-state a{color:var(--accent)}
-@media (max-width:1120px){
+@media (min-width:641px) and (max-width:1120px){
   .nav{flex-wrap:wrap;height:auto;padding:4px 12px;row-gap:0;overflow-x:visible}
   .nav-logo{margin-right:12px;padding:6px 0}
   .nav-link{height:34px;padding:0 8px}
@@ -137,6 +137,10 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-seri
 @media (max-width:900px){
   .page-hdr{flex-wrap:wrap;padding:20px 16px 0}
   .pills{flex-wrap:wrap;padding:12px 16px 0}
+}
+@media (max-width:640px){
+  .nav{padding:0 12px}
+  .nav-logo{margin-right:12px}
 }
 """
 
