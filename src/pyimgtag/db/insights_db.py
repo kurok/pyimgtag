@@ -80,21 +80,23 @@ class InsightsDB:
         )
         if not dated:
             return None
-        # image_date is ISO-8601 text ("YYYY-MM-DD..."), so substr() slices
-        # year / month / day without any date parsing.
+        # image_date is ISO-8601 ("YYYY-MM-DD...") or raw EXIF ("YYYY:MM:DD...");
+        # normalise colons in the date portion so both fold into the same buckets.
         per_year = self._conn.execute(
             "SELECT substr(image_date, 1, 4) AS y, COUNT(*) FROM processed_images "
             "WHERE image_date IS NOT NULL AND length(image_date) >= 7 "
             "GROUP BY y ORDER BY y"
         ).fetchall()
         per_month = self._conn.execute(
-            "SELECT substr(image_date, 1, 7) AS m, COUNT(*) FROM processed_images "
+            "SELECT replace(substr(image_date, 1, 7), ':', '-') AS m, COUNT(*) "
+            "FROM processed_images "
             "WHERE image_date IS NOT NULL AND length(image_date) >= 7 "
             "GROUP BY m ORDER BY m"
         ).fetchall()
         busiest_month = max(per_month, key=lambda r: (r[1], r[0])) if per_month else None
         busiest_day = self._conn.execute(
-            "SELECT substr(image_date, 1, 10) AS d, COUNT(*) AS cnt FROM processed_images "
+            "SELECT replace(substr(image_date, 1, 10), ':', '-') AS d, COUNT(*) AS cnt "
+            "FROM processed_images "
             "WHERE image_date IS NOT NULL AND length(image_date) >= 10 "
             "GROUP BY d ORDER BY cnt DESC, d LIMIT 1"
         ).fetchone()
@@ -255,14 +257,20 @@ class InsightsDB:
         errors = self._scalar("SELECT COUNT(*) FROM processed_images WHERE status = 'error'")
         # Duplicate totals come from the dedup tables (populated by
         # ``pyimgtag dedup scan``); an un-scanned library reports zeros.
-        dedup = DedupDB(self._conn).totals()
+        # Rank keepers with the same default preference as ``/dedup`` so
+        # reclaimable bytes agree across pages.
+        from pyimgtag.dedup_groups import summarize_group
+
+        dedup_db = DedupDB(self._conn)
+        unresolved = dedup_db.list_groups(include_resolved=False)
+        reclaimable = sum(summarize_group(g)["reclaimable_bytes"] for g in unresolved)
         return {
             "delete_candidates": cleanup.get("delete", {"count": 0, "bytes": 0}),
             "review_candidates": cleanup.get("review", {"count": 0, "bytes": 0}),
             "untagged": int(untagged or 0),
             "errors": int(errors or 0),
-            "duplicate_groups": dedup["groups"],
-            "duplicates_reclaimable_bytes": dedup["reclaimable_bytes"],
+            "duplicate_groups": len(unresolved),
+            "duplicates_reclaimable_bytes": reclaimable,
         }
 
     # --- public ------------------------------------------------------------

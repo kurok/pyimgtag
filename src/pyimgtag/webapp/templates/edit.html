@@ -113,6 +113,7 @@
     <p id="driftLabel">stale rows: <span id="driftDiskMissing">0</span> file
        missing on disk · <span id="driftPhotosMissing">0</span> not in Photos.app
        (of <span id="driftTotal">0</span> total).</p>
+    <p id="driftProbeNote" style="display:none;color:#b45309;font-size:12px"></p>
 
     <ul class="sample-list" id="driftSample"></ul>
 
@@ -213,6 +214,16 @@ async function loadDrift() {
       li.style.color = 'var(--muted)';
       li.textContent = '... and ' + (_driftCount - d.sample.length) + ' more';
       list.appendChild(li);
+    }
+    const noteEl = document.getElementById('driftProbeNote');
+    if (noteEl) {
+      if (d.photos_probe_error) {
+        noteEl.textContent = 'Note: Apple Photos probe degraded (' + d.photos_probe_error + '); showing disk-only drift.';
+        noteEl.style.display = 'block';
+      } else {
+        noteEl.textContent = '';
+        noteEl.style.display = 'none';
+      }
     }
     updatePruneButton();
   } catch (e) { /* leave the placeholder */ }

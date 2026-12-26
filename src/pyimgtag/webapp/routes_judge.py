@@ -56,11 +56,11 @@ def build_judge_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.get("/api/scores")
     async def list_scores(
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
         limit: int = Query(default=50, ge=1, le=200),
         sort: str = Query(default="rating_desc"),
-        min_rating: int | None = Query(default=None),
-        max_rating: int | None = Query(default=None),
+        min_rating: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
+        max_rating: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
     ) -> dict:
         return db.query_judge_results(
             offset=offset,

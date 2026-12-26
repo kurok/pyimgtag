@@ -8,6 +8,7 @@ printed Task Scheduler recipe — no automation in v1.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import os
 import re
@@ -152,8 +153,8 @@ def _quote_systemd_arg(arg: str) -> str:
     """
     if "\n" in arg or "\r" in arg:
         raise ValueError("systemd ExecStart arguments must not contain newlines")
-    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    if not escaped or any(c.isspace() or c in "'\"\\;%" for c in arg):
+    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    if not escaped or any(c.isspace() or c in "'\"\\;%$" for c in arg):
         return f'"{escaped}"'
     return escaped
 
@@ -220,10 +221,14 @@ def install_service(
         if path.exists():
             run(["launchctl", "unload", str(path)])
         path.write_text(render_launchd_plist(argv, log_path), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
         cmd = ["launchctl", "load", "-w", str(path)]
     else:
         existed = path.exists()
         path.write_text(render_systemd_unit(argv), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
         run(["systemctl", "--user", "daemon-reload"])
         cmd = ["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME]
         if existed and force:

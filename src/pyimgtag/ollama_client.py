@@ -498,9 +498,13 @@ def _parse_response(text: str) -> TagResult:
         raw_tags = []
     tags = normalize_tags(raw_tags)
 
-    summary = parsed.get("summary")
-    if summary and not isinstance(summary, str):
-        summary = str(summary)
+    summary_raw = parsed.get("summary")
+    if isinstance(summary_raw, str):
+        summary: str | None = summary_raw
+    elif summary_raw is None or isinstance(summary_raw, (bool, list, dict)):
+        summary = None
+    else:
+        summary = str(summary_raw)
 
     scene_category = _validated_enum(parsed.get("scene_category"), _SCENE_CATEGORY_ALLOWED)
     emotional_tone = _validated_enum(parsed.get("emotional_tone"), _EMOTIONAL_TONE_ALLOWED)
@@ -509,9 +513,13 @@ def _parse_response(text: str) -> TagResult:
     has_text_raw = parsed.get("has_text", False)
     has_text = bool(has_text_raw) if isinstance(has_text_raw, (bool, int)) else False
 
-    text_summary = parsed.get("text_summary")
-    if text_summary and not isinstance(text_summary, str):
-        text_summary = str(text_summary)
+    text_summary_raw = parsed.get("text_summary")
+    if isinstance(text_summary_raw, str):
+        text_summary: str | None = text_summary_raw
+    elif text_summary_raw is None or isinstance(text_summary_raw, (bool, list, dict)):
+        text_summary = None
+    else:
+        text_summary = str(text_summary_raw)
     if not has_text:
         text_summary = None
 
@@ -538,11 +546,18 @@ def _parse_judge_response(text: str) -> JudgeScores | None:
     if parsed is None:
         return None
 
-    def _clamp(val: object, default: int = 5) -> int:
+    import math
+
+    def _clamp(val: object) -> int | None:
+        if isinstance(val, bool) or val is None:
+            return None
         try:
-            return int(round(max(1.0, min(10.0, float(val)))))  # type: ignore[arg-type]
+            f = float(val)  # type: ignore[arg-type]
         except (TypeError, ValueError):
-            return default
+            return None
+        if not math.isfinite(f):
+            return None
+        return int(round(max(1.0, min(10.0, f))))
 
     reason_raw = parsed.get("reason", "")
     reason = reason_raw if isinstance(reason_raw, str) else ""
@@ -568,9 +583,16 @@ def _parse_judge_response(text: str) -> JudgeScores | None:
     )
     if "score" in parsed:
         score = _clamp(parsed["score"])
+        if score is None:
+            return None
     else:
-        vals = [_clamp(parsed[k]) for k in _LEGACY if k in parsed]
-        score = round(sum(vals) / len(vals)) if vals else 5
+        vals = [v for k in _LEGACY if k in parsed and (v := _clamp(parsed[k])) is not None]
+        if vals:
+            score = round(sum(vals) / len(vals))
+        elif verdict or reason:
+            score = 5
+        else:
+            return None
     return JudgeScores(score=score, verdict=verdict, reason=reason)
 
 

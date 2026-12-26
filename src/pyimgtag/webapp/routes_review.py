@@ -176,11 +176,29 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
         # breadcrumb so a systemic decode regression is discoverable in debug logs.
         logger.debug("thumbnail decode failed for %s: %s", image_path, exc)
 
-    # PIL failed (likely HEIC without pillow-heif installed) — try macOS sips,
-    # or extract a keyframe via ffmpeg for video clips.
+    # PIL failed (likely HEIC without pillow-heif installed, RAW, or video) —
+    # try macOS sips, RAW preview extraction, or ffmpeg keyframe extraction.
+    from pyimgtag.raw_converter import convert_raw_with_rawpy, extract_raw_thumbnail, is_raw
+
     lower_path = image_path.lower()
     if data is None and lower_path.endswith((".heic", ".heif")):
         data = _thumb_via_sips(image_path, size)
+    elif data is None and is_raw(image_path):
+        tmp_raw = extract_raw_thumbnail(image_path) or convert_raw_with_rawpy(image_path)
+        if tmp_raw is not None:
+            try:
+                with Image.open(tmp_raw) as raw_img:
+                    img = ImageOps.exif_transpose(raw_img) or raw_img
+                    img.thumbnail((size, size), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    img.convert("RGB").save(buf, format="JPEG", quality=75)
+                    data = buf.getvalue()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("RAW thumbnail decode failed for %s: %s", image_path, exc)
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp_raw.unlink(missing_ok=True)
+                    tmp_raw.parent.rmdir()
     elif data is None and lower_path.endswith(tuple(_VIDEO_MIME_BY_SUFFIX)):
         data = _thumb_via_ffmpeg(image_path, size)
 
@@ -277,10 +295,10 @@ def _read_video_range(safe_path: str, range_header: str | None) -> tuple | None:
                 start = max(0, total - int(last))
         except ValueError:
             start, end = 0, total - 1
-    # Clamp rather than reject: a player asking past the end should get the
-    # tail, not an error it will not recover from.
+    # Clamp rather than reject, and always cap chunk size so a wide range
+    # cannot pull a multi-GB video into memory at once.
     start = max(0, min(start, max(0, total - 1)))
-    end = max(start, min(end, total - 1))
+    end = max(start, min(end, total - 1, start + _MAX_OPEN_RANGE_CHUNK - 1))
 
     try:
         with path.open("rb") as handle:
@@ -326,7 +344,7 @@ def build_review_router(db: ProgressDB, api_base: str = "") -> Any:
     @router.get("/api/images")
     async def list_images(
         limit: int = Query(default=50, ge=1, le=200),
-        offset: int = Query(default=0, ge=0),
+        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
         cleanup: str | None = Query(default=None),
         status: str | None = Query(default=None),
         sort: str = Query(default="path_asc"),

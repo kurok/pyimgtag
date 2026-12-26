@@ -243,13 +243,21 @@ class ImageDB:
             conditions.append(bbox_sql)
             params.extend(bbox_params)
         if date_prefix:
-            # image_date is ISO-8601 text, so a prefix match is an exact
-            # year ("2024") / month ("2024-03") / day ("2024-03-17") filter.
-            # Expressed as a half-open range rather than LIKE/substr so the
-            # idx_pi_image_date index can serve it: no stored date can sort
-            # above ``prefix + U+FFFF`` while still starting with ``prefix``.
-            conditions.append("(pi.image_date >= ? AND pi.image_date < ?)")
-            params.extend([date_prefix, date_prefix + "\uffff"])
+            # image_date is ISO-8601 ("YYYY-MM-DD...") or raw EXIF ("YYYY:MM:DD...").
+            # Match both spellings via half-open range predicates so idx_pi_image_date
+            # can still serve the query and colon-dated legacy rows are never missed.
+            if "-" in date_prefix:
+                colon_prefix = date_prefix.replace("-", ":")
+                conditions.append(
+                    "((pi.image_date >= ? AND pi.image_date < ?) "
+                    "OR (pi.image_date >= ? AND pi.image_date < ?))"
+                )
+                params.extend(
+                    [date_prefix, date_prefix + "\uffff", colon_prefix, colon_prefix + "\uffff"]
+                )
+            else:
+                conditions.append("(pi.image_date >= ? AND pi.image_date < ?)")
+                params.extend([date_prefix, date_prefix + "\uffff"])
         if event_id is not None:
             # Served by idx_event_members_event; filtering here (not after the
             # query) keeps LIMIT meaning "N photos of this event".
@@ -264,10 +272,13 @@ class ImageDB:
             params.append(media_type)
 
         if tag is not None:
+            escaped = tag.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             conditions.append(
-                "EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE LOWER(value) LIKE LOWER(?))"
+                "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "
+                "EXISTS (SELECT 1 FROM json_each(pi.tags) "
+                "WHERE LOWER(value) LIKE LOWER(?) ESCAPE '\\')"
             )
-            params.append(f"%{tag}%")
+            params.append(f"%{escaped}%")
         if tags_any is not None:
             wanted = [t.lower() for t in tags_any]
             if not wanted:
@@ -276,6 +287,7 @@ class ImageDB:
                 # Placeholders are generated "?" markers; the values are bound.
                 placeholders = ", ".join("?" for _ in wanted)
                 clause = (
+                    "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "
                     "EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE LOWER(value) IN ("
                     + placeholders  # nosec B608
                     + "))"
@@ -323,7 +335,11 @@ class ImageDB:
     def _build_images_query(conditions: list[str], order_clause: str, limit: int | None) -> str:
         """Assemble the SELECT SQL for query_images from pre-validated parts."""
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-        limit_clause = f"LIMIT {int(limit)}" if limit is not None else ""
+        if limit is not None:
+            safe_limit = max(0, min(int(limit), (1 << 63) - 1))
+            limit_clause = f"LIMIT {safe_limit}"
+        else:
+            limit_clause = ""
         return (  # nosec B608
             "SELECT pi.file_path, pi.tags, pi.scene_summary, pi.processed_at, pi.status, "
             "pi.cleanup_class, pi.scene_category, pi.emotional_tone, pi.event_hint, "
@@ -568,7 +584,7 @@ class ImageDB:
         rows = self._conn.execute(
             "SELECT LOWER(value), COUNT(*) AS cnt "
             "FROM processed_images, json_each(tags) "
-            "WHERE tags IS NOT NULL "
+            "WHERE tags IS NOT NULL AND json_valid(tags) "
             "GROUP BY LOWER(value) "
             "ORDER BY cnt DESC, LOWER(value)"
         ).fetchall()
@@ -904,11 +920,11 @@ class ImageDB:
         """
         if not changes:
             return
-        self._conn.executemany(
-            "UPDATE processed_images SET image_date = ? WHERE file_path = ?",
-            [(date, path) for path, date in changes],
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.executemany(
+                "UPDATE processed_images SET image_date = ? WHERE file_path = ?",
+                [(date, path) for path, date in changes],
+            )
 
     def update_image_cleanup(self, file_path: str, cleanup_class: str | None) -> None:
         """Set or clear the cleanup_class for an image."""
@@ -938,6 +954,18 @@ class ImageDB:
                     f"DELETE FROM {table} WHERE {col} IN ({placeholders})",  # nosec B608
                     chunk,
                 )
+        # Prune parent events left empty and unresolved dedup groups left with <2 copies.
+        self._conn.execute(
+            "DELETE FROM events WHERE id NOT IN (SELECT DISTINCT event_id FROM event_members)"
+        )
+        self._conn.execute(
+            "DELETE FROM dedup_groups WHERE resolved_at IS NULL AND id NOT IN ("
+            "  SELECT group_id FROM dedup_members GROUP BY group_id HAVING COUNT(*) >= 2"
+            ")"
+        )
+        self._conn.execute(
+            "DELETE FROM dedup_members WHERE group_id NOT IN (SELECT id FROM dedup_groups)"
+        )
 
     def delete_image(self, file_path: str) -> bool:
         """Delete a photo from ``processed_images`` and all satellite tables.

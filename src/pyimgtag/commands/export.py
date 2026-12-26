@@ -48,6 +48,13 @@ def build_tag_tree(rows: list[dict], people: dict[str, set[str]] | None = None) 
     return tree_from_paths(paths)
 
 
+def _sanitize_xml_text(value: str) -> str:
+    """Strip XML 1.0 illegal control characters so ElementTree emits valid XML."""
+    import re
+
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value)
+
+
 def tag_tree_to_xml(tree: dict) -> str:
     """Render a tag tree as digiKam's ``<digikam-tags>`` XML.
 
@@ -58,7 +65,10 @@ def tag_tree_to_xml(tree: dict) -> str:
 
     def _add(parent: ET.Element, node: dict) -> None:
         for name in sorted(node):
-            element = ET.SubElement(parent, "tag", {"name": name})
+            clean = _sanitize_xml_text(name)
+            if not clean:
+                continue
+            element = ET.SubElement(parent, "tag", {"name": clean})
             _add(element, node[name])
 
     _add(root, tree)

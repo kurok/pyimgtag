@@ -83,14 +83,29 @@ class Event:
 
     @property
     def centroid(self) -> tuple[float, float] | None:
-        """Mean coordinate of the located members, or None when none are."""
+        """Spherical mean coordinate of the located members, or None when none are."""
         located = [p for p in self.members if p.has_location]
         if not located:
             return None
-        return (
-            sum(p.lat for p in located) / len(located),  # type: ignore[misc]
-            sum(p.lon for p in located) / len(located),  # type: ignore[misc]
-        )
+        if len(located) == 1:
+            return (float(located[0].lat), float(located[0].lon))  # type: ignore[arg-type]
+        x = y = z = 0.0
+        for p in located:
+            lat_r = math.radians(float(p.lat))  # type: ignore[arg-type]
+            lon_r = math.radians(float(p.lon))  # type: ignore[arg-type]
+            cos_lat = math.cos(lat_r)
+            x += cos_lat * math.cos(lon_r)
+            y += cos_lat * math.sin(lon_r)
+            z += math.sin(lat_r)
+        n = len(located)
+        x /= n
+        y /= n
+        z /= n
+        hyp = math.hypot(x, y)
+        if hyp == 0.0 and z == 0.0:
+            # Antipodal points cancel out; fall back to the first located point.
+            return (float(located[0].lat), float(located[0].lon))  # type: ignore[arg-type]
+        return (math.degrees(math.atan2(z, hyp)), math.degrees(math.atan2(y, x)))
 
     @property
     def places(self) -> list[str]:

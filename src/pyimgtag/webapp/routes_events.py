@@ -225,8 +225,12 @@ def build_events_router(db: ProgressDB, api_base: str = "") -> Any:
         events = db.list_events()
         return {"events": events, "stats": db.event_stats()}
 
+    _MAX_SQLITE_INT = (1 << 63) - 1
+
     @router.get("/api/events/{event_id}")
     async def get_event(event_id: int) -> dict:
+        if event_id < 0 or event_id > _MAX_SQLITE_INT:
+            raise HTTPException(status_code=404, detail=f"no event with id {event_id}")
         event = db.get_event(event_id)
         if event is None:
             raise HTTPException(status_code=404, detail=f"no event with id {event_id}")
@@ -234,6 +238,8 @@ def build_events_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.post("/api/events/{event_id}/name")
     async def rename_event(event_id: int, payload: dict = Body(...)) -> dict:
+        if event_id < 0 or event_id > _MAX_SQLITE_INT:
+            raise HTTPException(status_code=404, detail=f"no event with id {event_id}")
         raw_name = payload.get("name")
         name = raw_name.strip() if isinstance(raw_name, str) else ""
         if not name:

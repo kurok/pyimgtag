@@ -90,6 +90,9 @@ class ClipOnnxEmbedder:
         self._model_id = model_id
         # Typed Any: the concrete classes live in the optional [search] extra,
         # so they cannot be named here without importing it at module scope.
+        import threading
+
+        self._init_lock = threading.Lock()
         self._vision: Any = None
         self._text: Any = None
         self._tokenizer: Any = None
@@ -113,10 +116,12 @@ class ClipOnnxEmbedder:
 
     @staticmethod
     def _normalise(vector: np.ndarray) -> np.ndarray:
+        import math
+
         import numpy as np
 
         norm = float(np.linalg.norm(vector))
-        return vector / norm if norm else vector
+        return vector / norm if (math.isfinite(norm) and norm > 0.0) else vector
 
     def _preprocess(self, image: Image.Image) -> np.ndarray:
         """Resize-shortest-edge, centre-crop, rescale and normalise, as CLIP expects."""
@@ -149,7 +154,8 @@ class ClipOnnxEmbedder:
 
         from PIL import Image as PILImage
 
-        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
+        from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic
+        from pyimgtag.raw_converter import convert_raw_with_rawpy, extract_raw_thumbnail, is_raw
 
         with contextlib.suppress(ImportError):
             import pillow_heif
@@ -157,12 +163,19 @@ class ClipOnnxEmbedder:
             pillow_heif.register_heif_opener()  # pragma: no cover
 
         if self._vision is None:
-            self._vision = self._session(self._vision_path)
+            with self._init_lock:
+                if self._vision is None:
+                    self._vision = self._session(self._vision_path)
         temp_jpeg: Path | None = None
         open_path = path
-        if is_heic(path) and sips_available():
-            temp_jpeg = convert_heic_to_jpeg(path)
-            open_path = temp_jpeg
+        if is_heic(path):
+            with contextlib.suppress(RuntimeError):
+                temp_jpeg = convert_heic_to_jpeg(path)
+                open_path = temp_jpeg
+        elif is_raw(path):
+            temp_jpeg = extract_raw_thumbnail(path) or convert_raw_with_rawpy(path)
+            if temp_jpeg is not None:
+                open_path = temp_jpeg
         try:
             with PILImage.open(open_path) as image:
                 pixels = self._preprocess(image)
@@ -179,12 +192,20 @@ class ClipOnnxEmbedder:
         """Embed one free-text query into the shared space."""
         import numpy as np
 
-        if self._text is None:
-            self._text = self._session(self._text_path)
-        if self._tokenizer is None:
-            tokenizers = _require("tokenizers")
-            self._tokenizer = tokenizers.Tokenizer.from_file(str(self._tokenizer_path))
-        ids = self._tokenizer.encode(text).ids[:_MAX_TEXT_TOKENS]
+        if self._text is None or self._tokenizer is None:
+            with self._init_lock:
+                if self._text is None:
+                    self._text = self._session(self._text_path)
+                if self._tokenizer is None:
+                    tokenizers = _require("tokenizers")
+                    tok = tokenizers.Tokenizer.from_file(str(self._tokenizer_path))
+                    if hasattr(tok, "enable_truncation"):
+                        tok.enable_truncation(max_length=_MAX_TEXT_TOKENS)
+                    self._tokenizer = tok
+        ids = self._tokenizer.encode(text).ids
+        if len(ids) > _MAX_TEXT_TOKENS:
+            # Preserve the trailing EOS token (CLIP pools at argmax(input_ids)).
+            ids = [*ids[: _MAX_TEXT_TOKENS - 1], ids[-1]]
         out = self._text.run(["text_embeds"], {"input_ids": np.array([ids], dtype=np.int64)})[0]
         return self._normalise(out[0])
 

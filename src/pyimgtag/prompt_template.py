@@ -92,6 +92,12 @@ def validate_template(text: str, *, source: str = "<template>") -> str:
             f"{source}: unknown placeholder(s) {', '.join('{' + u + '}' for u in unknown)}; "
             f"allowed: {', '.join('{' + p + '}' for p in PLACEHOLDERS)}"
         )
+    # Dry-run format specs (e.g. {max_tags:s}) so invalid format codes fail at
+    # startup instead of mid-run.
+    try:
+        text.format(context="", vocabulary="", language="", max_tags=10, fields="")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PromptTemplateError(f"{source}: invalid format specification ({exc})") from exc
     if "fields" in fields_used:
         return text
     lowered = text.lower()

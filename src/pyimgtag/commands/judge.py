@@ -415,7 +415,7 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
             results.sort(key=lambda r: r.file_name)
 
         if args.output_json:
-            Path(args.output_json).write_text(
+            Path(args.output_json).expanduser().write_text(
                 json.dumps([_result_to_dict(r) for r in results], indent=2),
                 encoding="utf-8",
             )

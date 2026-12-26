@@ -62,6 +62,10 @@ def parse_day(value: str) -> str:
     text = str(value).strip()
     if not _DAY_RE.match(text):
         raise ValueError(f"expected a day 'YYYY-MM-DD', got {value!r}")
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"invalid calendar date {value!r}") from exc
     return text
 
 

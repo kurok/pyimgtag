@@ -43,7 +43,7 @@ def cmd_index(args: argparse.Namespace) -> int:
 
     try:
         paths = _collect_paths(args)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PermissionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     if not paths:
@@ -98,8 +98,12 @@ def _structured_filter(args: argparse.Namespace, db: ProgressDB) -> set[str] | N
         "date_prefix": args.year or args.month,
         "min_judge_score": args.min_score,
     }
-    if not any(v is not None for v in filters.values()) and not args.person:
+    has_structured = any(v is not None for v in filters.values())
+    if not has_structured and not args.person:
         return None
+    if not has_structured and args.person:
+        # Person-only filter works even on indexed photos not yet tagged by `run`.
+        return db.paths_for_person_label(args.person)
 
     rows = db.query_images(**filters)  # type: ignore[arg-type]
     paths = {r["file_path"] for r in rows}

@@ -339,14 +339,14 @@ def _handle_faces_scan(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",")}
+    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",") if e.strip()}
 
     try:
         if args.input_dir:
             files = scan_directory(args.input_dir, extensions)
         else:
             files = scan_photos_library(args.photos_library, extensions)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, PermissionError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
@@ -867,11 +867,15 @@ def _write_person_keywords(
         hierarchical = keyword_paths(people=people)
 
     if args.sidecar_only:
-        return write_xmp_sidecar(image_path, keywords=keywords, hierarchical=hierarchical)
+        return write_xmp_sidecar(
+            image_path, keywords=keywords, merge=True, hierarchical=hierarchical
+        )
 
     ext = Path(image_path).suffix.lower()
     if ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS:
-        return write_xmp_sidecar(image_path, keywords=keywords, hierarchical=hierarchical)
+        return write_xmp_sidecar(
+            image_path, keywords=keywords, merge=True, hierarchical=hierarchical
+        )
 
     return write_exif_description(
         image_path, keywords=keywords, merge=True, hierarchical=hierarchical

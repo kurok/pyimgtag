@@ -21,6 +21,8 @@ Two halves live here, split so the interesting one needs no ffmpeg at all:
 from __future__ import annotations
 
 import json
+import math
+import os
 import shutil
 import subprocess  # nosec B404 — fixed argv, never a shell string
 import tempfile
@@ -104,6 +106,14 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
     )
 
 
+def _safe_media_arg(file_path: str | Path) -> str:
+    """Prefix relative paths starting with '-' or containing ':' with './'."""
+    s = str(file_path)
+    if not os.path.isabs(s) and (s.startswith("-") or ":" in s):
+        return f"./{s}"
+    return s
+
+
 def probe(file_path: str | Path) -> VideoInfo:
     """Read duration, codec and dimensions from a clip.
 
@@ -125,7 +135,7 @@ def probe(file_path: str | Path) -> VideoInfo:
             "-show_streams",
             "-select_streams",
             "v:0",
-            str(file_path),
+            _safe_media_arg(file_path),
         ]
     )
     if proc.returncode != 0:
@@ -141,7 +151,8 @@ def probe(file_path: str | Path) -> VideoInfo:
 
     duration = fmt.get("duration") or stream.get("duration")
     try:
-        duration_sec = float(duration) if duration is not None else None
+        parsed_dur = float(duration) if duration is not None else None
+        duration_sec = parsed_dur if parsed_dur is not None and math.isfinite(parsed_dur) else None
     except (TypeError, ValueError):
         duration_sec = None
 
@@ -195,7 +206,7 @@ def sample_positions(duration_sec: float | None, count: int) -> list[float]:
     frame -- rather than nothing: a tagged first frame beats an untagged clip.
     """
     count = max(1, count)
-    if not duration_sec or duration_sec <= 0:
+    if not duration_sec or not math.isfinite(duration_sec) or duration_sec <= 0:
         return [0.0]
     if count == 1:
         return [duration_sec * 0.5]
@@ -242,13 +253,13 @@ def extract_frames(
                     "-ss",
                     f"{position:.3f}",
                     "-i",
-                    str(file_path),
+                    _safe_media_arg(file_path),
                     "-frames:v",
                     "1",
                     "-q:v",
                     "3",
                     "-y",
-                    str(out),
+                    _safe_media_arg(out),
                 ]
             )
             if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:

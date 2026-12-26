@@ -85,7 +85,7 @@ def lock_path_for_db(db_path: str | Path | None) -> Path:
     """``progress.db`` -> ``progress.db.watch.lock`` (default DB when ``None``)."""
     if db_path is None:
         db_path = Path.home() / ".cache" / "pyimgtag" / "progress.db"
-    p = Path(db_path)
+    p = Path(db_path).expanduser()
     return p.with_name(p.name + ".watch.lock")
 
 
@@ -97,25 +97,53 @@ class WatchLock:
         self._held = False
 
     def acquire(self) -> None:
+        import contextlib
+        import tempfile
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _attempt in range(2):
-            try:
-                fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:
-                holder = self._read_pid()
-                if holder is not None and holder != os.getpid() and _pid_alive(holder):
-                    raise WatchLockHeld(self.path, holder) from None
-                # Stale (dead pid or garbage) — reclaim and retry the exclusive create.
-                try:
-                    self.path.unlink()
-                except FileNotFoundError:
-                    pass  # already removed by another racing watch process
-                continue
+        # Write our PID into a private temp file first, then atomically link
+        # it to ``self.path`` so a racing process never observes a 0-byte lock.
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
+        )
+        tmp = Path(tmp_name)
+        try:
+            os.chmod(tmp, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(str(os.getpid()))
-            self._held = True
-            return
-        raise WatchLockHeld(self.path, self._read_pid() or -1)
+            for _attempt in range(2):
+                try:
+                    os.link(tmp, self.path)
+                    self._held = True
+                    return
+                except FileExistsError:
+                    holder = self._read_pid()
+                    if holder is not None and holder != os.getpid() and _pid_alive(holder):
+                        raise WatchLockHeld(self.path, holder) from None
+                    # Stale (dead pid or garbage) — reclaim and retry.
+                    try:
+                        self.path.unlink()
+                    except FileNotFoundError:
+                        pass  # already removed by another racing watch process
+                    continue
+                except OSError:
+                    # Filesystem without hardlink support: fall back to O_EXCL.
+                    try:
+                        lfd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    except FileExistsError:
+                        holder = self._read_pid()
+                        if holder is not None and holder != os.getpid() and _pid_alive(holder):
+                            raise WatchLockHeld(self.path, holder) from None
+                        with contextlib.suppress(FileNotFoundError):
+                            self.path.unlink()
+                        continue
+                    with os.fdopen(lfd, "w", encoding="utf-8") as fh:
+                        fh.write(str(os.getpid()))
+                    self._held = True
+                    return
+            raise WatchLockHeld(self.path, self._read_pid() or -1)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _read_pid(self) -> int | None:
         try:
@@ -178,6 +206,7 @@ class _Watcher:
         prompt_builder: Any,
         extensions: set[str],
         vocabulary: Vocabulary | None = None,
+        video_extensions: set[str] | None = None,
     ) -> None:
         self.args = args
         self.session = session
@@ -185,6 +214,7 @@ class _Watcher:
         self.prompt_builder = prompt_builder
         self.extensions = extensions
         self.vocabulary = vocabulary
+        self.video_extensions = video_extensions or set()
         self.previous: dict[str, Signature] = {}
         # Files that errored, keyed by the signature that errored — skipped
         # until they change so a persistently failing file does not hit the
@@ -274,6 +304,14 @@ class _Watcher:
             self.session.set_counter("cycles", self.cycles)
             return True
         source_type, files = scan
+        video_exts = getattr(self, "video_extensions", None)
+        if video_exts:
+            from pyimgtag.scanner import partition_media
+
+            images, videos = partition_media(files, video_extensions=video_exts)
+            files = images + videos
+        if getattr(self.args, "newest_first", False) and files:
+            _run._sort_newest_first(files)
         todo, pending = self._candidates(files)
         stats = self._tag(todo, source_type, len(files)) if todo else _run._new_stats(len(files))
         summary = {
@@ -330,7 +368,8 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # watch is incremental by definition.
     args.skip_existing = True
     args.no_cache = False
-    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",")}
+    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",") if e.strip()}
+    active_video_exts: set[str] = set()
     if getattr(args, "include_video", False):
         from pyimgtag.video import DEFAULT_VIDEO_EXTENSIONS, ffmpeg_available
 
@@ -342,6 +381,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         )
         if ffmpeg_available():
             extensions |= video_exts
+            active_video_exts = video_exts
         else:
             print(
                 "Warning: --include-video needs ffmpeg and ffprobe on PATH; "
@@ -394,7 +434,15 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         except (ValueError, OSError):  # not on the main thread / unsupported
             pass
 
-    watcher = _Watcher(args, session, stop, prompt_builder, extensions, vocabulary)
+    watcher = _Watcher(
+        args,
+        session,
+        stop,
+        prompt_builder,
+        extensions,
+        vocabulary,
+        video_extensions=active_video_exts,
+    )
     _log(
         f"watching {args.input_dir or args.photos_library} every {args.interval:g}s "
         f"(lock {lock.path})"

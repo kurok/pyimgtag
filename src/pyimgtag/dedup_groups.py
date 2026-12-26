@@ -232,14 +232,17 @@ def quarantine_destination(file_path: str, dest_dir: str) -> Path:
     """Map a source path into the quarantine directory, preserving structure.
 
     ``/a/b/c.jpg`` with ``dest_dir=/q`` becomes ``/q/a/b/c.jpg``; the
-    filesystem root (or the Windows drive) is dropped so the result stays
-    inside *dest_dir*.
+    filesystem root (or the Windows drive) and any ``..`` traversal segments
+    are dropped/normalized so the result always stays inside *dest_dir*.
     """
-    src = Path(file_path)
+    norm = os.path.normpath(file_path)
+    src = Path(norm)
     # ``anchor`` covers "/" on POSIX and "C:\\", "\\" or "\\\\server\\share\\" on
-    # Windows; dropping it is what keeps the result inside *dest_dir*.
+    # Windows; dropping it and stripping any leading ".." parts keeps the result
+    # strictly inside *dest_dir*.
     rel = src.relative_to(src.anchor) if src.anchor else src
-    return Path(dest_dir).expanduser().joinpath(*rel.parts)
+    safe_parts = [part for part in rel.parts if part not in ("", ".", "..")]
+    return Path(dest_dir).expanduser().joinpath(*safe_parts)
 
 
 def action_never_completed(member: dict) -> bool:
@@ -509,7 +512,15 @@ def _candidate_pairs(
     found at least once and the caller verifies it with the exact Hamming
     distance.
     """
-    bands, radius = _plan_bands(bits, threshold, len(indices))
+    try:
+        bands, radius = _plan_bands(bits, threshold, len(indices))
+    except ValueError:
+        # Very large threshold (e.g. >= 32 for 64-bit hashes): fall back to
+        # direct pairwise comparison instead of crashing.
+        for pos, idx in enumerate(indices):
+            for other in indices[:pos]:
+                yield other, idx
+        return
     widths = [(bits // bands) + (1 if b < bits % bands else 0) for b in range(bands)]
     shifts = [sum(widths[:b]) for b in range(bands)]
     masks = [(1 << w) - 1 for w in widths]

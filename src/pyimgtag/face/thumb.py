@@ -70,11 +70,13 @@ def face_thumbnail_b64(
             if max(iw, ih) > _DETECT_MAX_DIM:
                 det_scale = _DETECT_MAX_DIM / max(iw, ih)
                 rw = max(1, int(iw * det_scale))
-                inv = iw / rw
-                bbox_x = round(bbox_x * inv)
-                bbox_y = round(bbox_y * inv)
-                bbox_w = round(bbox_w * inv)
-                bbox_h = round(bbox_h * inv)
+                rh = max(1, int(ih * det_scale))
+                inv_x = iw / rw
+                inv_y = ih / rh
+                bbox_x = round(bbox_x * inv_x)
+                bbox_y = round(bbox_y * inv_y)
+                bbox_w = round(bbox_w * inv_x)
+                bbox_h = round(bbox_h * inv_y)
 
             pad_x = math.ceil(bbox_w * padding)
             pad_y = math.ceil(bbox_h * padding)

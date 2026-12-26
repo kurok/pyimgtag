@@ -63,9 +63,15 @@ def convert_heic_to_jpeg(
     output_path = output_dir / (input_path.stem + ".jpg")
 
     try:
+        in_arg = str(input_path)
+        if not input_path.is_absolute() and in_arg.startswith("-"):
+            in_arg = f"./{in_arg}"
+        out_arg = str(output_path)
+        if not output_path.is_absolute() and out_arg.startswith("-"):
+            out_arg = f"./{out_arg}"
         try:
             proc = subprocess.run(  # nosec B603 B607
-                ["sips", "-s", "format", "jpeg", str(input_path), "--out", str(output_path)],
+                ["sips", "-s", "format", "jpeg", in_arg, "--out", out_arg],
                 capture_output=True,
                 text=True,
                 timeout=30,

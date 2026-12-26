@@ -158,6 +158,8 @@ class SearchDB:
         200 MB and a single numpy dot product — which is well under the 1 s
         budget and costs no extra dependency. Revisit only if profiling says so.
         """
+        import math
+
         import numpy as np
 
         if allowed_paths is not None and not allowed_paths:
@@ -165,14 +167,21 @@ class SearchDB:
         if limit is not None and limit <= 0:
             return []
 
+        dim = int(query.shape[0])
+        expected_bytes = dim * 4
+        norm = float(np.linalg.norm(query))
+        if not math.isfinite(norm) or norm == 0.0:
+            return []
+
         rows = self._conn.execute(
             "SELECT file_path, embedding FROM image_embeddings WHERE dim = ?",
-            (int(query.shape[0]),),
+            (dim,),
         ).fetchall()
         if allowed_paths is not None:
             rows = [r for r in rows if r[0] in allowed_paths]
         if exclude_paths:
             rows = [r for r in rows if r[0] not in exclude_paths]
+        rows = [r for r in rows if r[1] is not None and len(r[1]) == expected_bytes]
         if not rows:
             return []
 
@@ -180,14 +189,19 @@ class SearchDB:
         # Stored vectors are unit-normalised at write time, so a dot product is
         # the cosine. Normalise the query defensively: a caller passing a raw
         # model output should still get cosines rather than dot products.
-        norm = float(np.linalg.norm(query))
-        q = query.astype("float32") / norm if norm else query.astype("float32")
+        q = query.astype("float32") / norm
         scores = matrix @ q
+
+        finite_mask = np.isfinite(scores)
+        if not bool(np.all(finite_mask)):
+            scores = np.where(finite_mask, scores, -np.inf)
 
         order = np.argsort(-scores)[:limit] if limit is not None else np.argsort(-scores)
         out: list[tuple[str, float]] = []
         for i in order:
             score = float(scores[i])
+            if not math.isfinite(score):
+                continue
             if min_score is not None and score < min_score:
                 break
             out.append((rows[int(i)][0], score))
