@@ -160,11 +160,15 @@ class Vocabulary:
         if root is None:
             return [normalize_tag(tag)]
         out: list[str] = []
+        seen: set[str] = set()
         stack = [root]
         while stack:
             cur = stack.pop(0)
+            if cur in seen:
+                continue
+            seen.add(cur)
             out.append(cur)
-            stack = self.children(cur) + stack
+            stack = [c for c in self.children(cur) if c not in seen] + stack
         return out
 
     def path(self, tag: str) -> list[str]:
@@ -247,7 +251,7 @@ def _read_document(path: Path) -> Any:
     """Parse *path* as YAML (if PyYAML is available) or JSON."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise VocabularyError(f"{path}: cannot read vocabulary file: {exc}") from exc
 
     suffix = path.suffix.lower()
@@ -339,7 +343,8 @@ class _Builder:
                 unknown = set(spec) - {"synonyms", "children"}
                 if unknown:
                     raise self.fail(
-                        f"{sub}.{tag}", f"unknown option(s): {', '.join(sorted(unknown))}"
+                        f"{sub}.{tag}",
+                        f"unknown option(s): {', '.join(sorted(str(k) for k in unknown))}",
                     )
                 if "synonyms" in spec:
                     self.add_synonyms(spec["synonyms"], f"{sub}.{tag}", tag)
@@ -369,7 +374,9 @@ def load_vocabulary(path: str | Path) -> Vocabulary:
         raise VocabularyError(f"{p}: top level must be a mapping with a 'tags' key")
     unknown = set(doc) - {"tags", "strict"}
     if unknown:
-        raise VocabularyError(f"{p}: unknown top-level key(s): {', '.join(sorted(unknown))}")
+        raise VocabularyError(
+            f"{p}: unknown top-level key(s): {', '.join(sorted(str(k) for k in unknown))}"
+        )
     if "tags" not in doc:
         raise VocabularyError(f"{p}: missing required 'tags' list")
     strict = doc.get("strict", False)

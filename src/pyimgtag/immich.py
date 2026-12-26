@@ -168,12 +168,31 @@ class ImmichClient:
                 "lte": _isoformat(taken_at + window),
             }
         payload: dict[str, Any] = {"filter": search_filter, "size": _PAGE_SIZE}
-        data = self._request("POST", "/search/metadata", payload) or {}
-        return list((data.get("assets") or {}).get("items") or [])
+        data = self._request("POST", "/search/metadata", payload)
+        if data is None:
+            return []
+        if not isinstance(data, dict):
+            raise ImmichError("POST /search/metadata returned unexpected JSON shape")
+        assets = data.get("assets")
+        if assets is None:
+            return []
+        if not isinstance(assets, dict):
+            raise ImmichError("POST /search/metadata 'assets' must be a JSON object")
+        items = assets.get("items")
+        if items is None:
+            return []
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ImmichError("POST /search/metadata 'assets.items' must be a list of objects")
+        return list(items)
 
     def list_tags(self) -> list[dict]:
         """Every tag on the server."""
-        return list(self._request("GET", "/tags") or [])
+        raw = self._request("GET", "/tags")
+        if raw is None:
+            return []
+        if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+            raise ImmichError("GET /tags returned unexpected JSON shape")
+        return list(raw)
 
     # --- writes -----------------------------------------------------------
 
@@ -192,8 +211,12 @@ class ImmichClient:
         """
         if not names:
             return {}
-        rows = self._request("PUT", "/tags", {"tags": sorted(names)}) or []
-        return {str(r["value"]): str(r["id"]) for r in rows if r.get("id") and r.get("value")}
+        raw = self._request("PUT", "/tags", {"tags": sorted(names)})
+        if raw is None or (isinstance(raw, dict) and not raw):
+            return {}
+        if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
+            raise ImmichError("PUT /tags returned unexpected JSON shape")
+        return {str(r["value"]): str(r["id"]) for r in raw if r.get("id") and r.get("value")}
 
     def tag_assets(self, tag_ids: list[str], asset_ids: list[str]) -> None:
         """Attach tags to assets in bulk, chunked to avoid payload limits.
@@ -230,7 +253,7 @@ def resolve_api_key(explicit: str | None) -> str:
     Raises:
         ImmichError: Neither source provided one.
     """
-    key = explicit or os.environ.get(API_KEY_ENV)
+    key = (explicit or "").strip() or os.environ.get(API_KEY_ENV, "").strip() or None
     if not key:
         raise ImmichError(
             f"No API key. Set {API_KEY_ENV} in the environment (preferred -- a "
@@ -258,12 +281,27 @@ def match_asset(file_name: str, taken_at: datetime | None, candidates: list[dict
 
     viable = []
     for asset in candidates:
+        if not isinstance(asset, dict):
+            continue
         if str(asset.get("originalFileName") or "") != file_name:
             continue
-        remote = _parse_iso(asset.get("localDateTime") or asset.get("fileCreatedAt"))
+        local_dt = _parse_iso(asset.get("localDateTime"))
+        remote: datetime | None
+        if local_dt is not None:
+            remote = local_dt
+            use_utc = False
+        else:
+            remote = _parse_iso(asset.get("fileCreatedAt"))
+            use_utc = (
+                remote is not None and remote.tzinfo is not None and taken_at.tzinfo is not None
+            )
         if remote is None:
             continue
-        if abs(_naive(remote) - _naive(taken_at)) <= MATCH_WINDOW:
+        if use_utc:
+            delta = abs(remote.astimezone(timezone.utc) - taken_at.astimezone(timezone.utc))
+        else:
+            delta = abs(_naive(remote) - _naive(taken_at))
+        if delta <= MATCH_WINDOW:
             viable.append(asset)
 
     if not viable:

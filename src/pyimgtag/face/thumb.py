@@ -40,7 +40,7 @@ def face_thumbnail_b64(
     Returns:
         Base64-encoded JPEG string, or None on any error.
     """
-    if bbox_w <= 0 or bbox_h <= 0:
+    if bbox_w <= 0 or bbox_h <= 0 or size <= 0:
         return None
 
     converted = None
@@ -90,6 +90,12 @@ def face_thumbnail_b64(
                 return None
 
             cropped = src.crop((left, top, right, bottom)).convert("RGB")
+
+        thumb = cropped.resize((size, size), Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        thumb.save(buf, format="JPEG", quality=80)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
     except Exception as exc:  # noqa: BLE001 — thumbnail rendering must never crash the faces UI
         logger.debug("face thumbnail failed for %s: %s", image_path, exc)
         return None
@@ -98,9 +104,3 @@ def face_thumbnail_b64(
             converted.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 converted.parent.rmdir()  # removes the owned mkdtemp dir only when empty
-
-    thumb = cropped.resize((size, size), Image.Resampling.LANCZOS)
-
-    buf = io.BytesIO()
-    thumb.save(buf, format="JPEG", quality=80)
-    return base64.b64encode(buf.getvalue()).decode("ascii")

@@ -15,24 +15,25 @@ def _first_of(text: str, chars: str) -> int | None:
 
 
 def shorten(text: str, width: int) -> str:
-    """Cut *text* to *width* characters on a word boundary, marked with "…".
+    """Cut *text* to *width* terminal cells on a word boundary, marked with "…".
 
     Args:
         text: The text to fit.
-        width: The column width, in characters.
+        width: The column width, in terminal cells.
 
     Returns:
         *text* unchanged when it fits, else its start plus ``"…"``.
     """
-    if len(text) <= width:
+    if display_width(text) <= width:
         return text
     if width <= 1:
-        return _ELLIPSIS[:width]
-    cut = text[: width - 1]
-    if text[width - 1] != " ":
+        return _ELLIPSIS[: max(0, width)]
+    cut = _head_fitting(text, width - 1)
+    next_char = text[len(cut)] if len(cut) < len(text) else ""
+    if next_char != " ":
         # The cut falls inside a word: back up to the previous space.
         space = cut.rfind(" ")
-        if space >= width // 2:
+        if space >= 0 and display_width(cut[:space]) >= width // 2:
             cut = cut[:space]
     return cut.rstrip(" ,;:—-") + _ELLIPSIS
 
@@ -106,6 +107,23 @@ def _char_width(char: str) -> int:
     if unicodedata.combining(char):
         return 0
     return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def _head_fitting(text: str, width: int) -> str:
+    """The longest start of *text* that fits in *width* terminal cells.
+
+    Zero-width combining marks attached to a kept base character are included
+    so a combining sequence is never split across the cut.
+    """
+    used = 0
+    end = 0
+    for i, char in enumerate(text):
+        w = _char_width(char)
+        if used + w > width:
+            break
+        used += w
+        end = i + 1
+    return text[:end]
 
 
 def _tail_fitting(text: str, width: int) -> str:

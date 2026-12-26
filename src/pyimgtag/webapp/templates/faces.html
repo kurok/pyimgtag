@@ -226,6 +226,7 @@ function setFilter(f) {
   _uaOffset = 0;
   _trOffset = 0;
   _selected.clear();
+  updateSelectionUI();
   document.querySelectorAll('.filter-btn').forEach(b =>
     b.classList.toggle('active', b.dataset.filter === f));
   const isUA = f === 'unassigned';
@@ -261,7 +262,8 @@ async function load() {
   _syncUrl();
   document.getElementById('status').textContent = 'Loading…';
   const url = '{{ api_base }}/api/persons/with-faces?offset=' + _offset
-    + '&limit=' + PAGE_SIZE + '&filter=' + _filter + '&sort=' + _sort;
+    + '&limit=' + PAGE_SIZE + '&filter=' + encodeURIComponent(_filter)
+    + '&sort=' + encodeURIComponent(_sort);
   let data;
   try {
     data = await apiFetch(url);
@@ -274,9 +276,9 @@ async function load() {
   const persons = data.items;
 
   // The last person on the last page disappeared (deleted / merged /
-  // filtered out) — step back a page, mirroring the person-detail pager.
+  // filtered out) — jump directly to the last valid page.
   if (persons.length === 0 && _offset > 0) {
-    _offset = Math.max(0, _offset - PAGE_SIZE);
+    _offset = _total > 0 ? Math.floor((_total - 1) / PAGE_SIZE) * PAGE_SIZE : 0;
     load();
     return;
   }
@@ -330,6 +332,14 @@ async function loadUnassigned() {
     return;
   }
   _uaTotal = data.total;
+  if (data.items.length === 0 && _uaOffset > 0) {
+    _uaOffset = _uaTotal > 0 ? Math.floor((_uaTotal - 1) / UA_PAGE_SIZE) * UA_PAGE_SIZE : 0;
+    _selected.clear();
+    updateSelectionUI();
+    loadUnassigned();
+    return;
+  }
+  updateSelectionUI();
   document.getElementById('status').textContent = _uaTotal + ' unassigned face(s)';
 
   const grid = document.getElementById('unassigned-grid');
@@ -561,6 +571,13 @@ async function loadTrash() {
     return;
   }
   _trTotal = data.total;
+  if (data.items.length === 0 && _trOffset > 0) {
+    _trOffset = _trTotal > 0 ? Math.floor((_trTotal - 1) / UA_PAGE_SIZE) * UA_PAGE_SIZE : 0;
+    _selected.clear();
+    updateSelectionUI();
+    loadTrash();
+    return;
+  }
   document.getElementById('status').textContent = _trTotal + ' dismissed face(s)';
   document.getElementById('trash-count').textContent = '0 selected';
 

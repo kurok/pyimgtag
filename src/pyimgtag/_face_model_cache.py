@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import types
 import urllib.request
 import warnings
@@ -37,6 +38,7 @@ _MODEL_FILES: list[tuple[str, int]] = [
 ]
 
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "pyimgtag" / "face_models"
+_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
 
 def _cache_dir() -> Path:
@@ -51,11 +53,25 @@ def _download(name: str, approx_bytes: int, dest: Path) -> None:
         stacklevel=5,
     )
     url = f"{_BASE}/{name}"
-    tmp = dest.with_suffix(".tmp")
+    with tempfile.NamedTemporaryFile(
+        dir=dest.parent,
+        prefix=f".{dest.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as fh:
+        tmp = Path(fh.name)
     try:
         urllib.request.urlretrieve(url, tmp)  # nosec B310 — _BASE is a hardcoded https:// URL
-        tmp.rename(dest)
-    except Exception:
+        if tmp.stat().st_size == 0:
+            raise OSError(f"Downloaded face model {name} is empty")
+        with tmp.open("rb") as f:
+            head = f.read(len(_LFS_POINTER_PREFIX))
+        if head.startswith(_LFS_POINTER_PREFIX):
+            raise OSError(
+                f"Downloaded face model {name} is a Git LFS pointer instead of binary data"
+            )
+        tmp.replace(dest)
+    except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 

@@ -23,12 +23,16 @@ with plain fakes.
 
 from __future__ import annotations
 
+import logging
+import math
 import os
 import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any, TypeVar
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -74,10 +78,11 @@ def resolve_jobs(value: Any, backend: str | None = None) -> int:
 
 
 def resolve_max_rps(value: Any) -> float | None:
-    """Return a positive requests-per-second cap, or ``None`` for unlimited."""
+    """Return a finite positive requests-per-second cap, or ``None`` for unlimited."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if value > 0 else None
+    rate = float(value)
+    return rate if math.isfinite(rate) and rate > 0 else None
 
 
 class RateLimiter:
@@ -87,19 +92,34 @@ class RateLimiter:
         """Create a limiter allowing ``rate`` acquisitions per second.
 
         Args:
-            rate: Sustained requests per second; must be positive.
-            burst: Bucket capacity. Defaults to ``max(1.0, rate)``.
+            rate: Sustained requests per second; must be finite and positive.
+            burst: Bucket capacity; must be finite and positive when provided.
+                Defaults to ``max(1.0, rate)``.
         """
-        if rate <= 0:
-            raise ValueError("rate must be positive")
+        if isinstance(rate, bool) or not math.isfinite(rate) or rate <= 0:
+            raise ValueError("rate must be a finite positive number")
         self._rate = float(rate)
-        self._capacity = float(burst) if burst is not None else max(1.0, float(rate))
+        if burst is not None:
+            if isinstance(burst, bool) or not math.isfinite(burst) or burst <= 0:
+                raise ValueError("burst must be a finite positive number")
+            self._capacity = float(burst)
+        else:
+            self._capacity = max(1.0, self._rate)
         self._tokens = self._capacity
         self._updated = time.monotonic()
         self._lock = threading.Lock()
 
     def acquire(self, tokens: float = 1.0) -> float:
         """Block until ``tokens`` are available; return the seconds slept."""
+        if (
+            isinstance(tokens, bool)
+            or not math.isfinite(tokens)
+            or tokens < 0
+            or tokens > self._capacity
+        ):
+            raise ValueError("tokens must be finite and between 0 and burst capacity")
+        if tokens == 0:
+            return 0.0
         slept = 0.0
         while True:
             with self._lock:
@@ -129,7 +149,11 @@ def set_global_rate_limit(rps: float | None) -> None:
     """
     global _global_limiter
     with _global_limiter_lock:
-        _global_limiter = RateLimiter(rps) if rps and rps > 0 else None
+        _global_limiter = (
+            RateLimiter(rps)
+            if rps is not None and not isinstance(rps, bool) and math.isfinite(rps) and rps > 0
+            else None
+        )
 
 
 def get_global_rate_limit() -> RateLimiter | None:
@@ -258,7 +282,14 @@ def run_pipeline(
             # files agree on exactly what was processed.
             executor.shutdown(wait=True, cancel_futures=True)
             for future, seq in pending.items():
-                buffer[seq] = _SKIPPED if future.cancelled() else future.result()
+                if future.cancelled():
+                    buffer[seq] = _SKIPPED
+                    continue
+                try:
+                    buffer[seq] = future.result()
+                except Exception as exc:  # noqa: BLE001 — save completed siblings before exiting
+                    logger.warning("Worker failed while draining after interrupt: %s", exc)
+                    buffer[seq] = _SKIPPED
             pending.clear()
             _flush()
     finally:

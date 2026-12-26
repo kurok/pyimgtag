@@ -102,6 +102,8 @@
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer" onclick="closeLightbox(event)">
   <img id="lightboxImg" alt="" />
+  <video id="lightboxVideo" controls playsinline style="display:none;max-width:95vw;max-height:95vh">
+  </video>
   <button type="button" class="lightbox-close" aria-label="Close" onclick="closeLightbox(event)">&times;</button>
 </div>
 <script>
@@ -189,9 +191,27 @@ function _lightboxClosed() {
   _lightboxReturn = null;
   if (back && back.isConnected && typeof back.focus === 'function') back.focus();
 }
+const _VIDEO_SUFFIXES = ['.mp4', '.mov', '.m4v'];
+
 function openLightbox(path) {
   const lb = document.getElementById('lightbox');
   const img = document.getElementById('lightboxImg');
+  const video = document.getElementById('lightboxVideo');
+  const lower = String(path).toLowerCase();
+  if (_VIDEO_SUFFIXES.some((s) => lower.endsWith(s))) {
+    lb.setAttribute('aria-label', 'Video viewer');
+    img.style.display = 'none';
+    img.removeAttribute('src');
+    video.style.display = 'block';
+    video.src = '/review/video?path=' + encodeURIComponent(path);
+    lb.classList.add('open');
+    _lightboxOpened();
+    return;
+  }
+  lb.setAttribute('aria-label', 'Photo viewer');
+  video.style.display = 'none';
+  video.removeAttribute('src');
+  img.style.display = 'block';
   // Re-use the review router's /original endpoint — both routers
   // mount their own copy bound to the same DB, so the path lookup
   // succeeds for any judged image regardless of which page opened it.
@@ -200,10 +220,14 @@ function openLightbox(path) {
   _lightboxOpened();
 }
 function closeLightbox(e) {
-  if (e && e.target && e.target.tagName === 'IMG') return;
+  if (e && e.target && ['IMG', 'VIDEO'].includes(e.target.tagName)) return;
   document.getElementById('lightbox').classList.remove('open');
   _lightboxClosed();
   document.getElementById('lightboxImg').removeAttribute('src');
+  const video = document.getElementById('lightboxVideo');
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
 }
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeLightbox();

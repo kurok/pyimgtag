@@ -190,8 +190,7 @@ function updateRunButton() {
 
 async function loadDrift() {
   try {
-    const r = await fetch('{{ api_base }}/api/drift');
-    const d = await r.json();
+    const d = await apiFetch('{{ api_base }}/api/drift');
     _driftCount = d.disk_missing + d.photos_missing;
     _pruneCount = d.disk_missing;
     document.getElementById('driftDeadCount').textContent = _driftCount;
@@ -306,6 +305,8 @@ async function pollStatus() {
   // (the initial pollStatus() call below otherwise renders one frozen snapshot).
   if (d.state === 'running' && !_pollHandle) {
     _polling = true;
+    updateRunButton();
+    updatePruneButton();
     _pollHandle = setInterval(pollStatus, 1000);
   }
   const pill = document.getElementById('statePill');

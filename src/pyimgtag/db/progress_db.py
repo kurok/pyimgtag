@@ -798,6 +798,7 @@ class ProgressDB:
         date_prefix: str | None = None,
         media_type: str | None = None,
         event_id: int | None = None,
+        offset: int = 0,
     ) -> list[dict]:
         """Delegate to :meth:`ImageDB.query_images`."""
         return self._images.query_images(
@@ -818,6 +819,7 @@ class ProgressDB:
             date_prefix,
             media_type,
             event_id,
+            offset,
         )
 
     def export_rows(self) -> list[dict]:

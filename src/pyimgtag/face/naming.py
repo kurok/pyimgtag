@@ -16,7 +16,9 @@ embeddings; only :func:`load_reference_embeddings` touches the optional
 from __future__ import annotations
 
 import logging
+import math
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
+_EXPECTED_EMBEDDING_DIM = 128
 
 # Match thresholds mirror the Photos-import linker: a cluster is named only when
 # its centroid is within _MATCH_THRESHOLD of a reference centroid AND clearly
@@ -49,6 +52,22 @@ class NameMatch:
     face_count: int
 
 
+def _valid_embeddings(embs: Iterable[np.ndarray]) -> list[np.ndarray]:
+    """Filter *embs* down to finite 1-D 128-element float64 vectors."""
+    import numpy as np
+
+    valid: list[np.ndarray] = []
+    for emb in embs:
+        arr = np.asarray(emb, dtype=np.float64)
+        if (
+            arr.ndim == 1
+            and arr.shape[0] == _EXPECTED_EMBEDDING_DIM
+            and bool(np.all(np.isfinite(arr)))
+        ):
+            valid.append(arr)
+    return valid
+
+
 def _iter_reference_images(ref_dir: str | Path):
     """Yield ``(image_path, person_name)`` pairs from a reference folder.
 
@@ -59,11 +78,17 @@ def _iter_reference_images(ref_dir: str | Path):
     root = Path(ref_dir)
     for entry in sorted(root.iterdir()):
         if entry.is_dir():
+            name = entry.name.strip()
+            if not name:
+                continue
             for img in sorted(entry.iterdir()):
                 if img.is_file() and img.suffix.lower() in _IMAGE_EXTENSIONS:
-                    yield img, entry.name
+                    yield img, name
         elif entry.is_file() and entry.suffix.lower() in _IMAGE_EXTENSIONS:
-            yield entry, entry.stem
+            name = entry.stem.strip()
+            if not name:
+                continue
+            yield entry, name
 
 
 def load_reference_embeddings(
@@ -117,9 +142,17 @@ def match_clusters_to_references(
     """
     import numpy as np
 
-    ref_centroids = {
-        name: np.mean(np.stack(embs), axis=0) for name, embs in references.items() if embs
-    }
+    ref_centroids: dict[str, np.ndarray] = {}
+    for raw_name, embs in references.items():
+        name = raw_name.strip()
+        if not name or not embs:
+            continue
+        valid = _valid_embeddings(embs)
+        if not valid:
+            continue
+        centroid = np.mean(np.stack(valid), axis=0)
+        if bool(np.all(np.isfinite(centroid))):
+            ref_centroids[name] = centroid
     if not ref_centroids:
         return []
 
@@ -128,14 +161,22 @@ def match_clusters_to_references(
     for person in db.get_persons():
         if person.person_id not in auto_ids:
             continue
-        embeddings = db.get_person_embeddings(person.person_id)
+        embeddings = _valid_embeddings(db.get_person_embeddings(person.person_id))
         if not embeddings:
             continue
         centroid = np.mean(np.stack(embeddings), axis=0)
+        if not bool(np.all(np.isfinite(centroid))):
+            continue
         ranked = sorted(
-            ((name, float(np.linalg.norm(centroid - c))) for name, c in ref_centroids.items()),
+            (
+                (name, dist)
+                for name, c in ref_centroids.items()
+                if math.isfinite(dist := float(np.linalg.norm(centroid - c)))
+            ),
             key=lambda t: t[1],
         )
+        if not ranked:
+            continue
         best_name, best_dist = ranked[0]
         next_dist = ranked[1][1] if len(ranked) > 1 else float("inf")
         if best_dist <= threshold and (next_dist - best_dist) >= margin:
@@ -157,18 +198,25 @@ def apply_matches(db: ProgressDB, matches: list[NameMatch]) -> dict[str, int]:
 
     Returns ``{"renamed": n, "merged": n}``.
     """
-    trusted_by_name = {p.label: p.person_id for p in db.get_persons() if p.trusted and p.label}
+    trusted_by_name = {
+        p.label.strip(): p.person_id
+        for p in db.get_persons()
+        if p.trusted and p.label and p.label.strip()
+    }
     renamed = merged = 0
     for m in matches:
-        target = trusted_by_name.get(m.name)
+        name = m.name.strip()
+        if not name:
+            continue
+        target = trusted_by_name.get(name)
         if target is not None and target != m.person_id:
             # Fold the freshly-named cluster into the pre-existing named person.
             db.merge_persons(source_id=m.person_id, target_id=target)
             merged += 1
         else:
-            db.update_person_label(m.person_id, m.name)
+            db.update_person_label(m.person_id, name)
             # The rename marks the cluster trusted; register it so a later
             # match with the same name merges instead of duplicating the person.
-            trusted_by_name[m.name] = m.person_id
+            trusted_by_name[name] = m.person_id
             renamed += 1
     return {"renamed": renamed, "merged": merged}

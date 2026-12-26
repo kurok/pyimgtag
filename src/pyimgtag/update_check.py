@@ -65,7 +65,12 @@ def _fetch_latest_pypi(timeout: float = 3.0) -> str | None:
     try:
         resp = requests.get(_PYPI_URL, timeout=timeout)
         resp.raise_for_status()
-        info = resp.json().get("info") or {}
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return None
+        info = payload.get("info")
+        if not isinstance(info, dict):
+            return None
         version = info.get("version")
         return version if isinstance(version, str) and version else None
     except (requests.RequestException, ValueError) as exc:

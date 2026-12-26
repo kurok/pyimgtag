@@ -27,6 +27,8 @@ def normalize_tags(
     Returns:
         Cleaned, deduplicated, capped list preserving original order.
     """
+    if max_tags <= 0:
+        return []
     seen: set[str] = set()
     result: list[str] = []
     for t in tags:
@@ -124,10 +126,11 @@ class ImageResult:
         Returns None if no summary is available. A malformed image_date is silently ignored
         (the date segment is omitted), so this never raises on a bad date.
         """
-        if not self.scene_summary:
+        summary = (self.scene_summary or "").strip()
+        if not summary:
             return None
 
-        parts = [self.scene_summary.rstrip(".") + "."]
+        parts = [summary.rstrip(".") + "."]
 
         loc_parts = distinct_place_parts(
             self.nearest_city, self.nearest_region, self.nearest_country
@@ -139,7 +142,8 @@ class ImageResult:
             with contextlib.suppress(ValueError, TypeError):
                 from datetime import datetime
 
-                dt = datetime.strptime(self.image_date[:10], "%Y-%m-%d")
+                date_part = self.image_date[:10].replace(":", "-")
+                dt = datetime.strptime(date_part, "%Y-%m-%d")
                 parts.append(dt.strftime("%B %Y") + ".")
 
         return " ".join(parts)

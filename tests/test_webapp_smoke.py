@@ -1022,13 +1022,15 @@ def drift_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Te
     db_path = tmp_path / "drift.db"
     present, gone = _seed_drift_db(db_path, tmp_path)
 
-    def _fake_probe() -> tuple[set[str], str | None]:
+    def _fake_probe(*, timeout: float | None = None) -> tuple[set[str], str | None]:
         # Empty set + an error string forces the scanner into the
         # disk-only branch. The on-disk row collapses into ``present``;
         # the deleted file is still flagged as ``disk_missing``.
+        del timeout
         return set(), "parse_error"
 
     monkeypatch.setattr("pyimgtag.cleanup_drift.fetch_photos_membership", _fake_probe)
+    monkeypatch.setattr("pyimgtag.applescript_writer.fetch_photos_membership", _fake_probe)
 
     app = create_unified_app(db_path=db_path)
     from pyimgtag.webapp import routes_edit

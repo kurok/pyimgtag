@@ -3,15 +3,67 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from pyimgtag.progress_db import ProgressDB
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_EPS = 0.5
 _DEFAULT_MIN_SAMPLES = 2
+_EXPECTED_EMBEDDING_DIM = 128
+
+
+def _validate_clustering_params(eps: float, min_samples: int) -> None:
+    """Validate DBSCAN parameters before mutating any DB state."""
+    if (
+        isinstance(eps, bool)
+        or not isinstance(eps, (int, float))
+        or not math.isfinite(eps)
+        or eps <= 0
+    ):
+        raise ValueError(f"eps must be a positive finite number, got {eps!r}")
+    if isinstance(min_samples, bool) or not isinstance(min_samples, int) or min_samples < 1:
+        raise ValueError(f"min_samples must be an integer >= 1, got {min_samples!r}")
+
+
+def _import_dbscan() -> Any:
+    """Import and return scikit-learn's DBSCAN class, or raise a friendly ImportError."""
+    try:
+        from sklearn.cluster import DBSCAN
+    except ImportError:
+        raise ImportError(
+            "scikit-learn is not installed. Install the [face] extra: pip install pyimgtag[face]"
+        ) from None
+    return DBSCAN
+
+
+def _filter_valid_embeddings(
+    rows: list[tuple[int, np.ndarray]],
+) -> tuple[list[int], np.ndarray | None]:
+    """Return ``(face_ids, matrix)`` keeping only finite 128-d embeddings."""
+    import numpy as np
+
+    face_ids: list[int] = []
+    vectors: list[np.ndarray] = []
+    for fid, emb in rows:
+        arr = np.asarray(emb, dtype=np.float64)
+        if (
+            arr.ndim != 1
+            or arr.shape[0] != _EXPECTED_EMBEDDING_DIM
+            or not bool(np.all(np.isfinite(arr)))
+        ):
+            logger.warning("Skipping face id=%d with invalid embedding (shape=%s)", fid, arr.shape)
+            continue
+        face_ids.append(fid)
+        vectors.append(arr)
+    if not vectors:
+        return [], None
+    return face_ids, np.stack(vectors)
 
 
 def cluster_faces(
@@ -38,15 +90,10 @@ def cluster_faces(
 
     Raises:
         ImportError: If scikit-learn is not installed (the [face] extra).
+        ValueError: If ``eps`` is not a positive finite float or ``min_samples < 1``.
     """
-    import numpy as np
-
-    try:
-        from sklearn.cluster import DBSCAN
-    except ImportError:
-        raise ImportError(
-            "scikit-learn is not installed. Install the [face] extra: pip install pyimgtag[face]"
-        ) from None
+    _validate_clustering_params(eps, min_samples)
+    dbscan_cls = _import_dbscan()
 
     # Only cluster unassigned, non-ignored faces. Faces already belonging to a
     # trusted/confirmed (e.g. Photos-imported, manually named) person must not be
@@ -56,10 +103,13 @@ def cluster_faces(
     if not rows:
         return {}
 
-    face_ids = [r[0] for r in rows]
-    embeddings = np.array([r[1] for r in rows])
+    face_ids, embeddings = _filter_valid_embeddings(rows)
+    if embeddings is None:
+        return {}
 
-    labels = DBSCAN(eps=eps, min_samples=min_samples, metric="euclidean").fit_predict(embeddings)
+    labels = dbscan_cls(eps=eps, min_samples=min_samples, metric="euclidean").fit_predict(
+        embeddings
+    )
 
     # Group face_ids by cluster label, skipping noise (-1)
     clusters: dict[int, list[int]] = {}
@@ -99,6 +149,9 @@ def recluster_auto(
 
     Raises:
         ImportError: If scikit-learn is not installed (the [face] extra).
+        ValueError: If ``eps`` is not a positive finite float or ``min_samples < 1``.
     """
+    _validate_clustering_params(eps, min_samples)
+    _import_dbscan()
     db.clear_auto_persons()
     return cluster_faces(db, eps=eps, min_samples=min_samples)

@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
 from pyimgtag.dedup_groups import (
@@ -45,16 +45,20 @@ logger = logging.getLogger(__name__)
 #: Pre-filled quarantine directory offered by the confirm modal.
 DEFAULT_QUARANTINE_DIR = "~/pyimgtag-duplicates"
 
+_SQLITE_INT_MIN = -(1 << 63)
+_SQLITE_INT_MAX = (1 << 63) - 1
+
 try:
     from pydantic import BaseModel as _BaseModel
+    from pydantic import Field as _Field
 
     class _ApplyBody(_BaseModel):
-        group_ids: list[int] = []
+        group_ids: list[Annotated[int, _Field(ge=_SQLITE_INT_MIN, le=_SQLITE_INT_MAX)]] = []
         move_to: str = ""
         keep: dict[str, str] = {}
 
     class _UndoBody(_BaseModel):
-        group_id: int = 0
+        group_id: int = _Field(default=0, ge=_SQLITE_INT_MIN, le=_SQLITE_INT_MAX)
 
 except ImportError:  # pragma: no cover — exercised in minimal envs only
     _ApplyBody = None  # type: ignore[assignment,misc]
@@ -86,6 +90,8 @@ def _validate_move_to(move_to: str) -> str | None:
     """
     if not move_to:
         return "move_to_required"
+    if "\x00" in move_to:
+        return "move_to_invalid_character"
     expanded = os.path.expanduser(move_to)
     if not os.path.isabs(expanded):
         return "move_to_must_be_absolute"

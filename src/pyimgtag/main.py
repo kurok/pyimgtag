@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 from typing import Any
@@ -498,7 +499,7 @@ def _add_run_flags(run_p: argparse.ArgumentParser) -> None:
     run_p.add_argument(
         "--backend",
         choices=("ollama", "anthropic", "openai", "gemini"),
-        default=os.environ.get("PYIMGTAG_BACKEND", "ollama"),
+        default=os.environ.get("PYIMGTAG_BACKEND") or "ollama",
         help=(
             "Vision-model backend. 'ollama' (default) calls a local or remote "
             "Ollama server; 'anthropic', 'openai', and 'gemini' call hosted "
@@ -913,11 +914,11 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     faces_cluster = faces_sub.add_parser("cluster", help="Cluster faces into person groups")
     faces_cluster.add_argument("--db", help=_DEFAULT_DB_HELP)
     faces_cluster.add_argument(
-        "--eps", type=float, default=0.5, help="DBSCAN eps radius (default: 0.5)"
+        "--eps", type=_positive_float, default=0.5, help="DBSCAN eps radius (default: 0.5)"
     )
     faces_cluster.add_argument(
         "--min-samples",
-        type=int,
+        type=_positive_int,
         default=2,
         help="Minimum faces to form a cluster (default: 2)",
     )
@@ -1063,10 +1064,13 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     )
     faces_recluster.add_argument("--db", help=_DEFAULT_DB_HELP)
     faces_recluster.add_argument(
-        "--eps", type=float, default=0.5, help="DBSCAN eps radius (default: 0.5)"
+        "--eps", type=_positive_float, default=0.5, help="DBSCAN eps radius (default: 0.5)"
     )
     faces_recluster.add_argument(
-        "--min-samples", type=int, default=2, help="Minimum faces to form a cluster (default: 2)"
+        "--min-samples",
+        type=_positive_int,
+        default=2,
+        help="Minimum faces to form a cluster (default: 2)",
     )
     faces_recluster.add_argument("--yes", action="store_true", help=_RESET_YES_HELP)
 
@@ -1108,6 +1112,19 @@ _positive_int = _int_at_least(1, "a whole number of 1 or more")
 #: argparse ``type=`` for counts where 0 has a meaning: ``-j 0`` is auto, and ``--limit 0``
 #: on run / watch / judge / faces scan / events list / immich-sync means no limit.
 _non_negative_int = _int_at_least(0, "a whole number of 0 or more")
+
+
+def _positive_float(value: str) -> float:
+    """Validate a finite floating-point number strictly greater than 0."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected a positive finite number, got {value!r}"
+        ) from None
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError(f"expected a positive finite number, got {value!r}")
+    return number
 
 
 def _date_arg(value: str) -> str:
@@ -1532,7 +1549,7 @@ def _add_judge_subcommand(subparsers: Any) -> None:
     judge_p.add_argument(
         "--backend",
         choices=("ollama", "anthropic", "openai", "gemini"),
-        default=os.environ.get("PYIMGTAG_BACKEND", "ollama"),
+        default=os.environ.get("PYIMGTAG_BACKEND") or "ollama",
         help=(
             "Vision-model backend. 'ollama' (default) calls a local or remote "
             "Ollama server; the others call hosted APIs and need an API key."

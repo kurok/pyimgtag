@@ -53,12 +53,12 @@ def _select(entries: Iterable[Path], exts: set[str], unsupported: list[Path] | N
     files: list[Path] = []
     left_out: list[Path] = []
     for entry in entries:
-        if not entry.is_file():
+        if entry.name.startswith(".") or not entry.is_file():
             continue
         ext = entry.suffix.lstrip(".").lower()
         if ext in exts:
             files.append(entry)
-        elif unsupported is not None and not entry.name.startswith("."):
+        elif unsupported is not None:
             if ext in _media_extensions():
                 left_out.append(entry)
     if unsupported is not None and left_out:

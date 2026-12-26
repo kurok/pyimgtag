@@ -332,14 +332,23 @@ class ImageDB:
         return conditions, params
 
     @staticmethod
-    def _build_images_query(conditions: list[str], order_clause: str, limit: int | None) -> str:
+    def _build_images_query(
+        conditions: list[str],
+        order_clause: str,
+        limit: int | None,
+        offset: int = 0,
+    ) -> str:
         """Assemble the SELECT SQL for query_images from pre-validated parts."""
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         if limit is not None:
             safe_limit = max(0, min(int(limit), (1 << 63) - 1))
             limit_clause = f"LIMIT {safe_limit}"
+        elif offset > 0:
+            limit_clause = "LIMIT -1"
         else:
             limit_clause = ""
+        if offset > 0:
+            limit_clause += " OFFSET ?"
         return (  # nosec B608
             "SELECT pi.file_path, pi.tags, pi.scene_summary, pi.processed_at, pi.status, "
             "pi.cleanup_class, pi.scene_category, pi.emotional_tone, pi.event_hint, "
@@ -372,6 +381,7 @@ class ImageDB:
         date_prefix: str | None = None,
         media_type: str | None = None,
         event_id: int | None = None,
+        offset: int = 0,
     ) -> list[dict]:
         """Query images with advanced filters.
 
@@ -403,6 +413,7 @@ class ImageDB:
                 support carry ``'image'`` from the migration default, so this
                 never hides an older library.
             event_id: Only members of this event (see ``events list``).
+            offset: Row offset for pagination (default 0).
 
         Returns:
             List of image metadata dicts.
@@ -425,7 +436,10 @@ class ImageDB:
             event_id,
         )
         order_clause = self._QUERY_SORTS.get(sort, self._QUERY_SORTS["path_asc"])
-        query = self._build_images_query(conditions, order_clause, limit)
+        safe_offset = max(0, min(int(offset), (1 << 63) - 1))
+        query = self._build_images_query(conditions, order_clause, limit, safe_offset)
+        if safe_offset > 0:
+            params.append(safe_offset)
         rows = self._conn.execute(query, params).fetchall()
         return [self._query_row_to_dict(r) for r in rows]
 
@@ -954,13 +968,16 @@ class ImageDB:
                     f"DELETE FROM {table} WHERE {col} IN ({placeholders})",  # nosec B608
                     chunk,
                 )
-        # Prune parent events left empty and unresolved dedup groups left with <2 copies.
+        # Prune parent events left empty and unresolved dedup groups left with <2 copies,
+        # preserving groups that already have acted members (partial quarantine undo records).
         self._conn.execute(
             "DELETE FROM events WHERE id NOT IN (SELECT DISTINCT event_id FROM event_members)"
         )
         self._conn.execute(
             "DELETE FROM dedup_groups WHERE resolved_at IS NULL AND id NOT IN ("
             "  SELECT group_id FROM dedup_members GROUP BY group_id HAVING COUNT(*) >= 2"
+            ") AND id NOT IN ("
+            "  SELECT DISTINCT group_id FROM dedup_members WHERE action IS NOT NULL"
             ")"
         )
         self._conn.execute(

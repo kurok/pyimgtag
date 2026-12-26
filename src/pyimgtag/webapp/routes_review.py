@@ -324,7 +324,7 @@ def build_review_router(db: ProgressDB, api_base: str = "") -> Any:
     """
     try:
         from fastapi import APIRouter, Body, Header, Query, Response
-        from fastapi.responses import HTMLResponse
+        from fastapi.responses import FileResponse, HTMLResponse
     except ImportError as exc:
         raise ImportError(
             "fastapi and uvicorn are required for the review UI. "
@@ -458,6 +458,16 @@ def build_review_router(db: ProgressDB, api_base: str = "") -> Any:
         safe_path = db.get_known_file_path(path)
         if safe_path is None:
             return Response(status_code=404)
+        p = Path(safe_path)
+        video_mime = _VIDEO_MIME_BY_SUFFIX.get(p.suffix.lower())
+        if video_mime is not None:
+            try:
+                is_file = p.is_file()
+            except OSError:
+                return Response(status_code=404)
+            if not is_file:
+                return Response(status_code=404)
+            return FileResponse(p, media_type=video_mime)
         # File I/O and PIL decode are blocking — run off the event loop so
         # concurrent requests (stats, pagination) are never stalled.
         result = await asyncio.to_thread(_serve_original, safe_path)

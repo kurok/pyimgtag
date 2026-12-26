@@ -66,15 +66,28 @@ def _handle_tags_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _open_tags_db(args: argparse.Namespace) -> ProgressDB:
+    """Open the tags DB, refusing to create a missing file on ``--dry-run``."""
+    return ProgressDB(
+        db_path=args.db,
+        must_exist=bool(args.db is not None and getattr(args, "dry_run", False)),
+    )
+
+
 def _handle_tags_rename(args: argparse.Namespace) -> int:
     """Rename a tag across all images."""
-    with ProgressDB(db_path=args.db) as db:
+    try:
+        db_ctx = _open_tags_db(args)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    with db_ctx as db:
         refused = _refused(db, args.old_tag, args.new_tag)
         if refused is not None:
             return refused
         if args.dry_run:
             tag_counts = db.get_tag_counts()
-            count = next((c for t, c in tag_counts if t == args.old_tag.lower()), 0)
+            count = sum(c for t, c in tag_counts if t.lower() == args.old_tag.lower())
             print(
                 f"[dry-run] Would rename '{args.old_tag}' → '{args.new_tag}' in {count} image(s).",
                 file=sys.stderr,
@@ -90,13 +103,18 @@ def _handle_tags_rename(args: argparse.Namespace) -> int:
 
 def _handle_tags_delete(args: argparse.Namespace) -> int:
     """Delete a tag from all images."""
-    with ProgressDB(db_path=args.db) as db:
+    try:
+        db_ctx = _open_tags_db(args)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    with db_ctx as db:
         refused = _refused(db, args.tag, None)
         if refused is not None:
             return refused
         if args.dry_run:
             tag_counts = db.get_tag_counts()
-            count = next((c for t, c in tag_counts if t == args.tag.lower()), 0)
+            count = sum(c for t, c in tag_counts if t.lower() == args.tag.lower())
             print(f"[dry-run] Would delete '{args.tag}' from {count} image(s).", file=sys.stderr)
         else:
             count = db.delete_tag(args.tag)
@@ -106,13 +124,18 @@ def _handle_tags_delete(args: argparse.Namespace) -> int:
 
 def _handle_tags_merge(args: argparse.Namespace) -> int:
     """Merge source tag into target tag across all images."""
-    with ProgressDB(db_path=args.db) as db:
+    try:
+        db_ctx = _open_tags_db(args)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    with db_ctx as db:
         refused = _refused(db, args.source_tag, args.target_tag)
         if refused is not None:
             return refused
         if args.dry_run:
             tag_counts = db.get_tag_counts()
-            count = next((c for t, c in tag_counts if t == args.source_tag.lower()), 0)
+            count = sum(c for t, c in tag_counts if t.lower() == args.source_tag.lower())
             print(
                 f"[dry-run] Would merge '{args.source_tag}' → '{args.target_tag}' "
                 f"in {count} image(s).",

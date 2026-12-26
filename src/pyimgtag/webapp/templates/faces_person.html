@@ -127,17 +127,24 @@ let _faceOffset = 0;
 let _faceTotal = 0;
 
 async function load() {
-  const [personRes, facesRes] = await Promise.all([
-    fetch(_apiBase + '/api/persons/' + _personId),
-    fetch(_apiBase + '/api/persons/' + _personId + '/faces?offset=' + _faceOffset
-      + '&limit=' + FACE_PAGE_SIZE),
-  ]);
-  // Person no longer exists (deleted or merged into another) — go back to list.
-  if (!personRes.ok) {
-    window.location.href = _apiBase + '/';
+  let person, facesData;
+  try {
+    [person, facesData] = await Promise.all([
+      apiFetch(_apiBase + '/api/persons/' + _personId),
+      apiFetch(_apiBase + '/api/persons/' + _personId + '/faces?offset=' + _faceOffset
+        + '&limit=' + FACE_PAGE_SIZE),
+    ]);
+  } catch (err) {
+    // Person no longer exists (deleted or merged into another) — go back to list.
+    if (err && err.status === 404) {
+      window.location.href = _apiBase + '/';
+      return;
+    }
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('person-name').textContent = 'Could not load person';
+    showLoadError('faces-grid', err.message, retryFor(err, load));
     return;
   }
-  const [person, facesData] = await Promise.all([personRes.json(), facesRes.json()]);
   _person = person;
   _faceTotal = facesData.total;
   const items = facesData.items;
@@ -209,7 +216,13 @@ function renderFaces(faces) {
     img.addEventListener('click', async () => {
       _preview.style.display = 'none';
       img.style.opacity = '0.3';
-      await fetch(_apiBase + '/api/faces/' + f.id + '/unassign', {method: 'POST'});
+      try {
+        await apiFetch(_apiBase + '/api/faces/' + f.id + '/unassign', {method: 'POST'});
+      } catch (err) {
+        img.style.opacity = '';
+        alert('Could not unassign face: ' + err.message);
+        return;
+      }
       load();
     });
     wrap.appendChild(img);
@@ -218,7 +231,13 @@ function renderFaces(faces) {
 }
 
 document.getElementById('rename-btn').addEventListener('click', async () => {
-  const allPersons = await fetch(_apiBase + '/api/persons').then(r => r.json());
+  let allPersons;
+  try {
+    allPersons = await apiFetch(_apiBase + '/api/persons');
+  } catch (err) {
+    alert('Could not load persons: ' + err.message);
+    return;
+  }
   const targets = allPersons.filter(p => p.trusted && p.label && p.id !== _personId)
     .sort((a, b) => (a.label || '').localeCompare(b.label || ''));
 
@@ -239,18 +258,22 @@ document.getElementById('rename-btn').addEventListener('click', async () => {
       const _raw = sel && sel.value ? Number(sel.value) : null;
       const targetId = (_raw && !isNaN(_raw)) ? _raw : null;
       if (targetId) {
-        await fetch(_apiBase + '/api/persons/' + _personId + '/merge/' + targetId,
-          {method: 'POST'});
+        try {
+          await apiFetch(_apiBase + '/api/persons/' + _personId + '/merge/' + targetId,
+            {method: 'POST'});
+        } catch (err) { showModalError(err.message); return; }
         closeModal();
         window.location.href = _apiBase + '/persons/' + targetId;
       } else {
         const val = document.getElementById('m-inp').value.trim();
         if (!val) return;
-        await fetch(_apiBase + '/api/persons/' + _personId + '/label', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({label: val}),
-        });
+        try {
+          await apiFetch(_apiBase + '/api/persons/' + _personId + '/label', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({label: val}),
+          });
+        } catch (err) { showModalError(err.message); return; }
         closeModal();
         load();
       }
@@ -281,7 +304,14 @@ document.getElementById('confirm-btn').addEventListener('click', async () => {
   const btn = document.getElementById('confirm-btn');
   btn.disabled = true;
   btn.textContent = 'Confirming…';
-  await fetch(_apiBase + '/api/persons/' + _personId + '/confirm', {method: 'POST'});
+  try {
+    await apiFetch(_apiBase + '/api/persons/' + _personId + '/confirm', {method: 'POST'});
+  } catch (err) {
+    alert('Could not confirm: ' + err.message);
+    btn.disabled = false;
+    btn.textContent = 'Confirm cluster';
+    return;
+  }
   load();
 });
 
@@ -292,7 +322,9 @@ document.getElementById('delete-btn').addEventListener('click', () => {
     '',
     'Delete', 'btn-danger-text',
     async () => {
-      await fetch(_apiBase + '/api/persons/' + _personId, {method: 'DELETE'});
+      try {
+        await apiFetch(_apiBase + '/api/persons/' + _personId, {method: 'DELETE'});
+      } catch (err) { showModalError(err.message); return; }
       closeModal();
       window.location.href = _apiBase + '/';
     }
@@ -337,10 +369,15 @@ function updateCandPager() {
 async function loadCandidates() {
   const section = document.getElementById('cand-section');
   section.style.display = '';
-  const res = await fetch(_apiBase + '/api/persons/' + _personId + '/candidates?source='
-    + _candSource + '&offset=' + _candOffset + '&limit=' + CAND_PAGE_SIZE);
-  if (!res.ok) { section.style.display = 'none'; return; }
-  const data = await res.json();
+  let data;
+  try {
+    data = await apiFetch(_apiBase + '/api/persons/' + _personId + '/candidates?source='
+      + encodeURIComponent(_candSource) + '&offset=' + _candOffset + '&limit=' + CAND_PAGE_SIZE);
+  } catch (err) {
+    if (err && err.status === 404) { section.style.display = 'none'; return; }
+    showLoadError('cand-grid', err.message, retryFor(err, loadCandidates));
+    return;
+  }
   _candTotal = data.total;
   const items = data.items;
 
@@ -385,11 +422,18 @@ async function assignCandidate(faceId, imgEl) {
   _preview.style.display = 'none';
   imgEl.style.opacity = '0.3';
   imgEl.style.pointerEvents = 'none';
-  await fetch(_apiBase + '/api/faces/assign-batch', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({face_ids: [faceId], person_id: _personId}),
-  });
+  try {
+    await apiFetch(_apiBase + '/api/faces/assign-batch', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({face_ids: [faceId], person_id: _personId}),
+    });
+  } catch (err) {
+    imgEl.style.opacity = '';
+    imgEl.style.pointerEvents = '';
+    alert('Could not assign face: ' + err.message);
+    return;
+  }
   // Refresh this person's faces + count and the candidate list.
   load();
   loadCandidates();

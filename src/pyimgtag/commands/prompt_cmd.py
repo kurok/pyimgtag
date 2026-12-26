@@ -23,8 +23,9 @@ def _handle_prompt_show(args: argparse.Namespace) -> int:
     from pyimgtag.prompt_template import DEFAULT_TEMPLATE, PromptBuilder
 
     if getattr(args, "rendered", False):
-        sys.stdout.write(PromptBuilder().render(None))
-        if not sys.stdout.isatty():
+        rendered = PromptBuilder().render(None)
+        sys.stdout.write(rendered)
+        if not rendered.endswith("\n"):
             sys.stdout.write("\n")
         return 0
     sys.stdout.write(DEFAULT_TEMPLATE)

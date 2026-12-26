@@ -14,6 +14,7 @@ issue one request, not N.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import timedelta
@@ -32,6 +33,7 @@ from pyimgtag.place_names import (
     native_name,
 )
 
+logger = logging.getLogger(__name__)
 _NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
 
 
@@ -108,16 +110,19 @@ class ReverseGeocoder:
                 return hit
             result = self._fetch(lat, lon)
             if result.error is None:
-                self._cache.set(
-                    key,
-                    {
-                        "nearest_place": result.nearest_place,
-                        "nearest_city": result.nearest_city,
-                        "nearest_region": result.nearest_region,
-                        "nearest_country": result.nearest_country,
-                        "nearest_country_code": result.nearest_country_code,
-                    },
-                )
+                try:
+                    self._cache.set(
+                        key,
+                        {
+                            "nearest_place": result.nearest_place,
+                            "nearest_city": result.nearest_city,
+                            "nearest_region": result.nearest_region,
+                            "nearest_country": result.nearest_country,
+                            "nearest_country_code": result.nearest_country_code,
+                        },
+                    )
+                except OSError as exc:
+                    logger.warning("Failed to write geocode cache for %s: %s", key, exc)
         return result
 
     def _cached(self, key: str) -> GeoResult | None:

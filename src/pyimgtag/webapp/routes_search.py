@@ -91,9 +91,9 @@ __NAV__
     <div class="field"><label for="f-year">Year</label>
       <input id="f-year" type="text" placeholder="2024" size="6"></div>
     <div class="field"><label for="f-min-score">Min judge score</label>
-      <input id="f-min-score" type="number" min="1" max="10"></div>
+      <input id="f-min-score" type="number" min="1" max="10" step="1"></div>
     <div class="field"><label for="f-top">Results</label>
-      <input id="f-top" type="number" min="1" max="200" value="30"></div>
+      <input id="f-top" type="number" min="1" max="200" step="1" value="30"></div>
   </div>
 </div>
 
@@ -148,9 +148,7 @@ async function runSearch() {
 
   let payload;
   try {
-    const res = await fetch(API + '/api/search?' + params.toString());
-    payload = await res.json();
-    if (!res.ok) throw new Error(payload.detail || res.statusText);
+    payload = await apiFetch(API + '/api/search?' + params.toString());
   } catch (err) {
     statusEl.textContent = err.message;
     statusEl.style.color = 'var(--danger)';
@@ -277,7 +275,7 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
         tag: str | None = None,
         city: str | None = None,
         year: str | None = None,
-        min_score: int | None = None,
+        min_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         min_similarity: float | None = None,
     ) -> dict:
         """Rank indexed photos against *q*, or against the photo *similar_to*.
