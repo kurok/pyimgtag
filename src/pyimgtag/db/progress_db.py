@@ -433,7 +433,7 @@ class ProgressDB:
         """
         if db_path is None:
             db_path = Path.home() / ".cache" / "pyimgtag" / "progress.db"
-        self._path = Path(db_path)
+        self._path = Path(db_path).expanduser()
         if must_exist:
             # Path("") is ".", so an empty --db is reported as such rather
             # than as a missing "."; an unreadable parent counts as missing.

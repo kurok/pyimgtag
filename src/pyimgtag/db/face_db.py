@@ -229,15 +229,17 @@ class FaceDB:
         return [self._blob_to_embedding(r[0]) for r in rows]
 
     def set_person_id(self, face_id: int, person_id: int) -> None:
-        """Assign a face to a person cluster."""
-        self._conn.execute("UPDATE faces SET person_id = ? WHERE id = ?", (person_id, face_id))
+        """Assign a face to a person cluster (and clear any ignored/trash flag)."""
+        self._conn.execute(
+            "UPDATE faces SET person_id = ?, ignored = 0 WHERE id = ?", (person_id, face_id)
+        )
         self._conn.commit()
 
     def set_person_id_many(self, face_ids: list[int], person_id: int) -> None:
         """Assign several faces to a person in one all-or-nothing transaction."""
         with self._conn:
             self._conn.executemany(
-                "UPDATE faces SET person_id = ? WHERE id = ?",
+                "UPDATE faces SET person_id = ?, ignored = 0 WHERE id = ?",
                 [(person_id, face_id) for face_id in face_ids],
             )
 
@@ -334,13 +336,14 @@ class FaceDB:
         A non-empty label is treated as a manual confirmation — the person is
         also marked ``confirmed=1, trusted=1`` so it survives re-clustering.
         """
-        if label:
+        clean = label.strip()
+        if clean:
             self._conn.execute(
                 "UPDATE persons SET label = ?, confirmed = 1, trusted = 1 WHERE id = ?",
-                (label, person_id),
+                (clean, person_id),
             )
         else:
-            self._conn.execute("UPDATE persons SET label = ? WHERE id = ?", (label, person_id))
+            self._conn.execute("UPDATE persons SET label = ? WHERE id = ?", ("", person_id))
         self._conn.commit()
 
     def confirm_person(self, person_id: int) -> None:
@@ -370,17 +373,19 @@ class FaceDB:
             return
         if not self._conn.execute("SELECT 1 FROM persons WHERE id = ?", (target_id,)).fetchone():
             raise ValueError(f"merge target person {target_id} does not exist")
-        self._conn.execute(
-            "UPDATE faces SET person_id = ? WHERE person_id = ?", (target_id, source_id)
-        )
-        self._conn.execute("DELETE FROM persons WHERE id = ?", (source_id,))
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE faces SET person_id = ? WHERE person_id = ?", (target_id, source_id)
+            )
+            self._conn.execute("DELETE FROM persons WHERE id = ?", (source_id,))
 
     def delete_person(self, person_id: int) -> None:
         """Delete a person and set person_id to NULL on all their faces."""
-        self._conn.execute("UPDATE faces SET person_id = NULL WHERE person_id = ?", (person_id,))
-        self._conn.execute("DELETE FROM persons WHERE id = ?", (person_id,))
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE faces SET person_id = NULL WHERE person_id = ?", (person_id,)
+            )
+            self._conn.execute("DELETE FROM persons WHERE id = ?", (person_id,))
 
     def confirm_persons(self, person_ids: list[int]) -> int:
         """Mark several person clusters as confirmed and trusted in one transaction.
@@ -466,10 +471,10 @@ class FaceDB:
         }
         if dry_run:
             return counts
-        self._conn.execute("DELETE FROM faces")
-        self._conn.execute("DELETE FROM persons")
-        self._conn.execute("DELETE FROM face_scanned_images")
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("DELETE FROM faces")
+            self._conn.execute("DELETE FROM persons")
+            self._conn.execute("DELETE FROM face_scanned_images")
         return counts
 
     def reset_untrusted_faces(self, *, dry_run: bool = False) -> dict[str, int]:
@@ -513,27 +518,27 @@ class FaceDB:
         }
         if dry_run:
             return counts
-        self._conn.execute(
-            "DELETE FROM faces WHERE ignored = 0 AND (person_id IS NULL "
-            "OR person_id NOT IN (SELECT id FROM persons WHERE trusted = 1 OR confirmed = 1))"
-        )
-        # Keep any untrusted person that still owns a surviving (ignored/trash)
-        # face — deleting it would leave that face pointing at a non-existent
-        # person (SQLite FK enforcement is off, so the dangling row is silent).
-        # ``ignored = 1`` faces are never touched by the face delete above, so
-        # this predicate matches the count computed before the deletes.
-        self._conn.execute(
-            "DELETE FROM persons WHERE trusted = 0 AND confirmed = 0 "
-            "AND id NOT IN (SELECT person_id FROM faces "
-            "WHERE ignored = 1 AND person_id IS NOT NULL)"
-        )
-        # Only trusted and ignored faces survive now, so "no face left" is just
-        # "no face row left" for the image.
-        self._conn.execute(
-            "DELETE FROM face_scanned_images WHERE image_path NOT IN "
-            "(SELECT DISTINCT image_path FROM faces)"
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM faces WHERE ignored = 0 AND (person_id IS NULL "
+                "OR person_id NOT IN (SELECT id FROM persons WHERE trusted = 1 OR confirmed = 1))"
+            )
+            # Keep any untrusted person that still owns a surviving (ignored/trash)
+            # face — deleting it would leave that face pointing at a non-existent
+            # person (SQLite FK enforcement is off, so the dangling row is silent).
+            # ``ignored = 1`` faces are never touched by the face delete above, so
+            # this predicate matches the count computed before the deletes.
+            self._conn.execute(
+                "DELETE FROM persons WHERE trusted = 0 AND confirmed = 0 "
+                "AND id NOT IN (SELECT person_id FROM faces "
+                "WHERE ignored = 1 AND person_id IS NOT NULL)"
+            )
+            # Only trusted and ignored faces survive now, so "no face left" is just
+            # "no face row left" for the image.
+            self._conn.execute(
+                "DELETE FROM face_scanned_images WHERE image_path NOT IN "
+                "(SELECT DISTINCT image_path FROM faces)"
+            )
         return counts
 
     def count_auto_persons(self) -> int:

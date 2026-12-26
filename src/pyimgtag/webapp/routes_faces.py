@@ -185,8 +185,8 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         page = visible[offset : offset + limit]
 
         async def _person_entry(p) -> dict:
-            faces = await asyncio.to_thread(db.get_faces_for_person, p.person_id)
-            faces_with_thumbs = await _thumbs(faces[:8])
+            faces = await asyncio.to_thread(db.get_faces_for_person, p.person_id, 8, 0, True)
+            faces_with_thumbs = await _thumbs(faces)
             return {
                 "id": p.person_id,
                 "label": p.label,
@@ -401,11 +401,13 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
             if max(iw, ih) > detect_max:
                 det_scale = detect_max / max(iw, ih)
                 rw = max(1, int(iw * det_scale))
-                inv = iw / rw
-                bx = round(face["bbox_x"] * inv)
-                by = round(face["bbox_y"] * inv)
-                bw = round(face["bbox_w"] * inv)
-                bh = round(face["bbox_h"] * inv)
+                rh = max(1, int(ih * det_scale))
+                inv_x = iw / rw
+                inv_y = ih / rh
+                bx = round(face["bbox_x"] * inv_x)
+                by = round(face["bbox_y"] * inv_y)
+                bw = round(face["bbox_w"] * inv_x)
+                bh = round(face["bbox_h"] * inv_y)
             else:
                 bx = face["bbox_x"]
                 by = face["bbox_y"]

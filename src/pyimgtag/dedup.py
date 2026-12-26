@@ -27,7 +27,7 @@ def compute_phash(image_path: str | Path) -> str | None:
     try:
         with Image.open(image_path) as img:
             return str(imagehash.phash(img))
-    except (OSError, ValueError, TypeError):
+    except Exception:  # noqa: BLE001 — includes PIL.Image.DecompressionBombError, zlib.error, etc.
         return None
 
 

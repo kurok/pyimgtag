@@ -237,6 +237,7 @@ def write_xmp_sidecar(
     description: str | None = None,
     keywords: list[str] | None = None,
     *,
+    merge: bool = False,
     hierarchical: list[str] | None = None,
     rating: int | None = None,
 ) -> str | None:
@@ -254,6 +255,8 @@ def write_xmp_sidecar(
         file_path: Path to the source image file.
         description: Description text to write. Skipped when None.
         keywords: List of keyword strings. Skipped when None or empty.
+        merge: When True, add keywords/hierarchical entries without erasing
+            existing ones (deduplicating via ``-=`` then ``+=``).
         hierarchical: ``A|B|C`` keyword paths, written alongside the flat
             ``keywords``. RAW workflows live in sidecars, so a tree that only
             reached embedded metadata would miss exactly the users who care
@@ -277,16 +280,26 @@ def write_xmp_sidecar(
         args.append(f"-XMP:Description={description}")
 
     if keywords:
-        # Clear existing Subject tags then set new ones for idempotency
-        args.append("-XMP:Subject=")
-        for kw in keywords:
-            args.append(f"-XMP:Subject={kw}")
+        if merge:
+            for kw in keywords:
+                args.append(f"-XMP:Subject-={kw}")
+                args.append(f"-XMP:Subject+={kw}")
+        else:
+            # Clear existing Subject tags then set new ones for idempotency
+            args.append("-XMP:Subject=")
+            for kw in keywords:
+                args.append(f"-XMP:Subject={kw}")
 
     if hierarchical:
         for tag in ("XMP-lr:HierarchicalSubject", "XMP-digiKam:TagsList"):
-            args.append(f"-{tag}=")
-            for path in hierarchical:
-                args.append(f"-{tag}={path}")
+            if merge:
+                for path in hierarchical:
+                    args.append(f"-{tag}-={path}")
+                    args.append(f"-{tag}+={path}")
+            else:
+                args.append(f"-{tag}=")
+                for path in hierarchical:
+                    args.append(f"-{tag}={path}")
 
     if rating is not None:
         args.append(f"-XMP:Rating={rating}")

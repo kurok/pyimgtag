@@ -168,6 +168,9 @@ class _HydrationQueue:
         args: argparse.Namespace,
     ) -> None:
         while True:
+            if args.limit and stats["processed"] >= args.limit:
+                self._stop_event.set()
+                break
             try:
                 item = self._result_q.get_nowait()
             except _queue.Empty:
@@ -197,10 +200,13 @@ class _HydrationQueue:
         stats: dict,
         args: argparse.Namespace,
     ) -> None:
-        if self._worker is not None and not self._stop_event.is_set():
+        if self._worker is not None:
             self._worker.join()
-            while not self._sentinel_seen:
-                self.drain(progress_db, phash_map, results, stats, args)
+            if not self._stop_event.is_set():
+                while not self._sentinel_seen:
+                    if args.limit and stats["processed"] >= args.limit:
+                        break
+                    self.drain(progress_db, phash_map, results, stats, args)
 
     @property
     def thread_stats(self) -> dict:
@@ -436,11 +442,13 @@ def _concurrent_tagging(ctx: _RunContext, jobs: int) -> bool:
     def _items() -> Iterator[tuple[Path, ImageResult | None]]:
         for file_path in ctx.files:
             if str(file_path) in ctx.skipped_dedup:
-                stats["skipped_dedup"] += 1
+                with stats_lock:
+                    stats["skipped_dedup"] += 1
                 continue
-            proceed, cached = _pre_submit_decision(
-                file_path, ctx.source_type, args, ctx.geocoder, stats, ctx.progress_db
-            )
+            with stats_lock:
+                proceed, cached = _pre_submit_decision(
+                    file_path, ctx.source_type, args, ctx.geocoder, stats, ctx.progress_db
+                )
             if proceed:
                 yield file_path, None
             elif cached is not None:
@@ -640,7 +648,7 @@ def cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Execute the run subcommand (image tagging)."""
     if _validate_run_args(args, parser) is not None:
         return 1
-    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",")}
+    extensions = {e.strip().lstrip(".").lower() for e in args.extensions.split(",") if e.strip()}
     video_extensions: set[str] = set()
     if getattr(args, "include_video", False):
         from pyimgtag.video import DEFAULT_VIDEO_EXTENSIONS, ffmpeg_available

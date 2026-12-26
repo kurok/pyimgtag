@@ -326,6 +326,8 @@ def place_matches(
     Returns:
         Whether the row matches; a row with no name and no code never does.
     """
+    if not typed or not typed.strip():
+        return False
     if kind == "country" and stored_code:
         codes = typed_country_codes(typed)
         if codes:

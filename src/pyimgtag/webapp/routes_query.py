@@ -455,7 +455,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         ImportError: If fastapi is not installed.
     """
     try:
-        from fastapi import APIRouter, HTTPException
+        from fastapi import APIRouter, HTTPException, Query
         from fastapi.responses import HTMLResponse
     except ImportError as exc:
         raise ImportError(
@@ -488,9 +488,9 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         city: str | None = None,
         country: str | None = None,
         status: str | None = None,
-        limit: int | None = 100,
-        min_judge_score: int | None = None,
-        max_judge_score: int | None = None,
+        limit: int | None = Query(default=100, ge=0, le=10_000),
+        min_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
+        max_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         judged: str | None = None,
         sort: str = "path_asc",
         bbox: str | None = None,

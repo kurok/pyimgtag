@@ -60,19 +60,26 @@ def run(args: list[str], *, timeout: int = 30, text: bool = True) -> subprocess.
         lines: list[str] = []
 
         for index, arg in enumerate(args[1:]):
-            tag, sep, value = arg.partition("=")
-            # Only a plain assignment can be spilled: '+=' and '-=' are list
-            # operators and '<=' is already the file form, so rewriting any of
-            # them would change what the argument means.
-            if sep and "\n" in value and not tag.endswith(("+", "-", "<")):
-                value_file = tmp / f"value{index}"
-                # newline="" disables the translation that would turn every
-                # \n into \r\n on Windows -- exiftool reads this file whole,
-                # so the CR would land in the description itself.
-                value_file.write_text(value, encoding="utf-8", newline="")
-                lines.append(f"{tag}<={value_file}")
+            if arg.startswith("-"):
+                tag, sep, value = arg.partition("=")
+                # Plain assignments with embedded newlines or CRs are spilled
+                # to a UTF-8 file (-TAG<=FILE). List operators (+= / -=) are
+                # never rewritten to <=, so flatten embedded CR/LF in their
+                # values so they cannot split lines in args.txt.
+                if sep and ("\n" in value or "\r" in value):
+                    if not tag.endswith(("+", "-", "<")):
+                        value_file = tmp / f"value{index}"
+                        value_file.write_text(value, encoding="utf-8", newline="")
+                        lines.append(f"{tag}<={value_file}")
+                    else:
+                        clean = value.replace("\r", " ").replace("\n", " ")
+                        lines.append(f"{tag}={clean}")
+                else:
+                    lines.append(arg)
             else:
-                lines.append(arg)
+                # ExifTool's -@ argfile parser treats lines starting with '#'
+                # as comments; prefix relative '#...' paths with './'.
+                lines.append(f"./{arg}" if arg.startswith("#") else arg)
 
         argfile = tmp / "args.txt"
         argfile.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")

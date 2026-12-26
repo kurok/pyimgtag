@@ -352,6 +352,11 @@ def build_search_router(db: ProgressDB, api_base: str = "") -> Any:
                 ),
             }
 
+        tag = (tag or "").strip() or None
+        city = (city or "").strip() or None
+        year = (year or "").strip() or None
+        person = (person or "").strip() or None
+
         allowed: set[str] | None = None
         if any(v is not None for v in (tag, city, year, min_score)):
             date_prefix = None

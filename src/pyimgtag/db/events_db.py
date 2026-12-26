@@ -252,8 +252,8 @@ class EventsDB:
 
     def clear_events(self) -> int:
         """Drop every event; returns how many were removed."""
-        count = self._conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        self._conn.execute("DELETE FROM event_members")
-        self._conn.execute("DELETE FROM events")
-        self._conn.commit()
+        with self._conn:
+            count = self._conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            self._conn.execute("DELETE FROM event_members")
+            self._conn.execute("DELETE FROM events")
         return int(count or 0)

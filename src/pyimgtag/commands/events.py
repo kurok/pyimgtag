@@ -544,20 +544,33 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
         made += 1
         for source in sorted(db.event_paths(event["id"])):
             src = Path(source)
+            abs_src = Path(os.path.abspath(src))
             dest = folder / src.name
             if dest.exists() or dest.is_symlink():
-                skipped += 1
-                continue
+                try:
+                    same = dest.resolve() == abs_src.resolve()
+                except OSError:
+                    same = False
+                if same:
+                    skipped += 1
+                    continue
+                stem, suffix = src.stem, src.suffix
+                idx = 2
+                while (folder / f"{stem}_{idx}{suffix}").exists() or (
+                    folder / f"{stem}_{idx}{suffix}"
+                ).is_symlink():
+                    idx += 1
+                dest = folder / f"{stem}_{idx}{suffix}"
             if dry_run:
                 linked += 1
                 continue
             try:
                 if args.copy:
-                    shutil.copy2(src, dest)
+                    shutil.copy2(abs_src, dest)
                 else:
                     # Symlinks by default: an album of 4,000 photos should not
                     # double the library's size to exist.
-                    os.symlink(src, dest)
+                    os.symlink(abs_src, dest)
                 linked += 1
             except OSError as exc:
                 print(f"  {src}: {exc}", file=sys.stderr)
@@ -605,10 +618,15 @@ def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[
 
 
 def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
-    from pyimgtag.exif_writer import write_exif_description
+    from pyimgtag.dedup_groups import is_photos_library_path
+    from pyimgtag.exif_writer import (
+        SUPPORTED_DIRECT_WRITE_EXTENSIONS,
+        write_exif_description,
+        write_xmp_sidecar,
+    )
 
     hierarchical_wanted = getattr(args, "hierarchical_keywords", False)
-    written = failed = 0
+    written = failed = skipped = 0
     for event in events:
         keyword = f"Event/{event['name']}"
         hierarchical = None
@@ -617,19 +635,36 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
 
             hierarchical = keyword_paths(event=event["name"])
         for path in sorted(db.event_paths(event["id"])):
+            if is_photos_library_path(path):
+                print(
+                    f"  {Path(path).name}: skipping Apple Photos library original "
+                    "(use --photos-albums instead)",
+                    file=sys.stderr,
+                )
+                skipped += 1
+                continue
             if args.dry_run:
                 written += 1
                 continue
             # merge=True: the event keyword joins the tags the run already
             # wrote rather than replacing somebody's whole keyword list.
-            error = write_exif_description(
-                path, keywords=[keyword], merge=True, hierarchical=hierarchical
-            )
+            # Route RAW/unsupported extensions to XMP sidecars so we never
+            # corrupt proprietary RAW binaries.
+            ext = Path(path).suffix.lower()
+            if ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS:
+                error = write_xmp_sidecar(
+                    path, keywords=[keyword], merge=True, hierarchical=hierarchical
+                )
+            else:
+                error = write_exif_description(
+                    path, keywords=[keyword], merge=True, hierarchical=hierarchical
+                )
             if error is None:
                 written += 1
             else:
                 print(f"  {path}: {error}", file=sys.stderr)
                 failed += 1
     prefix = "would write" if args.dry_run else "wrote"
-    print(f"{prefix} {written} keyword(s); {failed} failed.", file=sys.stderr)
-    return 0
+    extra = f"; {skipped} skipped" if skipped else ""
+    print(f"{prefix} {written} keyword(s); {failed} failed{extra}.", file=sys.stderr)
+    return 1 if failed and not written else 0

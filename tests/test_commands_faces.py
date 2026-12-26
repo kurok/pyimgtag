@@ -406,7 +406,7 @@ class TestWritePersonKeywords:
         # hierarchical=None: the writers take it unconditionally now, and
         # without --hierarchical-keywords there is no tree to write.
         mock_xmp.assert_called_once_with(
-            "/img/photo.jpg", keywords=["person:Alice"], hierarchical=None
+            "/img/photo.jpg", keywords=["person:Alice"], merge=True, hierarchical=None
         )
 
     def test_unsupported_extension_falls_back_to_sidecar(self, tmp_path):

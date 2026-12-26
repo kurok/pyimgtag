@@ -251,7 +251,9 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
                 "groups": groups,
                 "prefer": list(order),
                 "total_groups": totals["groups"],
-                "reclaimable_bytes": sum(g["reclaimable_bytes"] for g in groups),
+                "reclaimable_bytes": sum(
+                    g["reclaimable_bytes"] for g in groups if not g.get("resolved_at")
+                ),
             }
 
         return await asyncio.to_thread(_load)

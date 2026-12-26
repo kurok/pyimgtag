@@ -96,11 +96,15 @@ def _read_exiftool(path: Path) -> ExifData | None:
             date_iso = _parse_exif_date(str(info[tag])) if info.get(tag) else None
             if date_iso:
                 break
-        has_gps = lat is not None and lon is not None
+        lat_f = float(lat) if lat is not None else None
+        lon_f = float(lon) if lon is not None else None
+        lat_val = _valid_coord(lat_f, 90.0) if lat_f is not None else None
+        lon_val = _valid_coord(lon_f, 180.0) if lon_f is not None else None
+        has_gps = lat_val is not None and lon_val is not None
 
         return ExifData(
-            gps_lat=float(lat) if lat is not None else None,
-            gps_lon=float(lon) if lon is not None else None,
+            gps_lat=lat_val if has_gps else None,
+            gps_lon=lon_val if has_gps else None,
             date_original=date_iso,
             has_gps=has_gps,
         )
@@ -119,13 +123,42 @@ def _read_exiftool(path: Path) -> ExifData | None:
 # ---------------------------------------------------------------------------
 
 
+def _valid_coord(value: object, limit: float) -> float | None:
+    """Return a finite float within [-limit, limit], or None."""
+    import math
+
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        f = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or abs(f) > limit:
+        return None
+    return f
+
+
 def _read_exifread(path: Path) -> ExifData | None:
     """Read EXIF via exifread.  Returns None if exifread is not installed or fails."""
     if exifread is None:
         return None
+    import contextlib
+    import io
+    import logging
+
     try:
-        with open(path, "rb") as f:
-            tags = exifread.process_file(f, details=False)
+        exif_logger = logging.getLogger("exifread")
+        prev_level = exif_logger.level
+        exif_logger.setLevel(logging.CRITICAL)
+        try:
+            with (
+                open(path, "rb") as f,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                tags = exifread.process_file(f, details=False)
+        finally:
+            exif_logger.setLevel(prev_level)
         if not tags:
             return None
 
@@ -153,6 +186,8 @@ def _exifread_gps(tags: dict) -> tuple[float | None, float | None, bool]:
     try:
         lat = _exifread_dms_to_decimal(lat_tag.values, str(lat_ref) if lat_ref else "N")
         lon = _exifread_dms_to_decimal(lon_tag.values, str(lon_ref) if lon_ref else "E")
+        if _valid_coord(lat, 90.0) is None or _valid_coord(lon, 180.0) is None:
+            return None, None, False
         return lat, lon, True
     except (TypeError, ValueError, ZeroDivisionError, IndexError, AttributeError):
         return None, None, False
@@ -164,7 +199,7 @@ def _exifread_dms_to_decimal(values: list, ref: str) -> float:
     m = float(values[1])
     s = float(values[2])
     decimal = d + m / 60.0 + s / 3600.0
-    if ref.strip().upper() in ("S", "W"):
+    if str(ref).strip("\x00 ").upper() in ("S", "W"):
         decimal = -decimal
     return round(decimal, 6)
 
@@ -205,6 +240,8 @@ def _parse_gps_ifd(gps_ifd: dict) -> tuple[float | None, float | None, bool]:
     try:
         lat = _dms_to_decimal(lat_dms, lat_ref)
         lon = _dms_to_decimal(lon_dms, lon_ref)
+        if _valid_coord(lat, 90.0) is None or _valid_coord(lon, 180.0) is None:
+            return None, None, False
         return lat, lon, True
     except (TypeError, ValueError, ZeroDivisionError):
         return None, None, False
@@ -213,7 +250,7 @@ def _parse_gps_ifd(gps_ifd: dict) -> tuple[float | None, float | None, bool]:
 def _dms_to_decimal(dms: tuple, ref: str) -> float:
     d, m, s = (float(x) for x in dms)
     decimal = d + m / 60.0 + s / 3600.0
-    if ref in ("S", "W"):
+    if str(ref).strip("\x00 ").upper() in ("S", "W"):
         decimal = -decimal
     return round(decimal, 6)
 

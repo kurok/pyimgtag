@@ -57,6 +57,20 @@ def write_json(results: list[ImageResult], output_path: str | Path) -> None:
         raise OSError(f"Failed to write JSON to {output_path}: {e}") from e
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_csv_cell(value: object) -> object:
+    """Neutralize spreadsheet formula injection on string cells only."""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _safe_csv_row(row: dict) -> dict:
+    return {k: _safe_csv_cell(v) for k, v in row.items()}
+
+
 def write_csv(results: list[ImageResult], output_path: str | Path) -> None:
     """Write results as CSV to output_path using only the fixed _CSV_FIELDS columns.
 
@@ -72,7 +86,7 @@ def write_csv(results: list[ImageResult], output_path: str | Path) -> None:
             for r in results:
                 row = asdict(r)
                 row["tags"] = ";".join(row.get("tags") or [])
-                writer.writerow(row)
+                writer.writerow(_safe_csv_row(row))
     except OSError as e:
         raise OSError(f"Failed to write CSV to {output_path}: {e}") from e
 
@@ -99,7 +113,7 @@ def write_rows_csv(rows: list[dict], output_path: str | Path, fields: Sequence[s
                 value = flat.get("tags")
                 if isinstance(value, (list, tuple)):
                     flat["tags"] = ";".join(str(v) for v in value)
-                writer.writerow(flat)
+                writer.writerow(_safe_csv_row(flat))
     except OSError as e:
         raise OSError(f"Failed to write CSV to {output_path}: {e}") from e
 

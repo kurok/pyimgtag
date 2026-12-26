@@ -59,6 +59,21 @@ def cmd_reprocess(args: argparse.Namespace) -> int:
     return 0
 
 
+def _safe_tags_list(raw: object) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [str(t) for t in raw]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        if isinstance(parsed, list):
+            return [str(t) for t in parsed]
+    return []
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """List photos flagged for cleanup and exit."""
     with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
@@ -71,7 +86,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                 {
                     "file_path": item["file_path"],
                     "cleanup_class": item["cleanup_class"],
-                    "tags": json.loads(item["tags"]) if item.get("tags") else [],
+                    "tags": _safe_tags_list(item.get("tags")),
                     "image_date": item.get("image_date"),
                     "nearest_city": item.get("nearest_city"),
                     "nearest_country": item.get("nearest_country"),
@@ -101,10 +116,9 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"Cleanup candidates ({label}): {len(candidates)}")
     print()
     for item in candidates:
-        tags = ", ".join(json.loads(item["tags"])) if item.get("tags") else "(none)"
-        loc = item.get("nearest_city") or ""
-        if item.get("nearest_country") and loc:
-            loc = f"{loc}, {item['nearest_country']}"
+        tag_list = _safe_tags_list(item.get("tags"))
+        tags = ", ".join(tag_list) if tag_list else "(none)"
+        loc = ", ".join(p for p in (item.get("nearest_city"), item.get("nearest_country")) if p)
         parts = [f"[{item['cleanup_class']}]", item["file_path"]]
         if loc:
             parts.append(f"| {loc}")

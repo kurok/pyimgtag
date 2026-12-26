@@ -78,7 +78,7 @@ def _measure(path: Path) -> tuple[str | None, int | None, int | None]:
             width, height = img.size
             phash = str(imagehash.phash(img))
             return phash, width, height
-    except (OSError, ValueError, TypeError):
+    except Exception:  # noqa: BLE001 — includes PIL.Image.DecompressionBombError, zlib.error, etc.
         return None, None, None
 
 

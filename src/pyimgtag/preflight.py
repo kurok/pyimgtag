@@ -58,9 +58,12 @@ def check_ollama(base_url: str = DEFAULT_OLLAMA_URL) -> tuple[bool, str]:
     try:
         resp = requests.get(f"{base_url.rstrip('/')}/api/tags", timeout=5)
         resp.raise_for_status()
-        models = resp.json().get("models", [])
+        payload = resp.json()
+        models = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(models, list):
+            models = []
         return (True, f"Ollama is running ({len(models)} models available)")
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         logger.debug("Ollama probe at %s failed: %r", base_url, e)
         return (False, _unreachable_message(base_url))
 
@@ -107,13 +110,16 @@ def check_ollama_model(model: str, base_url: str = DEFAULT_OLLAMA_URL) -> tuple[
     try:
         resp = requests.get(f"{base_url.rstrip('/')}/api/tags", timeout=5)
         resp.raise_for_status()
-        models = resp.json().get("models", [])
-        names = [m.get("name", "") for m in models]
+        payload = resp.json()
+        models = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(models, list):
+            models = []
+        names = [m.get("name", "") for m in models if isinstance(m, dict)]
         if any(_same_model(model, name) for name in names):
             return (True, f"Model '{model}' is available")
         logger.debug("model %r not in Ollama's list: %s", model, names)
         return (False, _not_pulled_message(model))
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         logger.debug("Ollama probe at %s failed: %r", base_url, e)
         return (False, _unreachable_message(base_url))
 
@@ -205,6 +211,12 @@ def check_photos_library(library_path: str) -> tuple[bool, str]:
 
     try:
         count = sum(1 for f in originals.rglob("*") if f.is_file())
+        if count == 0:
+            # Path.rglob() silently swallows PermissionError (e.g. macOS TCC
+            # blocking Photos Library access); probe iterdir() explicitly.
+            from pyimgtag.scanner import _assert_readable
+
+            _assert_readable(originals)
     except PermissionError as e:
         return (False, f"Cannot read Photos library originals: {e}")
     return (True, f"Photos library accessible ({count} files in originals)")
