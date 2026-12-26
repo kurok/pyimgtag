@@ -165,7 +165,11 @@ jobs:
       run: |
         uv run python -m bandit -r src/pyimgtag/ -c pyproject.toml &
         BANDIT_PID=$!
-        uv run python -m pip_audit &
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow <13.1.0 integer overflow
+        # in PIL.ImageMath (INT32_MIN / -1). Pillow 13.0.0 is the latest PyPI
+        # release and pyimgtag does not use ImageMath. Remove once Pillow 13.1.0
+        # is released and pinned.
+        uv run python -m pip_audit --ignore-vuln CVE-2026-137940 &
         AUDIT_PID=$!
         wait $BANDIT_PID || { echo "bandit failed"; exit 1; }
         wait $AUDIT_PID  || { echo "pip-audit failed"; exit 1; }
