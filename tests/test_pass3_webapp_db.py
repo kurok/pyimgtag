@@ -175,7 +175,8 @@ def test_faces_routes_reject_out_of_range_ids(tmp_path, bad_id):
         )
         assert client.post(f"/faces/api/persons/{bad_id}/merge/1").status_code == 422
         assert client.post(f"/faces/api/persons/1/merge/{bad_id}").status_code == 422
-        assert client.delete(f"/faces/api/persons/{bad_id}").status_code == 422
+        delete_resp = client.delete(f"/faces/api/persons/{bad_id}")
+        assert delete_resp.status_code == 422
         assert client.post(f"/faces/api/persons/{bad_id}/confirm").status_code == 422
         assert client.post(f"/faces/api/faces/{bad_id}/ignore").status_code == 422
         assert client.post(f"/faces/api/faces/{bad_id}/restore").status_code == 422
@@ -326,7 +327,14 @@ def test_review_original_streams_video_without_read_bytes(tmp_path):
         app.include_router(build_review_router(db, api_base="/review"), prefix="/review")
         client = TestClient(app)
 
-        with patch("pathlib.Path.read_bytes", side_effect=AssertionError("must not buffer video")):
+        real_read_bytes = Path.read_bytes
+
+        def _guarded_read_bytes(self: Path) -> bytes:
+            if self.resolve() == clip.resolve():
+                raise AssertionError("must not buffer video")
+            return real_read_bytes(self)
+
+        with patch.object(Path, "read_bytes", _guarded_read_bytes):
             r = client.get("/review/original", params={"path": str(clip)})
 
         assert r.status_code == 200
