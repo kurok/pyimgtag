@@ -90,10 +90,10 @@ def render_terminal(doc: dict) -> str:
     lines.append(f"  Photos in DB      {ov['total']:>9}   ({ov['ok']} ok, {ov['error']} error)")
     lines.append(f"  Size on disk      {format_bytes(ov['size_bytes']):>9}")
     lines.append(f"  Date span         {_date(ov['oldest'])} → {_date(ov['newest'])}")
-    if len(ov["by_status"]) > 2:
-        extra = ", ".join(
-            f"{k}={v}" for k, v in ov["by_status"].items() if k not in ("ok", "error")
-        )
+    extra = ", ".join(
+        f"{k}={v}" for k, v in ov.get("by_status", {}).items() if k not in ("ok", "error")
+    )
+    if extra:
         lines.append(f"  Other statuses    {extra}")
 
     time_ = doc.get("time")

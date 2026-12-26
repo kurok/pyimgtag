@@ -7,6 +7,7 @@ Only available on macOS with Apple Photos access.
 from __future__ import annotations
 
 import logging
+import math
 import subprocess  # nosec B404
 import sys
 import time
@@ -17,6 +18,8 @@ from typing import TYPE_CHECKING
 from pyimgtag.applescript_writer import is_applescript_available
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from pyimgtag.progress_db import ProgressDB
 
 logger = logging.getLogger(__name__)
@@ -46,6 +49,17 @@ _PROGRESS_EVERY = 200
 # left for manual review.
 _MULTI_FACE_MATCH_THRESHOLD = 0.5
 _MULTI_FACE_MATCH_MARGIN = 0.05
+_EXPECTED_EMBEDDING_DIM = 128
+
+
+def _is_valid_embedding(emb: object) -> bool:
+    """Return True if *emb* is a finite 1-D 128-element numeric vector."""
+    import numpy as np
+
+    arr = np.asarray(emb, dtype=np.float64)
+    return (
+        arr.ndim == 1 and arr.shape[0] == _EXPECTED_EMBEDDING_DIM and bool(np.all(np.isfinite(arr)))
+    )
 
 
 @lru_cache(maxsize=None)
@@ -353,6 +367,45 @@ def _bulk_applescript_app_people() -> str:
     )
 
 
+def _bulk_applescript_app_people_property() -> str:
+    """App-level people walker avoiding the ``person`` class identifier.
+
+    Probes only the ``persons`` and ``people`` properties so it compiles even
+    on Photos.app builds where ``(every person)`` fails at compile time with
+    ``-2741: Expected class name but found identifier``.
+    """
+    return (
+        'tell application "Photos"\n'
+        '    set out to ""\n'
+        "    set lf to ASCII character 10\n"
+        "    set ht to ASCII character 9\n"
+        "    set _people_list to {}\n"
+        "    try\n"
+        "        set _people_list to persons\n"
+        "    end try\n"
+        "    if _people_list is {} then\n"
+        "        try\n"
+        "            set _people_list to people\n"
+        "        end try\n"
+        "    end if\n"
+        "    repeat with p in _people_list\n"
+        "        try\n"
+        "            set _name to name of p\n"
+        "            try\n"
+        "                set _photo_list to photos of p\n"
+        "                repeat with _photo in _photo_list\n"
+        "                    try\n"
+        "                        set out to out & (id of _photo) & ht & _name & lf\n"
+        "                    end try\n"
+        "                end repeat\n"
+        "            end try\n"
+        "        end try\n"
+        "    end repeat\n"
+        "    return out\n"
+        "end tell"
+    )
+
+
 # Back-compat alias — older tests import the original name directly.
 def _bulk_applescript() -> str:
     """Default bulk script (``every person`` form)."""
@@ -406,10 +459,12 @@ def _collect_via_bulk_applescript(emit: Callable[[str], None]) -> dict[str, list
 
     started = time.monotonic()
 
+    hit_parse_error = False
     proc = _run_bulk_osascript(_bulk_applescript_every_person())
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         if any(marker in stderr for marker in _PARSE_ERROR_MARKERS):
+            hit_parse_error = True
             emit(
                 "Photos.app does not expose 'person' as a scriptable class on "
                 "this install (osascript -2741); retrying with 'persons' property…"
@@ -445,7 +500,14 @@ def _collect_via_bulk_applescript(emit: Callable[[str], None]) -> dict[str, list
             "bulk AppleScript per-photo paths returned 0 persons; "
             "retrying via app-level people collection"
         )
-        app_proc = _run_bulk_osascript(_bulk_applescript_app_people())
+        if hit_parse_error:
+            app_proc = _run_bulk_osascript(_bulk_applescript_app_people_property())
+        else:
+            app_proc = _run_bulk_osascript(_bulk_applescript_app_people())
+            if app_proc.returncode != 0:
+                app_stderr = (app_proc.stderr or "").strip()
+                if any(marker in app_stderr for marker in _PARSE_ERROR_MARKERS):
+                    app_proc = _run_bulk_osascript(_bulk_applescript_app_people_property())
         if app_proc.returncode == 0:
             name_to_uuids = _parse_bulk_output(app_proc.stdout or "", started, emit)
         else:
@@ -595,6 +657,8 @@ def _assign_faces_to_person(
     """
     import numpy as np
 
+    uuids = list(dict.fromkeys(uuids))
+
     # Faces in an auto cluster may be reclaimed by an authoritative UUID match;
     # trusted/confirmed assignments must never be disturbed.
     reclaimable = db.get_auto_person_ids()
@@ -604,21 +668,45 @@ def _assign_faces_to_person(
     # "single-face photo" must mean one face in the photo, not one candidate.
     per_photo: list[tuple[str, list[int], int]] = []
     candidate_ids: list[int] = []
+    skipped = 0
     for uuid in uuids:
         all_faces = db.get_faces_by_uuid(uuid)
         candidates = [
             f["id"] for f in all_faces if f["person_id"] is None or f["person_id"] in reclaimable
         ]
-        if candidates:
-            per_photo.append((uuid, candidates, len(all_faces)))
-            candidate_ids.extend(candidates)
+        if not candidates:
+            continue
+        # If this person already owns a face in the photo, never assign a
+        # second face to the same person (prevents stealing a lookalike/relative
+        # on re-import when only one candidate remains and next_dist is inf).
+        if any(f["person_id"] == person_id for f in all_faces):
+            skipped += 1
+            logger.warning(
+                "Photos person id=%d: photo %s already has a face assigned to this "
+                "person with %d unassigned face(s) — leaving for manual review",
+                person_id,
+                uuid,
+                len(candidates),
+            )
+            continue
+        per_photo.append((uuid, candidates, len(all_faces)))
+        candidate_ids.extend(candidates)
     if not per_photo:
-        return 0
+        return skipped
 
-    embeddings = db.get_embeddings_for_faces(candidate_ids)
+    raw_embeddings = db.get_embeddings_for_faces(candidate_ids)
+    embeddings: dict[int, np.ndarray] = {
+        fid: np.asarray(emb, dtype=np.float64)
+        for fid, emb in raw_embeddings.items()
+        if _is_valid_embedding(emb)
+    }
     # Reference embeddings: faces already confirmed for this person, grown with
     # the unambiguous single-face shots assigned below.
-    seeds = db.get_person_embeddings(person_id)
+    seeds: list[np.ndarray] = [
+        np.asarray(emb, dtype=np.float64)
+        for emb in db.get_person_embeddings(person_id)
+        if _is_valid_embedding(emb)
+    ]
 
     # Phase 1 — unambiguous single-face photos. Group photos with a single
     # *remaining* candidate are NOT unambiguous (the leftover face may belong
@@ -632,19 +720,21 @@ def _assign_faces_to_person(
         else:
             multi.append((uuid, ids))
     if not multi:
-        return 0
+        return skipped
 
     # Phase 2 — resolve group photos against a fixed reference centroid.
     centroid = np.mean(np.stack(seeds), axis=0) if seeds else None
-    skipped = 0
+    if centroid is not None and not bool(np.all(np.isfinite(centroid))):
+        centroid = None
     for uuid, ids in multi:
         ranked: list[tuple[int, float]] = []
         if centroid is not None:
             ranked = sorted(
                 (
-                    (fid, float(np.linalg.norm(embeddings[fid] - centroid)))
+                    (fid, dist)
                     for fid in ids
                     if fid in embeddings
+                    and math.isfinite(dist := float(np.linalg.norm(embeddings[fid] - centroid)))
                 ),
                 key=lambda t: t[1],
             )
@@ -685,17 +775,25 @@ def _materialize_persons(
     imported = 0
     skipped = 0
 
+    # Match any existing trusted/confirmed person with the same label regardless
+    # of source (e.g. manually named or OCR-named), preferring source='photos'.
+    existing_by_name: dict[str, int] = {}
+    for person in db.get_persons():
+        if (person.trusted or person.confirmed) and person.label:
+            if person.label not in existing_by_name or person.source == "photos":
+                existing_by_name[person.label] = person.person_id
+
     for name, uuids in name_to_uuids.items():
-        if db.has_photos_person(name):
+        existing_id = existing_by_name.get(name)
+        if existing_id is not None:
             # Person already exists — check local DB for newly-scanned faces
             # that can now be assigned (covers the case where import-photos ran
             # before faces scan and left the person with 0 faces).
-            existing_id = db.get_photos_person_id(name)
-            if existing_id is not None:
-                skipped += _assign_faces_to_person(db, existing_id, uuids)
+            skipped += _assign_faces_to_person(db, existing_id, uuids)
             continue
 
         person_id = db.create_person(label=name, confirmed=True, source="photos", trusted=True)
+        existing_by_name[name] = person_id
         imported += 1
         skipped += _assign_faces_to_person(db, person_id, uuids)
 

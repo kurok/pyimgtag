@@ -277,6 +277,10 @@ class PhotosError(str):
         return obj
 
 
+_CODE_ONLY_2700_RE = re.compile(r"^applescript error(?:\s*\(exit \d+\))?:\s*\(-2700\)$")
+_OSASCRIPT_STDIN_THRESHOLD = 65536
+
+
 def categorise_error(err: str) -> str:
     """Collapse a verbose Photos/AppleScript error onto a stable category.
 
@@ -287,6 +291,13 @@ def categorise_error(err: str) -> str:
     the Review and Edit endpoints.
     """
     low = err.lower()
+    # Check our own explicit AppleScript error prefixes before generic
+    # substring probes ("macos", "timeout", "accessibility") so filenames
+    # containing those words are never misclassified.
+    if "photo not found" in low or _CODE_ONLY_2700_RE.match(low.strip()):
+        return "photo_not_in_library"
+    if "ambiguous:" in low:
+        return "photos_error"
     if "macos" in low:
         return "platform_unsupported"
     if "timed out" in low or "timeout" in low:
@@ -298,11 +309,6 @@ def categorise_error(err: str) -> str:
     # explicit mention of accessibility.
     if "(-1719)" in err or "(-25204)" in err or "assistive access" in low or "accessibility" in low:
         return "accessibility_denied"
-    # ``_filename_scan_block`` raises ``error "Photo not found: <name>"``
-    # (-2700) when the file is on disk but not in Photos.app. Also checked
-    # before the generic branch for the same reason as above.
-    if "photo not found" in low or "(-2700)" in err:
-        return "photo_not_in_library"
     if "osascript" in low or "applescript" in low:
         return "photos_unavailable"
     return "photos_error"
@@ -314,7 +320,8 @@ def _run_osascript(
     """Run *script* with ``/usr/bin/osascript``; the only place that does.
 
     Args:
-        script: AppleScript source, passed with ``-e``.
+        script: AppleScript source, passed with ``-e`` (or via stdin when large
+            enough to approach ``ARG_MAX``).
         timeout: Seconds before the call is abandoned.
         timeout_message: Message for a timeout; defaults to
             ``"osascript timed out after <timeout> seconds"``.
@@ -323,9 +330,11 @@ def _run_osascript(
         ``(stdout, None)`` on success, or ``(stdout, PhotosError)`` when the
         call timed out, could not be launched or exited non-zero.
     """
+    use_stdin = len(script.encode("utf-8")) > _OSASCRIPT_STDIN_THRESHOLD
     try:
         proc = subprocess.run(  # noqa: S603  # nosec B603 B607
-            ["/usr/bin/osascript", "-e", script],
+            ["/usr/bin/osascript", *(["-"] if use_stdin else ["-e", script])],
+            input=script if use_stdin else None,
             capture_output=True,
             text=True,
             timeout=timeout,

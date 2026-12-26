@@ -31,8 +31,18 @@ def start_dashboard_for(
     run_registry.set_current(session)
 
     try:
+        from pyimgtag.webapp.serve import _LOOPBACK_BIND_HOSTS
         from pyimgtag.webapp.server_thread import DashboardServer
         from pyimgtag.webapp.unified_app import create_unified_app
+
+        host = args.web_host
+        port = args.web_port
+        non_loopback = host.strip().lower() not in _LOOPBACK_BIND_HOSTS
+        if non_loopback:
+            print(
+                f"Warning: binding dashboard to {host}:{port} exposes it without authentication.",
+                file=sys.stderr,
+            )
 
         # Thread args.db all the way through so the in-process dashboard
         # reads from the exact same SQLite the CLI is writing to. Without
@@ -40,10 +50,15 @@ def start_dashboard_for(
         # ``~/.cache/pyimgtag/progress.db`` while the worker may be using
         # a user-supplied path — the user then sees "0 scored" on the
         # Judge page even though the CLI is happily writing rows.
+        app = (
+            create_unified_app(db_path=getattr(args, "db", None), allow_remote=True)
+            if non_loopback
+            else create_unified_app(db_path=getattr(args, "db", None))
+        )
         dashboard = DashboardServer(
-            create_unified_app(db_path=getattr(args, "db", None)),
-            host=args.web_host,
-            port=args.web_port,
+            app,
+            host=host,
+            port=port,
         )
     except ImportError as exc:
         print(f"Warning: dashboard disabled ({exc})", file=sys.stderr)

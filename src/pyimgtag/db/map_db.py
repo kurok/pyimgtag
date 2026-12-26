@@ -93,11 +93,13 @@ class MapDB:
                 :data:`MAX_CELLS`). The busiest cells are kept.
 
         Returns:
-            A list of ``{"lat", "lon", "count", "sample_path"}`` dicts.
-            ``lat``/``lon`` are the *centroid* of the photos in the cell (the
-            average, not the cell centre) so a marker sits on the photos
-            rather than on an arbitrary grid intersection. ``sample_path`` is
-            a deterministic representative used for the popover thumbnail.
+            A list of ``{"lat", "lon", "count", "sample_path", "min_lat",
+            "min_lon", "max_lat", "max_lon"}`` dicts. ``lat``/``lon`` are the
+            *centroid* of the photos in the cell (the average, not the cell
+            centre) so a marker sits on the photos rather than on an arbitrary
+            grid intersection. ``sample_path`` is a deterministic
+            representative used for the popover thumbnail. The ``min_*`` /
+            ``max_*`` fields bound every photo in the cell.
         """
         cell = cell_size_for_zoom(zoom)
         conditions = ["gps_lat IS NOT NULL", "gps_lon IS NOT NULL"]
@@ -121,7 +123,8 @@ class MapDB:
         sql = (
             "SELECT CAST((MAX(?, MIN(?, gps_lat)) + 90.0) / ? AS INTEGER) AS cy, "  # nosec B608
             "CAST((gps_lon + 180.0) / ? AS INTEGER) AS cx, "
-            "AVG(gps_lat), AVG(gps_lon), COUNT(*) AS cnt, MIN(file_path) "
+            "AVG(gps_lat), AVG(gps_lon), COUNT(*) AS cnt, MIN(file_path), "
+            "MIN(gps_lat), MIN(gps_lon), MAX(gps_lat), MAX(gps_lon) "
             "FROM processed_images WHERE " + " AND ".join(conditions) + " "
             "GROUP BY cy, cx ORDER BY cnt DESC, cy, cx LIMIT ?"
         )
@@ -133,6 +136,10 @@ class MapDB:
                 "lon": float(r[3]),
                 "count": int(r[4]),
                 "sample_path": r[5],
+                "min_lat": float(r[6]),
+                "min_lon": float(r[7]),
+                "max_lat": float(r[8]),
+                "max_lon": float(r[9]),
             }
             for r in rows
         ]
@@ -157,6 +164,13 @@ class MapDB:
             "FROM processed_images pi "
             "LEFT JOIN judge_scores js ON js.file_path = pi.file_path "
             "WHERE pi.image_date IS NOT NULL AND length(pi.image_date) >= 7 "
+            "AND replace(substr(pi.image_date, 1, 7), ':', '-') "
+            "GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]' "
+            "AND substr(pi.image_date, 1, 4) != '0000' "
+            "AND substr(pi.image_date, 6, 2) BETWEEN '01' AND '12' "
+            "AND (length(pi.image_date) < 10 "
+            "OR (substr(pi.image_date, 9, 2) GLOB '[0-3][0-9]' "
+            "AND substr(pi.image_date, 9, 2) BETWEEN '01' AND '31')) "
             "GROUP BY m ORDER BY m"
         ).fetchall()
         return [self._period_row(r) for r in rows]
@@ -182,6 +196,11 @@ class MapDB:
             "WHERE ((pi.image_date >= ? AND pi.image_date < ?) "
             "   OR (pi.image_date >= ? AND pi.image_date < ?)) "
             "AND length(pi.image_date) >= 10 "
+            "AND replace(substr(pi.image_date, 1, 10), ':', '-') "
+            "GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]' "
+            "AND substr(pi.image_date, 1, 4) != '0000' "
+            "AND substr(pi.image_date, 6, 2) BETWEEN '01' AND '12' "
+            "AND substr(pi.image_date, 9, 2) BETWEEN '01' AND '31' "
             "GROUP BY d ORDER BY d",
             (prefix, prefix + "\uffff", colon_prefix, colon_prefix + "\uffff"),
         ).fetchall()

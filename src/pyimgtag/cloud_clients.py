@@ -34,6 +34,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Protocol
 
 import requests
+from PIL import Image
 
 from pyimgtag._http_retry import MAX_ATTEMPTS as _MAX_ATTEMPTS
 from pyimgtag._http_retry import RETRY_STATUSES as _RETRY_STATUSES
@@ -185,7 +186,7 @@ class BaseCloudClient(JudgeErrorMixin, ABC):
         """
         try:
             img_b64 = prepare_image_b64(file_path, self.max_dim)
-        except (OSError, ValueError, RuntimeError) as e:
+        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError) as e:
             return TagResult(error=f"Image load failed: {e}")
         if self.prompt_builder is not None:
             prompt = self.prompt_builder.render(context)
@@ -196,6 +197,10 @@ class BaseCloudClient(JudgeErrorMixin, ABC):
             return text
         if text is None:
             return TagResult(error="empty response")
+        if not isinstance(text, str):
+            return TagResult(
+                error=f"{self._backend} response shape unexpected: {str(text)[:160]!r}"
+            )
         return _parse_response(text)
 
     def judge_image(self, file_path: str) -> JudgeScores | None:
@@ -207,7 +212,7 @@ class BaseCloudClient(JudgeErrorMixin, ABC):
         """
         try:
             img_b64 = prepare_image_b64(file_path, self.max_dim)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
             self._judge_failed(JUDGE_IMAGE_UNREADABLE)
             return None
         self._judge_ok()  # a reason left by an earlier call must not leak into this one
@@ -285,13 +290,20 @@ class BaseCloudClient(JudgeErrorMixin, ABC):
             )
             return None
         try:
-            return self._extract_text(data)
+            extracted = self._extract_text(data)
         except (KeyError, IndexError, TypeError):
             detail = f"{self._backend} response shape unexpected: {str(data)[:160]!r}"
             if on_error_msg:
                 return TagResult(error=detail)
             self._judge_failed(JUDGE_UNPARSEABLE)
             return None
+        if extracted is not None and not isinstance(extracted, str):
+            detail = f"{self._backend} response shape unexpected: {str(data)[:160]!r}"
+            if on_error_msg:
+                return TagResult(error=detail)
+            self._judge_failed(JUDGE_UNPARSEABLE)
+            return None
+        return extracted
 
     def close(self) -> None:
         """Release the underlying HTTP session."""

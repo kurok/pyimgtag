@@ -67,9 +67,19 @@ def build_plan(
 
         tags = [f"{tag_prefix}{t}" for t in (row.get("tags") or []) if str(t).strip()]
         if tags:
-            plan.tags_by_asset[asset_id] = tags
+            merged = plan.tags_by_asset.setdefault(asset_id, [])
+            seen = set(merged)
+            for tag in tags:
+                if tag not in seen:
+                    seen.add(tag)
+                    merged.append(tag)
         score = row.get("judge_score")
-        if favorite_threshold is not None and score is not None and score >= favorite_threshold:
+        if (
+            favorite_threshold is not None
+            and score is not None
+            and score >= favorite_threshold
+            and asset_id not in plan.favorites
+        ):
             plan.favorites.append(asset_id)
     return plan
 

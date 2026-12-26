@@ -69,6 +69,7 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
     """
     try:
         from fastapi import APIRouter, Body, HTTPException
+        from fastapi import Path as PathParam
         from fastapi.responses import HTMLResponse, RedirectResponse
         from pydantic import BaseModel
     except ImportError as exc:
@@ -76,6 +77,17 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
             "fastapi is required for the faces review UI. "
             "Install with: pip install 'pyimgtag[review]'"
         ) from exc
+
+    sqlite_int_min = -(1 << 63)
+    sqlite_int_max = (1 << 63) - 1
+
+    def _validate_sqlite_ints(values: list[int], field_name: str) -> None:
+        for val in values:
+            if val < sqlite_int_min or val > sqlite_int_max:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{field_name} values must fit in signed 64-bit integer range",
+                )
 
     class _LabelBody(BaseModel):
         label: str
@@ -121,7 +133,9 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         return render_faces_html(api_base)
 
     @router.get("/persons/{person_id}")
-    async def person_detail(person_id: int):
+    async def person_detail(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ):
         if not await asyncio.to_thread(db.person_exists, person_id):
             # The person was deleted or re-clustered away since the grid was
             # rendered (auto-clustering deletes and recreates persons, so cards
@@ -208,16 +222,20 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
     # resolve and FastAPI would mistake the body for a query param.
     @router.post("/api/persons/confirm-batch")
     async def confirm_persons_batch(person_ids: list[int] = Body(..., embed=True)) -> dict:
+        _validate_sqlite_ints(person_ids, "person_ids")
         confirmed = db.confirm_persons(person_ids)
         return {"ok": True, "confirmed": confirmed}
 
     @router.post("/api/persons/delete-batch")
     async def delete_persons_batch(person_ids: list[int] = Body(..., embed=True)) -> dict:
+        _validate_sqlite_ints(person_ids, "person_ids")
         deleted = db.delete_persons(person_ids)
         return {"ok": True, "deleted": deleted}
 
     @router.get("/api/persons/{person_id}")
-    async def get_person(person_id: int) -> dict:
+    async def get_person(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         p = await asyncio.to_thread(db.get_person, person_id)
         if p is None:
             raise HTTPException(status_code=404, detail="Person not found")
@@ -231,7 +249,11 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         }
 
     @router.get("/api/persons/{person_id}/faces")
-    async def get_person_faces(person_id: int, offset: int = 0, limit: int = 60) -> dict:
+    async def get_person_faces(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+        offset: int = 0,
+        limit: int = 60,
+    ) -> dict:
         """Return one page of a person's faces, highest-confidence first.
 
         Paginated so a person with thousands of faces does not load — and
@@ -259,7 +281,10 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.get("/api/persons/{person_id}/candidates")
     async def list_candidate_faces(
-        person_id: int, source: str = "unassigned", offset: int = 0, limit: int = 40
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+        source: str = "unassigned",
+        offset: int = 0,
+        limit: int = 40,
     ) -> dict:
         """Return a page of candidate faces to add to this person.
 
@@ -307,7 +332,7 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
     @router.post("/api/faces/assign-batch")
     async def assign_faces_batch(
         face_ids: list[int] = Body(...),
-        person_id: int | None = Body(None),
+        person_id: int | None = Body(None, ge=sqlite_int_min, le=sqlite_int_max),
         label: str = Body(""),
     ) -> dict:
         """Assign multiple faces to a person.
@@ -322,6 +347,7 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         """
         if not face_ids:
             raise HTTPException(status_code=400, detail="face_ids must not be empty")
+        _validate_sqlite_ints(face_ids, "face_ids")
         if person_id is not None:
             # Reject unknown ids so faces are never left pointing at a person
             # row that doesn't exist (a dangling assignment).
@@ -337,7 +363,9 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         return {"ok": True, "person_id": target_id}
 
     @router.get("/api/faces/{face_id}/preview")
-    async def face_preview(face_id: int):
+    async def face_preview(
+        face_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ):
         """Render a cropped, bbox-annotated preview JPEG for one detected face.
 
         Raises:
@@ -437,7 +465,10 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
             raise HTTPException(status_code=404, detail="Image not readable")
         return Response(content=jpeg, media_type="image/jpeg")
 
-    async def update_label(person_id: int, body: _LabelBody = Body(...)) -> dict:
+    async def update_label(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+        body: _LabelBody = Body(...),
+    ) -> dict:
         db.update_person_label(person_id, body.label)
         return {"ok": True}
 
@@ -447,7 +478,10 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
     router.post("/api/persons/{person_id}/label")(update_label)
 
     @router.post("/api/persons/{source_id}/merge/{target_id}")
-    async def merge_persons(source_id: int, target_id: int) -> dict:
+    async def merge_persons(
+        source_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+        target_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         try:
             db.merge_persons(source_id=source_id, target_id=target_id)
         except ValueError as exc:
@@ -456,7 +490,9 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         return {"ok": True}
 
     @router.delete("/api/persons/{person_id}")
-    async def delete_person(person_id: int) -> dict:
+    async def delete_person(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         db.delete_person(person_id)
         return {"ok": True}
 
@@ -471,22 +507,30 @@ def build_faces_router(db: ProgressDB, api_base: str = "") -> Any:
         return {"total": total, "items": items}
 
     @router.post("/api/faces/{face_id}/ignore")
-    async def ignore_face(face_id: int) -> dict:
+    async def ignore_face(
+        face_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         db.ignore_face(face_id)
         return {"ok": True}
 
     @router.post("/api/faces/{face_id}/restore")
-    async def restore_face(face_id: int) -> dict:
+    async def restore_face(
+        face_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         db.restore_face(face_id)
         return {"ok": True}
 
     @router.post("/api/faces/{face_id}/unassign")
-    async def unassign_face(face_id: int) -> dict:
+    async def unassign_face(
+        face_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         db.unassign_face(face_id)
         return {"ok": True}
 
     @router.post("/api/persons/{person_id}/confirm")
-    async def confirm_person(person_id: int) -> dict:
+    async def confirm_person(
+        person_id: int = PathParam(..., ge=sqlite_int_min, le=sqlite_int_max),
+    ) -> dict:
         db.confirm_person(person_id)
         return {"ok": True}
 

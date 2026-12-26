@@ -42,7 +42,9 @@ class DashboardServer:
 
     @property
     def url(self) -> str:
-        return f"http://{self.host}:{self.port}"
+        from pyimgtag.webapp.serve import _browser_url
+
+        return _browser_url(self.host, self.port, "")
 
     def start(self, ready_timeout: float = 5.0) -> bool:
         """Start the thread and wait until uvicorn reports started.

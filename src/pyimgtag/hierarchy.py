@@ -12,6 +12,7 @@ rather than becoming a hundred siblings.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 from pyimgtag.place_names import distinct_place_parts
@@ -28,15 +29,25 @@ EVENTS = "Events"
 SEPARATOR = "|"
 
 
+def _clean_segment(value: str) -> str:
+    cleaned = value.replace(SEPARATOR, " ")
+    while "  " in cleaned:
+        cleaned = cleaned.replace("  ", " ")
+    return cleaned.strip()
+
+
 def join_path(*parts: str | None) -> str | None:
     """Join non-empty *parts* into one ``A|B|C`` path, or None when empty.
 
     Empty segments are dropped rather than preserved: a photo geocoded to a
     country but no region must produce ``Places|Spain|Madrid``, never
-    ``Places|Spain||Madrid``, which would import as a nameless tag.
+    ``Places|Spain||Madrid``, which would import as a nameless tag. Embedded
+    ``|`` characters inside a single segment are sanitised so they cannot split
+    one component into bogus hierarchy levels.
     """
-    cleaned = [str(p).strip() for p in parts if p is not None and str(p).strip()]
-    return SEPARATOR.join(cleaned) if cleaned else None
+    cleaned = [_clean_segment(str(p)) for p in parts if p is not None]
+    non_empty = [seg for seg in cleaned if seg]
+    return SEPARATOR.join(non_empty) if non_empty else None
 
 
 def keyword_paths(
@@ -60,12 +71,16 @@ def keyword_paths(
     """
     paths: set[str] = set()
 
+    vocab = vocabulary_paths or {}
     for tag in tags or ():
-        if not str(tag).strip():
+        raw_tag = str(tag)
+        if not raw_tag.strip():
             continue
-        mapped = (vocabulary_paths or {}).get(tag)
-        path = join_path(TAGS, *(mapped.split(SEPARATOR) if mapped else [tag]))
-        if path:
+        mapped = vocab.get(raw_tag)
+        if mapped is None:
+            mapped = vocab.get(raw_tag.strip().lower())
+        path = join_path(TAGS, *(mapped.split(SEPARATOR) if mapped else [raw_tag]))
+        if path and path != TAGS:
             paths.add(path)
 
     # A city named like its region or country is one node, not a folder
@@ -111,8 +126,9 @@ def stars_from_score(score: int | float | None) -> int | None:
     Returns None when there is no score, so a photo the judge never saw is
     left without a rating rather than given one star.
     """
-    if score is None:
+    if score is None or isinstance(score, bool):
         return None
-    import math
-
-    return max(1, min(5, math.ceil(float(score) / 2)))
+    val = float(score)
+    if not math.isfinite(val):
+        return None
+    return max(1, min(5, math.ceil(val / 2)))

@@ -398,13 +398,18 @@ class FaceDB:
         """
         if not person_ids:
             return 0
-        placeholders = ",".join("?" * len(person_ids))
-        cur = self._conn.execute(
-            f"UPDATE persons SET confirmed = 1, trusted = 1 WHERE id IN ({placeholders})",  # nosec B608
-            person_ids,
-        )
-        self._conn.commit()
-        return cur.rowcount
+        confirmed = 0
+        ids = list(dict.fromkeys(person_ids))
+        with self._conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                placeholders = ",".join("?" * len(chunk))
+                cur = self._conn.execute(
+                    f"UPDATE persons SET confirmed = 1, trusted = 1 WHERE id IN ({placeholders})",  # nosec B608
+                    chunk,
+                )
+                confirmed += cur.rowcount
+        return confirmed
 
     def delete_persons(self, person_ids: list[int]) -> int:
         """Delete several persons and unassign their faces in one transaction.

@@ -106,17 +106,22 @@ class RunSession:
 
     def request_pause(self) -> None:
         with self._lock:
-            if self._state in _TERMINAL or self._state in {
-                RunState.PAUSING,
-                RunState.PAUSED,
-            }:
+            if (
+                self._stop_requested
+                or self._state in _TERMINAL
+                or self._state
+                in {
+                    RunState.PAUSING,
+                    RunState.PAUSED,
+                }
+            ):
                 return
             self._state = RunState.PAUSING
             self._resume_event.clear()
 
     def resume(self) -> None:
         with self._lock:
-            if self._state in _TERMINAL:
+            if self._stop_requested or self._state in _TERMINAL:
                 return
             self._state = RunState.RUNNING
             self._resume_event.set()

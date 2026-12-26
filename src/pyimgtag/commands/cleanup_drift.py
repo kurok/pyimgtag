@@ -38,17 +38,21 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
     do_prune_photos = bool(getattr(args, "prune_photos_missing", False))
     do_prune = bool(getattr(args, "prune", False)) or do_prune_photos
 
-    with ProgressDB(db_path=args.db) as db:
-        report = scan_drift(db, progress=_emit)
+    try:
+        with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
+            report = scan_drift(db, progress=_emit)
 
-        for sample in report.sample():
-            print(sample)
+            for sample in report.sample():
+                print(sample)
 
-        deleted = 0
-        if do_prune:
-            deleted += prune_drift(db, report.disk_missing_paths)
-            if do_prune_photos:
-                deleted += prune_drift(db, report.photos_missing_paths)
+            deleted = 0
+            if do_prune:
+                deleted += prune_drift(db, report.disk_missing_paths)
+                if do_prune_photos:
+                    deleted += prune_drift(db, report.photos_missing_paths)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if do_prune:
         verb = "deleted"

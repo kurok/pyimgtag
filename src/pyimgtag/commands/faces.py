@@ -152,7 +152,11 @@ def _handle_faces_recluster(args: argparse.Namespace) -> int:
             )
             print("Re-run with --yes to apply.", file=sys.stderr)
             return 0
-        result = recluster_auto(db, eps=args.eps, min_samples=args.min_samples)
+        try:
+            result = recluster_auto(db, eps=args.eps, min_samples=args.min_samples)
+        except (ImportError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
     print(
         f"Cleared {auto} auto-cluster(s); created {len(result)} new cluster(s).",
@@ -485,7 +489,11 @@ def _handle_faces_cluster(args: argparse.Namespace) -> int:
         return 1
 
     with ProgressDB(db_path=args.db) as db:
-        result = cluster_faces(db, eps=args.eps, min_samples=args.min_samples)
+        try:
+            result = cluster_faces(db, eps=args.eps, min_samples=args.min_samples)
+        except (ImportError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
     if not result:
         print(

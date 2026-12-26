@@ -33,6 +33,46 @@ def _origin_matches_host(origin: str, host_header: str) -> bool:
     return parsed.netloc.lower() == host_header.strip().lower()
 
 
+def install_local_security_middleware(app: Any, *, allow_remote: bool | None = None) -> None:
+    """Attach loopback Host + same-origin CSRF checks to *app*."""
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+    if allow_remote is None:
+        allow_remote = os.environ.get("PYIMGTAG_ALLOW_REMOTE_HOST", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+
+    @app.middleware("http")
+    async def _local_security_middleware(request: Request, call_next: Any) -> Any:
+        host_header = request.headers.get("host", "")
+        if not allow_remote and host_header:
+            hostname = _extract_hostname(host_header)
+            if hostname and hostname not in _LOOPBACK_HOSTS:
+                return JSONResponse(
+                    status_code=403,
+                    content={"ok": False, "error": "host_not_allowed"},
+                )
+
+        if request.method.upper() in _MUTATING_METHODS:
+            sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+            if sec_fetch_site == "cross-site":
+                return JSONResponse(
+                    status_code=403,
+                    content={"ok": False, "error": "cross_site_request_blocked"},
+                )
+            origin = request.headers.get("origin")
+            if origin is not None and not _origin_matches_host(origin, host_header):
+                return JSONResponse(
+                    status_code=403,
+                    content={"ok": False, "error": "cross_origin_request_blocked"},
+                )
+
+        return await call_next(request)
+
+
 def create_unified_app(
     db_path: str | Path | None = None,
     *,
@@ -65,8 +105,7 @@ def create_unified_app(
         ImportError: If ``fastapi`` is not installed.
     """
     try:
-        from fastapi import FastAPI, Request
-        from fastapi.responses import JSONResponse
+        from fastapi import FastAPI
     except ImportError as exc:
         raise ImportError(
             "fastapi and uvicorn are required for the unified webapp. "
@@ -90,13 +129,6 @@ def create_unified_app(
     from pyimgtag.webapp.routes_tags import build_tags_router
     from pyimgtag.webapp.routes_timeline import build_timeline_router
 
-    if allow_remote is None:
-        allow_remote = os.environ.get("PYIMGTAG_ALLOW_REMOTE_HOST", "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-        }
-
     db = ProgressDB(db_path=db_path)
 
     @asynccontextmanager
@@ -112,32 +144,7 @@ def create_unified_app(
         lifespan=_lifespan,
     )
 
-    @app.middleware("http")
-    async def _local_security_middleware(request: Request, call_next: Any) -> Any:
-        host_header = request.headers.get("host", "")
-        if not allow_remote and host_header:
-            hostname = _extract_hostname(host_header)
-            if hostname and hostname not in _LOOPBACK_HOSTS:
-                return JSONResponse(
-                    status_code=403,
-                    content={"ok": False, "error": "host_not_allowed"},
-                )
-
-        if request.method.upper() in _MUTATING_METHODS:
-            sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
-            if sec_fetch_site == "cross-site":
-                return JSONResponse(
-                    status_code=403,
-                    content={"ok": False, "error": "cross_site_request_blocked"},
-                )
-            origin = request.headers.get("origin")
-            if origin is not None and not _origin_matches_host(origin, host_header):
-                return JSONResponse(
-                    status_code=403,
-                    content={"ok": False, "error": "cross_origin_request_blocked"},
-                )
-
-        return await call_next(request)
+    install_local_security_middleware(app, allow_remote=allow_remote)
 
     @app.get("/health")
     async def health() -> dict:

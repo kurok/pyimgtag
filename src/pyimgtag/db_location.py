@@ -21,4 +21,4 @@ def resolve_db_path(cli_value: str | None) -> str | None:
     """
     if cli_value is not None:
         return cli_value
-    return os.environ.get(DB_ENV) or None
+    return os.environ.get(DB_ENV, "").strip() or None

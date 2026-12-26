@@ -189,8 +189,19 @@ function onClusterClick(cluster, zoom) {
   openPopover(cluster, zoom);
 }
 
+function clusterBbox(cluster, zoom) {
+  if (
+    cluster.min_lat != null && cluster.min_lon != null &&
+    cluster.max_lat != null && cluster.max_lon != null
+  ) {
+    return [cluster.min_lat, cluster.min_lon, cluster.max_lat, cluster.max_lon]
+      .map((v) => String(v)).join(',');
+  }
+  return cellBbox(cluster, zoom);
+}
+
 async function openPopover(cluster, zoom) {
-  const bbox = cellBbox(cluster, zoom);
+  const bbox = clusterBbox(cluster, zoom);
   const popup = L.popup({maxWidth: 240})
     .setLatLng([cluster.lat, cluster.lon])
     .setContent('<div class="pop-empty">loading…</div>')

@@ -195,12 +195,12 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     when applicable) but never abort the run: the disk-only fallback
     still removes every row whose backing file is gone.
     """
-    from pyimgtag.cleanup_drift import prune_drift, scan_drift
+    from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, prune_drift, scan_drift
 
     try:
         # Only ``disk_missing_paths`` are pruned by the web action, so skip
         # the expensive Photos.app AppleScript enumeration here.
-        report = scan_drift(db, fetch_membership=lambda: (set(), None))
+        report = scan_drift(db, fetch_membership=lambda: (set(), PLATFORM_UNSUPPORTED))
     except Exception as exc:  # noqa: BLE001 — surface to the UI as job error
         logger.exception("drift job: scan failed")
         with _JOB_LOCK:
@@ -217,7 +217,10 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     prune_paths = report.disk_missing_paths
     with _JOB_LOCK:
         job.total = len(prune_paths)
-        if report.photos_probe_error is not None:
+        if (
+            report.photos_probe_error is not None
+            and report.photos_probe_error != PLATFORM_UNSUPPORTED
+        ):
             # The AppleScript probe degraded — surface the category but
             # keep going. ``photos_missing`` and ``present`` collapse,
             # so only ``disk_missing`` rows will actually get pruned.

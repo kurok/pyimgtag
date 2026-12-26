@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import tempfile
 import time
@@ -41,6 +42,8 @@ class DiskCache:
             ttl: Maximum age of a cache entry. Entries older than this are
                 treated as cache misses on ``get``. ``None`` means no TTL.
         """
+        if max_size is not None and max_size < 0:
+            raise ValueError("max_size must be >= 0")
         self._path = Path(cache_path)
         self._max_size = max_size
         self._ttl_seconds: float | None = ttl.total_seconds() if ttl else None
@@ -61,11 +64,23 @@ class DiskCache:
                 logger.debug("discarding unreadable cache %s: %s", self._path, e)
                 self._data = {}
 
+    @staticmethod
+    def _entry_ts(entry: object) -> float:
+        if not isinstance(entry, dict):
+            return 0.0
+        ts = entry.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
+            return float(ts)
+        return 0.0
+
     def _is_valid(self, entry: object) -> bool:
         if not isinstance(entry, dict) or "v" not in entry or "ts" not in entry:
             return False
+        ts = entry["ts"]
+        if not (isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts)):
+            return False
         if self._ttl_seconds is not None:
-            if time.time() - entry["ts"] > self._ttl_seconds:
+            if time.time() - ts > self._ttl_seconds:
                 return False
         return True
 
@@ -82,7 +97,7 @@ class DiskCache:
         self._data[key] = {"v": value, "ts": time.time()}
         if self._max_size is not None:
             while len(self._data) > self._max_size:
-                oldest = min(self._data, key=lambda k: self._data[k].get("ts", 0))
+                oldest = min(self._data, key=lambda k: self._entry_ts(self._data[k]))
                 del self._data[oldest]
         self._save()
 

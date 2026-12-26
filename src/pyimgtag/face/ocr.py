@@ -196,6 +196,8 @@ def pair_faces_with_names(
     candidates: list[tuple[float, int, int]] = []  # (score, face_index, text_index)
     for box in boxes:
         for ti, t in enumerate(texts):
+            if not t.text.strip():
+                continue
             v_gap = t.center_y - box.bottom
             if v_gap < -box.h * 0.5 or v_gap > max_vertical_gap:
                 # Caption must be below the tile (a little overlap tolerated), not
@@ -241,8 +243,7 @@ def build_references_from_screenshot(
     """
     from collections import defaultdict
 
-    from PIL import Image
-
+    from pyimgtag.face.detection import _load_and_resize
     from pyimgtag.face.embedding import detect_and_encode
 
     path = Path(image_path)
@@ -251,9 +252,8 @@ def build_references_from_screenshot(
         logger.warning("screenshot %s: no faces detected", path)
         return {}
 
-    with Image.open(path) as im:
-        width, height = im.size
-    rw, rh = _resized_dims(width, height, max_dim)
+    img = _load_and_resize(path, max_dim)
+    rw, rh = float(img.width), float(img.height)
 
     norm_faces: list[tuple[float, float, float, float]] = []
     for det, _emb in detections:

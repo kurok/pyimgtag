@@ -114,7 +114,14 @@ def _photo_detail(row: dict) -> dict:
 
 
 #: SQLite integers are signed 64-bit; anything outside cannot be an event id.
-_SQLITE_INT_MAX = 2**63 - 1
+_SQLITE_INT_MAX = (1 << 63) - 1
+_SQLITE_INT_MIN = -(1 << 63)
+
+
+def _clamp_sqlite_int(value: int | None) -> int | None:
+    if value is None:
+        return None
+    return _clamp(value, _SQLITE_INT_MIN, _SQLITE_INT_MAX)
 
 
 def _valid_event_id(event_id: object) -> bool:
@@ -236,7 +243,9 @@ def _register_read_tools(
         offset: int = 0,
     ) -> dict:
         capped = _clamp(limit, 1, MAX_LIMIT)
-        start = max(0, int(offset))
+        start = _clamp(offset, 0, _SQLITE_INT_MAX)
+        safe_min = _clamp_sqlite_int(min_score)
+        safe_max = _clamp_sqlite_int(max_score)
         if event_id is not None and not _event_exists(db, event_id):
             return _no_event(event_id)
         rows = db.query_images(
@@ -247,20 +256,20 @@ def _register_read_tools(
             city=city,
             country=country,
             status=status,
-            limit=start + capped,
-            min_judge_score=min_score,
-            max_judge_score=max_score,
+            limit=capped,
+            offset=start,
+            min_judge_score=safe_min,
+            max_judge_score=safe_max,
             judged=judged,
             sort=sort,
             tags_any=tags_any,
             event_id=event_id,  # filtered in SQL, so the page is always full
         )
-        page = rows[start:]
         return {
-            "count": len(page),
+            "count": len(rows),
             "limit": capped,
             "offset": start,
-            "photos": [_photo_summary(r) for r in page],
+            "photos": [_photo_summary(r) for r in rows],
         }
 
     @server.tool(
@@ -388,11 +397,11 @@ def _register_read_tools(
         sort: str = "rating_desc",
     ) -> dict:
         result = db.query_judge_results(
-            offset=max(0, int(offset)),
+            offset=_clamp(offset, 0, _SQLITE_INT_MAX),
             limit=_clamp(limit, 1, MAX_LIMIT),
             sort=sort,
-            min_rating=min_score,
-            max_rating=max_score,
+            min_rating=_clamp_sqlite_int(min_score),
+            max_rating=_clamp_sqlite_int(max_score),
         )
         items = [
             {
@@ -617,8 +626,17 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
                 continue
             try:
                 target = _unique_target(dest, Path(known).name)
+                if not target.resolve().is_relative_to(export_root):
+                    errors.append(
+                        {
+                            "error": "destination outside export root",
+                            "path": path,
+                            "export_root": str(export_root),
+                        }
+                    )
+                    continue
                 shutil.copy2(known, target)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 errors.append({"error": "copy failed", "path": path, "detail": str(exc)})
                 continue
             exported.append({"path": path, "exported_to": str(target)})
@@ -634,11 +652,11 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
 def _unique_target(dest: Path, name: str) -> Path:
     """Return a non-colliding path for *name* inside *dest*."""
     target = dest / name
-    if not target.exists():
+    if not os.path.lexists(target):
         return target
     stem, suffix = Path(name).stem, Path(name).suffix
     counter = 1
-    while (dest / f"{stem}_{counter}{suffix}").exists():
+    while os.path.lexists(dest / f"{stem}_{counter}{suffix}"):
         counter += 1
     return dest / f"{stem}_{counter}{suffix}"
 

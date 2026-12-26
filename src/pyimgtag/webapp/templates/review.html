@@ -136,10 +136,19 @@ async function loadStats() {
 // If the page was opened with ?file=<path> (typically from the dashboard
 // click-through) zoom in on that single image: hide pagination, ignore the
 // cleanup pills, and only fetch that one record.
-const _singleFile = (() => {
+let _singleFile = (() => {
   const p = new URLSearchParams(window.location.search).get('file');
   return p && p.length ? p : null;
 })();
+
+function _clearSingleFile() {
+  if (!_singleFile) return;
+  _singleFile = null;
+  const params = new URLSearchParams(window.location.search);
+  params.delete('file');
+  const qs = params.toString();
+  history.replaceState(null, '', qs ? ('?' + qs) : window.location.pathname);
+}
 
 async function load() {
   let qs;
@@ -194,6 +203,7 @@ async function load() {
 }
 
 function setFilter(val, btn) {
+  _clearSingleFile();
   _cleanup = val; _status = null; _offset = 0;
   document.querySelectorAll('.pill').forEach(b => b.classList.remove('on'));
   btn.classList.add('on');
@@ -201,14 +211,15 @@ function setFilter(val, btn) {
 }
 
 function setStatusFilter(val, btn) {
+  _clearSingleFile();
   _status = val; _cleanup = null; _offset = 0;
   document.querySelectorAll('.pill').forEach(b => b.classList.remove('on'));
   btn.classList.add('on');
   load();
 }
 
-function setSort(val) { _sort = val; _offset = 0; load(); }
-function setPageSize(n) { PAGE = n; _offset = 0; load(); }
+function setSort(val) { _clearSingleFile(); _sort = val; _offset = 0; load(); }
+function setPageSize(n) { _clearSingleFile(); PAGE = n; _offset = 0; load(); }
 
 function judgeClass(score) {
   if (score >= 8) return 'judge-high';

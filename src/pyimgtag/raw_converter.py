@@ -77,6 +77,7 @@ def extract_raw_thumbnail(
     input_path = Path(file_path)
     if not input_path.is_file():
         raise FileNotFoundError(f"Input file not found: {input_path}")
+    resolved_path = input_path.resolve()
 
     _owned_temp_dir: str | None = None
     if output_dir is None:
@@ -95,7 +96,7 @@ def extract_raw_thumbnail(
                 # decoding that as UTF-8 would corrupt the thumbnail without
                 # failing anything.
                 proc = exiftool.run(
-                    ["exiftool", "-b", f"-{tag}", str(input_path)],
+                    ["exiftool", "-b", f"-{tag}", "--", str(resolved_path)],
                     timeout=30,
                     text=False,
                 )
@@ -107,10 +108,10 @@ def extract_raw_thumbnail(
                 # Either way, try the next tag — if all fail the final raise gives context.
                 continue
 
-            if proc.stdout:
+            if proc.stdout and proc.stdout.startswith(b"\xff\xd8"):
                 output_path.write_bytes(proc.stdout)
                 return output_path
-            # Empty stdout = tag absent, try next
+            # Empty or non-JPEG stdout = tag absent or unsupported preview format, try next
 
         raise RuntimeError(f"No embedded JPEG found in {input_path}")
     except Exception:  # noqa: BLE001 — clean up the owned temp dir on any failure, then re-raise

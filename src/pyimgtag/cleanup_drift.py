@@ -96,6 +96,8 @@ class DriftReport:
 def _classify(
     path: str,
     photos_membership: set[str] | None,
+    *,
+    _membership_casefolded: bool = False,
 ) -> str:
     """Return the drift category for one DB row.
 
@@ -118,15 +120,20 @@ def _classify(
     if photos_membership is None:
         return CAT_PRESENT
 
-    name = PurePosixPath(p.name).name
+    folded_membership = (
+        photos_membership
+        if _membership_casefolded
+        else {entry.casefold() for entry in photos_membership}
+    )
+    name = PurePosixPath(p.name).name.casefold()
     stem = PurePosixPath(p.name).stem
     # Photos exposes media item id as either the UUID stem (for items
     # imported into the system library) or a free-form filename for
-    # items still on disk. Probe both spellings before declaring the
-    # row stale.
-    if name in photos_membership:
+    # items still on disk. Probe both spellings (case-insensitively)
+    # before declaring the row stale.
+    if name in folded_membership:
         return CAT_PRESENT
-    if _looks_like_uuid(stem) and stem in photos_membership:
+    if _looks_like_uuid(stem) and stem.casefold() in folded_membership:
         return CAT_PRESENT
     return CAT_PHOTOS_MISSING
 
@@ -180,14 +187,14 @@ def scan_drift(
         usable = None
     else:
         emit(f"Photos library exposes {len(membership)} media items.")
-        usable = membership
+        usable = {entry.casefold() for entry in membership}
 
     report = DriftReport(photos_probe_error=probe_error)
     started = time.monotonic()
 
     for path in db.iter_image_paths():
         report.total += 1
-        category = _classify(path, usable)
+        category = _classify(path, usable, _membership_casefolded=True)
         if category == CAT_DISK_MISSING:
             report.disk_missing += 1
             report.disk_missing_paths.append(path)

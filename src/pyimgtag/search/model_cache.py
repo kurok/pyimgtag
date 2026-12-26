@@ -13,7 +13,10 @@ bytes are not what this code was written against.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
+import sys
+import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -109,27 +112,38 @@ def _sha256(path: Path) -> str:
 def _download(model: ModelFile, dest: Path, *, progress: bool = True) -> None:
     url = _url(model)
     if progress:
-        print(f"pyimgtag: downloading {model.name} (~{model.mb:.0f} MB) to {dest}")
-    tmp = dest.with_suffix(dest.suffix + ".tmp")
-    try:
-        # nosec B310 — _BASE is a hardcoded https:// URL with a pinned revision.
-        urllib.request.urlretrieve(url, tmp)  # nosec B310
-    except (urllib.error.URLError, OSError) as exc:
-        tmp.unlink(missing_ok=True)
-        raise ModelDownloadError(
-            _MANUAL_REASON.format(name=model.name, error=exc),
-            _MANUAL_COMMAND.format(cache=dest.parent, dest=dest, url=url),
-        ) from exc
-
-    actual = _sha256(tmp)
-    if actual != model.sha256:
-        tmp.unlink(missing_ok=True)
-        raise ModelDownloadError(
-            f"Checksum mismatch for {model.name}: expected {model.sha256}, got {actual}. "
-            f"The download was truncated or the file is not the pinned revision "
-            f"({MODEL_REVISION})."
+        print(
+            f"pyimgtag: downloading {model.name} (~{model.mb:.0f} MB) to {dest}",
+            file=sys.stderr,
         )
-    tmp.replace(dest)
+    with tempfile.NamedTemporaryFile(
+        dir=dest.parent,
+        prefix=f".{dest.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as fh:
+        tmp = Path(fh.name)
+    try:
+        try:
+            # nosec B310 — _BASE is a hardcoded https:// URL with a pinned revision.
+            urllib.request.urlretrieve(url, tmp)  # nosec B310
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            raise ModelDownloadError(
+                _MANUAL_REASON.format(name=model.name, error=exc),
+                _MANUAL_COMMAND.format(cache=dest.parent, dest=dest, url=url),
+            ) from exc
+
+        actual = _sha256(tmp)
+        if actual != model.sha256:
+            raise ModelDownloadError(
+                f"Checksum mismatch for {model.name}: expected {model.sha256}, got {actual}. "
+                f"The download was truncated or the file is not the pinned revision "
+                f"({MODEL_REVISION})."
+            )
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def ensure_file(model: ModelFile, directory: Path | None = None, *, progress: bool = True) -> Path:

@@ -147,8 +147,14 @@ function repaint() {
 
 async function loadMonths() {
   const content = document.getElementById('content');
-  const r = await fetch(API_BASE + '/api/months');
-  const data = await r.json();
+  let data;
+  try {
+    data = await apiFetch(API_BASE + '/api/months');
+  } catch (err) {
+    document.getElementById('meta').textContent = 'could not load timeline';
+    showLoadError(content, err.message, retryFor(err, loadMonths));
+    return;
+  }
   MONTHS = data.months || [];
   content.innerHTML = '';
   if (!MONTHS.length) {
@@ -182,12 +188,21 @@ async function pickMonth(month) {
   for (const [i, bar] of [...document.querySelectorAll('#months-chart .bar')].entries()) {
     bar.classList.toggle('sel', MONTHS[i].period === month);
   }
-  const r = await fetch(API_BASE + '/api/days?month=' + encodeURIComponent(month));
-  const data = await r.json();
-  DAYS = data.days || [];
   const panel = document.querySelector('.hidden-days');
+  let data;
+  try {
+    data = await apiFetch(API_BASE + '/api/days?month=' + encodeURIComponent(month));
+  } catch (err) {
+    const oldGrid = document.getElementById('day-grid');
+    if (oldGrid) oldGrid.remove();
+    showLoadError(panel, err.message, retryFor(err, () => pickMonth(month)));
+    return;
+  }
+  DAYS = data.days || [];
   panel.innerHTML = '';
   panel.appendChild(el('h2', null, month + ' — ' + plural(data.total, 'photo')));
+  const old = document.getElementById('day-grid');
+  if (old) old.remove();
   if (!DAYS.length) {
     panel.appendChild(el('p', 'hint', 'No photos with a full date in this month.'));
     return;
@@ -199,8 +214,6 @@ async function pickMonth(month) {
   const grid = el('div', 'panel');
   grid.id = 'day-grid';
   grid.appendChild(el('p', 'hint', 'Pick a day to see its photos.'));
-  const old = document.getElementById('day-grid');
-  if (old) old.remove();
   document.getElementById('content').appendChild(grid);
 }
 
@@ -212,9 +225,14 @@ async function pickDay(day) {
   const grid = document.getElementById('day-grid');
   grid.innerHTML = '';
   grid.appendChild(el('h2', null, day));
-  const r = await fetch('/query/api/images?day=' + encodeURIComponent(day) +
-                        '&limit=200&sort=shot_asc');
-  const rows = await r.json();
+  let rows;
+  try {
+    rows = await apiFetch('/query/api/images?day=' + encodeURIComponent(day) +
+                          '&limit=200&sort=shot_asc');
+  } catch (err) {
+    showLoadError(grid, err.message, retryFor(err, () => pickDay(day)));
+    return;
+  }
   if (!rows.length) {
     grid.appendChild(el('p', 'hint', 'No photos on this day.'));
     return;
