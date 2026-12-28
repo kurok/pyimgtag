@@ -151,7 +151,7 @@ class TestTrips(unittest.TestCase):
         events, _ = detect_events(self._week_in_lisbon())
         self.assertGreater(len(events), 1)
         trips = {e.trip for e in events}
-        self.assertEqual(trips, {0}, "the week did not become one trip")
+        self.assertEqual(trips, {1}, "the week did not become one trip")
 
     def test_a_single_busy_day_is_not_a_trip(self):
         """Otherwise every Saturday with a morning and an evening is a holiday."""
@@ -174,7 +174,7 @@ class TestTrips(unittest.TestCase):
             )
         events, _ = detect_events(points)
         trips = {e.trip for e in events if e.trip is not None}
-        self.assertEqual(trips, {0, 1}, "the two holidays were not separated")
+        self.assertEqual(trips, {1, 2}, "the two holidays were not separated")
 
 
 class TestDeterminism(unittest.TestCase):
@@ -506,7 +506,7 @@ class TestEventsCommands(unittest.TestCase):
         _, out, _ = self._run(["events", "list", "--format", "json"])
         events = json.loads(out)
         trips = [e["trip_id"] for e in events if e["trip_id"] is not None]
-        self.assertEqual(len(trips), 2, "the two Lisbon days are not one trip")
+        self.assertEqual(trips, [1, 1], "the two Lisbon days should share 1-based trip 1")
         porto = next(e for e in events if (e["place"] or "") == "Porto")
         self.assertIsNone(porto["trip_id"])
 

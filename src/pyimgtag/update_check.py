@@ -42,12 +42,22 @@ def _parse_version(s: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+def _is_unknown_version(s: str) -> bool:
+    """True for setuptools-scm fallback / placeholder versions like ``0.0.0+unknown``."""
+    lowered = s.strip().lower()
+    return not lowered or lowered == "unknown" or "+unknown" in lowered
+
+
 def is_newer(latest: str, installed: str) -> bool:
     """True iff ``latest`` > ``installed``.
 
     Tuples of different lengths are padded with trailing zeros before the
     compare so ``0.18.0`` and ``0.18`` are treated as the same release.
+    Untagged/unknown fallback builds (such as ``0.0.0+unknown``) never report
+    an update because their actual release cannot be determined.
     """
+    if _is_unknown_version(latest) or _is_unknown_version(installed):
+        return False
     a = _parse_version(latest)
     b = _parse_version(installed)
     n = max(len(a), len(b))

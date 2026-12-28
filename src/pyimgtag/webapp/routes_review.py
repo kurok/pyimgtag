@@ -157,8 +157,11 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
     cache_key = hashlib.sha256(f"{image_path}:{size}".encode()).hexdigest()
     cache_path = _THUMB_DIR / f"{cache_key}.jpg"
 
-    if cache_path.exists():
-        return cache_path.read_bytes()
+    try:
+        if cache_path.exists():
+            return cache_path.read_bytes()
+    except OSError as exc:
+        logger.debug("thumbnail cache read skipped for %s: %s", cache_path, exc)
 
     data: bytes | None = None
     try:
@@ -187,18 +190,21 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
     if data is None:
         return None
 
-    _THUMB_DIR.mkdir(parents=True, exist_ok=True)
     import os
     import tempfile
 
-    fd, tmp_name = tempfile.mkstemp(prefix=".thumb-", suffix=".tmp", dir=_THUMB_DIR)
+    tmp_name: str | None = None
     try:
+        _THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".thumb-", suffix=".tmp", dir=_THUMB_DIR)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         os.replace(tmp_name, cache_path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
+    except OSError as exc:
+        logger.debug("thumbnail cache write skipped for %s: %s", cache_path, exc)
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
     return data
 
 

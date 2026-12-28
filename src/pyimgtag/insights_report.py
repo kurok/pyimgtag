@@ -193,14 +193,14 @@ _HTML_CSS = """
       --text:#1d1d1f;--muted:#86868b;--ok:#34c759;--warn:#ff9f0a;--danger:#ff3b30}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--bg);
-     color:var(--text);padding:32px;max-width:1100px;margin:0 auto}
+     color:var(--text);padding:32px;max-width:1200px;margin:0 auto}
 h1{font-size:28px;letter-spacing:-.5px;margin-bottom:4px}
 .sub{color:var(--muted);font-size:13px;margin-bottom:28px}
 h2{font-size:18px;margin:32px 0 12px;letter-spacing:-.3px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}
 .card{background:var(--surface);border-radius:12px;padding:16px 20px;
       box-shadow:0 1px 4px rgba(0,0,0,.06)}
-.val{font-size:28px;font-weight:700;letter-spacing:-.5px}
+.val{font-size:clamp(18px,2vw,24px);font-weight:700;letter-spacing:-.5px;white-space:nowrap}
 .lbl{font-size:12px;color:var(--muted);margin-top:2px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
 table{width:100%;border-collapse:collapse;background:var(--surface);border-radius:12px;

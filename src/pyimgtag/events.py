@@ -201,7 +201,7 @@ def _link_trips(events: Sequence[Event], trip_radius_km: float) -> None:
     Mutates ``Event.trip`` in place. A run is only a trip once it covers two or
     more calendar days -- otherwise every busy Saturday would become one.
     """
-    trip_index = 0
+    trip_index = 1
     run_start = 0
     for i in range(1, len(events) + 1):
         continues = False

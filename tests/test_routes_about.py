@@ -28,8 +28,9 @@ from pyimgtag.webapp.routes_about import build_about_router, render_about_html  
 
 
 @pytest.fixture(autouse=True)
-def _reset_cache():
+def _reset_cache(monkeypatch):
     """The PyPI cache is a module-level singleton — reset around each test."""
+    monkeypatch.delenv("PYIMGTAG_NO_UPDATE_CHECK", raising=False)
     update_check.reset_cache()
     yield
     update_check.reset_cache()
@@ -59,6 +60,12 @@ class TestParseVersion:
         assert is_newer("0.18.1", "0.18") is True
         assert is_newer("0.18", "0.18.1") is False
         assert is_newer("1.2.3.4", "1.2.3") is True
+
+    def test_is_newer_false_for_unknown_version(self):
+        """Untagged/fallback builds must not falsely claim an update is available."""
+        assert is_newer("0.30.1", "0.0.0+unknown") is False
+        assert is_newer("0.0.0+unknown", "0.30.1") is False
+        assert is_newer("0.30.1", "unknown") is False
 
 
 class TestFetchLatestPypi:
@@ -161,7 +168,10 @@ class TestBuildAboutRouterImportGuard:
 
 class TestVersionEndpoint:
     def test_update_available(self):
-        with patch.object(routes_about, "latest_pypi_version", return_value="999.0.0"):
+        with (
+            patch("pyimgtag.__version__", "0.30.0"),
+            patch.object(routes_about, "latest_pypi_version", return_value="999.0.0"),
+        ):
             r = _client().get("/about/api/version")
         assert r.status_code == 200
         body = r.json()
@@ -180,6 +190,29 @@ class TestVersionEndpoint:
             r = _client().get("/about/api/version")
         body = r.json()
         assert body["latest"] is None
+        assert body["update"] is False
+
+    def test_respects_no_update_check_env_var(self, monkeypatch):
+        monkeypatch.setenv("PYIMGTAG_NO_UPDATE_CHECK", "1")
+        with patch.object(routes_about, "latest_pypi_version", return_value="999.0.0") as lv:
+            r = _client().get("/about/api/version")
+        assert r.status_code == 200
+        lv.assert_not_called()
+        body = r.json()
+        assert body["latest"] is None
+        assert body["update"] is False
+        assert body["disabled"] is True
+
+    def test_unknown_version_never_reports_update_available(self):
+        with (
+            patch("pyimgtag.__version__", "0.0.0+unknown"),
+            patch.object(routes_about, "latest_pypi_version", return_value="0.30.1"),
+        ):
+            r = _client().get("/about/api/version")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["installed"] == "0.0.0+unknown"
+        assert body["latest"] == "0.30.1"
         assert body["update"] is False
 
     def test_stale_cache_forces_refetch_when_installed_newer(self):
