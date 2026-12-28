@@ -30,6 +30,8 @@ jobs:
           cache-dependency-glob: "pyproject.toml"
           cache-suffix: ${{ github.job }}
 
+      - uses: ./.github/actions/pillow-build-deps
+
       - name: Install Python dependencies
         run: |
           uv pip install -e ".[dev,review,e2e]"
