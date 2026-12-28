@@ -18,8 +18,6 @@ from typing import TYPE_CHECKING
 from pyimgtag.applescript_writer import is_applescript_available
 
 if TYPE_CHECKING:
-    import numpy as np
-
     from pyimgtag.progress_db import ProgressDB
 
 logger = logging.getLogger(__name__)

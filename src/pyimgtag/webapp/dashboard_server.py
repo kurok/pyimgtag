@@ -88,7 +88,7 @@ def create_app() -> Any:
             "Install with: pip install 'pyimgtag[review]'"
         ) from exc
 
-    from pyimgtag.webapp.unified_app import install_local_security_middleware
+    from pyimgtag.webapp.local_security import install_local_security_middleware
 
     app = FastAPI(
         title="pyimgtag Dashboard",
