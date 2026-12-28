@@ -594,10 +594,14 @@ class TestAboutPage:
 
         assert __version__ in r.text
 
-    def test_about_version_api_offline_friendly(self, client: TestClient) -> None:
-        # Force a clean cache so the endpoint actually attempts a lookup.
+    def test_about_version_api_offline_friendly(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Force a clean cache and clear CI's global opt-out so the endpoint
+        # actually attempts a lookup.
         from pyimgtag import update_check
 
+        monkeypatch.delenv("PYIMGTAG_NO_UPDATE_CHECK", raising=False)
         update_check.reset_cache()
         # Patch the requests call to simulate "no network".
         from unittest.mock import patch
@@ -610,19 +614,23 @@ class TestAboutPage:
         assert d["latest"] is None
         assert d["update"] is False
 
-    def test_about_version_api_flags_update(self, client: TestClient) -> None:
+    def test_about_version_api_flags_update(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from pyimgtag import update_check
 
+        monkeypatch.delenv("PYIMGTAG_NO_UPDATE_CHECK", raising=False)
         update_check.reset_cache()
         from unittest.mock import patch
 
-        # Simulate a fresh PyPI release strictly newer than what we ship.
-        from pyimgtag import __version__
-
-        bumped_major = str(int(__version__.split(".")[0]) + 9) + ".0.0"
-        with patch.object(update_check, "_fetch_latest_pypi", return_value=bumped_major):
+        # Pin __version__ so shallow-clone CI ("0.0.0+unknown") still tests
+        # comparing a real installed version against a newer PyPI release.
+        with (
+            patch("pyimgtag.__version__", "0.30.0"),
+            patch.object(update_check, "_fetch_latest_pypi", return_value="9.0.0"),
+        ):
             d = client.get("/about/api/version").json()
-        assert d["latest"] == bumped_major
+        assert d["latest"] == "9.0.0"
         assert d["update"] is True
 
     def test_about_wiki_buttons_have_specific_color_rules(self, client: TestClient) -> None:

@@ -19,6 +19,7 @@ dashboard doesn't issue an HTTP call every refresh).
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from pyimgtag.update_check import is_newer, latest_pypi_version, reset_cache
@@ -128,7 +129,9 @@ async function checkVersion() {
     const d = await r.json();
     document.getElementById('latest-ver').textContent = d.latest || '—';
     const status = document.getElementById('update-status');
-    if (d.update) {
+    if (d.disabled) {
+      status.textContent = 'check disabled';
+    } else if (d.update) {
       status.textContent = 'update available';
       document.getElementById('latest-card').classList.add('update');
       // Mark the nav badge so every page surfaces the upgrade prompt.
@@ -136,6 +139,8 @@ async function checkVersion() {
         el.classList.add('update-available');
         el.title = 'New release available: v' + d.latest;
       });
+    } else if (d.latest && String(d.installed || '').includes('unknown')) {
+      status.textContent = 'unknown build';
     } else if (d.latest) {
       status.textContent = 'up to date';
     } else {
@@ -182,6 +187,9 @@ def build_about_router() -> Any:
     @router.get("/api/version")
     async def version() -> dict:
         from pyimgtag import __version__
+
+        if os.environ.get("PYIMGTAG_NO_UPDATE_CHECK"):
+            return {"installed": __version__, "latest": None, "update": False, "disabled": True}
 
         latest = await asyncio.to_thread(latest_pypi_version)
         # If the cached PyPI version is older than what is installed, force one

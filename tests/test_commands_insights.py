@@ -242,3 +242,12 @@ def test_thumb_loader_uses_review_pipeline(tmp_path, monkeypatch):
 
 def test_terminal_width_constant_matches_ac():
     assert insights_report.TERMINAL_WIDTH == 100
+
+
+def test_render_html_kpi_cards_keep_dates_on_one_line(tmp_path):
+    _seed(tmp_path / "p.db")
+    with ProgressDB(db_path=tmp_path / "p.db") as db:
+        doc = db.get_insights()
+    html = render_html(doc)
+    assert ".cards{display:grid;grid-template-columns:repeat(auto-fit," in html
+    assert ".val{" in html and "white-space:nowrap" in html and "clamp(" in html

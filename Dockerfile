@@ -7,9 +7,11 @@ FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda
 
 # Install system dependencies
 # libimage-exiftool-perl = exiftool (cross-platform Perl wrapper)
+# ffmpeg = video frame extraction & web UI video thumbnails
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libimage-exiftool-perl \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user so a container escape is not an immediate
@@ -22,14 +24,21 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin pyimgtag \
 WORKDIR /app
 
 # Copy only the files needed for installation (not tests/docs)
-COPY pyproject.toml ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 
 # ---- review: web UI target (FastAPI review server) ----
 FROM base AS review
 
+# Optional PEP 440 version passed by CI/release builds (no .git in build context)
+ARG PYIMGTAG_VERSION=""
+
 # Install pyimgtag with HEIC + web UI support
-RUN pip install --no-cache-dir -e ".[heic,review]"
+RUN if [ -n "$PYIMGTAG_VERSION" ]; then \
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYIMGTAG="$PYIMGTAG_VERSION" pip install --no-cache-dir -e ".[heic,review]"; \
+    else \
+        pip install --no-cache-dir -e ".[heic,review]"; \
+    fi
 
 USER pyimgtag
 WORKDIR /home/pyimgtag
@@ -45,9 +54,16 @@ CMD ["review", "--host", "0.0.0.0", "--port", "8080"]
 # This stage is last so `docker build .` without --target builds the CLI image.
 FROM base AS heic
 
+# Optional PEP 440 version passed by CI/release builds (no .git in build context)
+ARG PYIMGTAG_VERSION=""
+
 # Install pyimgtag with HEIC support (pillow-heif bundles the heif library)
 # No [review] extras — FastAPI server is launched separately if needed
-RUN pip install --no-cache-dir -e ".[heic]"
+RUN if [ -n "$PYIMGTAG_VERSION" ]; then \
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYIMGTAG="$PYIMGTAG_VERSION" pip install --no-cache-dir -e ".[heic]"; \
+    else \
+        pip install --no-cache-dir -e ".[heic]"; \
+    fi
 
 USER pyimgtag
 WORKDIR /home/pyimgtag

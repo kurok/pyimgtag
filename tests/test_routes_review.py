@@ -636,3 +636,80 @@ def test_a_missing_photo_is_reported_as_not_in_library(tmp_path, error, category
         r = TestClient(app).post("/review/api/open-in-photos", params={"path": str(img)})
 
     assert r.json() == {"ok": False, "error": category}
+
+
+def test_make_thumbnail_succeeds_when_cache_dir_unwritable(tmp_path, monkeypatch):
+    """Unwritable _THUMB_DIR (e.g. Docker --user override) must still serve JPEG."""
+    from unittest.mock import patch
+
+    from PIL import Image
+
+    from pyimgtag.webapp import routes_review
+
+    img = tmp_path / "photo.jpg"
+    Image.new("RGB", (64, 48), color=(120, 180, 220)).save(img, format="JPEG")
+
+    blocked_dir = tmp_path / "blocked-cache"
+    monkeypatch.setattr(routes_review, "_THUMB_DIR", blocked_dir)
+
+    orig_mkdir = type(blocked_dir).mkdir
+
+    def deny_cache_mkdir(self, *args, **kwargs):
+        if self == blocked_dir:
+            raise PermissionError("read-only cache dir")
+        return orig_mkdir(self, *args, **kwargs)
+
+    with patch.object(type(blocked_dir), "mkdir", deny_cache_mkdir):
+        data = routes_review._make_thumbnail(str(img), 32)
+
+    assert data is not None
+    assert data.startswith(b"\xff\xd8")
+
+    db_path = tmp_path / "progress.db"
+    with ProgressDB(db_path=db_path) as db:
+        db.mark_done(img, ImageResult(file_path=str(img), file_name="photo.jpg", tags=["sky"]))
+        app = FastAPI()
+        app.include_router(build_review_router(db, api_base="/review"), prefix="/review")
+        with patch.object(type(blocked_dir), "mkdir", deny_cache_mkdir):
+            r = TestClient(app).get("/review/thumbnail", params={"path": str(img), "size": 128})
+
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.content.startswith(b"\xff\xd8")
+
+
+def test_make_thumbnail_ignores_unreadable_cache_path(tmp_path, monkeypatch):
+    """PermissionError checking/reading the thumbnail cache must fall back to decoding."""
+    from unittest.mock import patch
+
+    from PIL import Image
+
+    from pyimgtag.webapp import routes_review
+
+    img = tmp_path / "photo2.jpg"
+    Image.new("RGB", (64, 48), color=(200, 100, 80)).save(img, format="JPEG")
+
+    blocked_dir = tmp_path / "unreadable-cache"
+    monkeypatch.setattr(routes_review, "_THUMB_DIR", blocked_dir)
+
+    orig_exists = type(blocked_dir).exists
+    orig_mkdir = type(blocked_dir).mkdir
+
+    def deny_cache_exists(self):
+        if self.parent == blocked_dir:
+            raise PermissionError("cannot stat cache")
+        return orig_exists(self)
+
+    def deny_cache_mkdir(self, *args, **kwargs):
+        if self == blocked_dir:
+            raise PermissionError("cannot create cache")
+        return orig_mkdir(self, *args, **kwargs)
+
+    with (
+        patch.object(type(blocked_dir), "exists", deny_cache_exists),
+        patch.object(type(blocked_dir), "mkdir", deny_cache_mkdir),
+    ):
+        data = routes_review._make_thumbnail(str(img), 32)
+
+    assert data is not None
+    assert data.startswith(b"\xff\xd8")
