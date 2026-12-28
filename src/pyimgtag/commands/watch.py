@@ -423,6 +423,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         try:
             os.write(2, msg.encode("utf-8", "replace"))
         except OSError:
+            # stderr may be closed; the message is optional, stopping is not.
             pass
         stop.set()
         session.request_stop()

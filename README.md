@@ -1566,6 +1566,7 @@ src/pyimgtag/
   webapp/
     __main__.py        `python -m pyimgtag.webapp` standalone uvicorn launcher
     unified_app.py     FastAPI app composition + `/health` endpoint
+    local_security.py  Loopback Host + same-origin checks shared by both apps
     nav.py             Shared nav shell + design system
     routes_review.py   `/review` router (browse / edit / lightbox)
     routes_faces.py    `/faces` router (cluster management UI)
