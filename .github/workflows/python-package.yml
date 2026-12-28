@@ -24,6 +24,7 @@ jobs:
         enable-cache: "true"
         cache-dependency-glob: "pyproject.toml"
         cache-suffix: ${{ github.job }}
+    - uses: ./.github/actions/pillow-build-deps
     - name: Install dependencies
       run: uv pip install -e ".[lint]"
     - name: Check formatting with ruff
@@ -45,6 +46,7 @@ jobs:
         enable-cache: "true"
         cache-dependency-glob: "pyproject.toml"
         cache-suffix: ${{ github.job }}
+    - uses: ./.github/actions/pillow-build-deps
     - name: Install dependencies
       run: uv pip install -e ".[dev,lint]"
     - name: Run mypy
@@ -64,6 +66,7 @@ jobs:
         enable-cache: "true"
         cache-dependency-glob: "pyproject.toml"
         cache-suffix: ${{ github.job }}
+    - uses: ./.github/actions/pillow-build-deps
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ~/.cache/pre-commit
@@ -111,6 +114,7 @@ jobs:
         enable-cache: "true"
         cache-dependency-glob: "pyproject.toml"
         cache-suffix: ${{ github.job }}-${{ matrix.os }}-${{ matrix.python-version }}
+    - uses: ./.github/actions/pillow-build-deps
     - name: Install ffmpeg and exiftool
       # Both are external tools pyimgtag shells out to, and both gate tests
       # that skip with a reason rather than fail when absent -- so installing
@@ -158,6 +162,7 @@ jobs:
         enable-cache: "true"
         cache-dependency-glob: "pyproject.toml"
         cache-suffix: ${{ github.job }}
+    - uses: ./.github/actions/pillow-build-deps
     - name: Install dependencies
       run: uv pip install -e ".[security]"
     - name: Run bandit and pip-audit in parallel
@@ -165,11 +170,7 @@ jobs:
       run: |
         uv run python -m bandit -r src/pyimgtag/ -c pyproject.toml &
         BANDIT_PID=$!
-        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow <13.1.0 integer overflow
-        # in PIL.ImageMath (INT32_MIN / -1). Pillow 13.0.0 is the latest PyPI
-        # release and pyimgtag does not use ImageMath. Remove once Pillow 13.1.0
-        # is released and pinned.
-        uv run python -m pip_audit --ignore-vuln CVE-2026-137940 &
+        uv run python -m pip_audit &
         AUDIT_PID=$!
         wait $BANDIT_PID || { echo "bandit failed"; exit 1; }
         wait $AUDIT_PID  || { echo "pip-audit failed"; exit 1; }

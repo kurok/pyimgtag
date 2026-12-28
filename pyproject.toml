@@ -232,3 +232,16 @@ constraint-dependencies = [
     # traceparent parsing (DoS) in opentelemetry-api <= 1.45.1; fixed in 1.45.2.
     "opentelemetry-api>=1.45.2",
 ]
+
+[tool.uv.sources]
+# TEMPORARY: Pillow 13.1.0.dev0 at the commit that fixes GHSA-rr9w-vmjp-9cg9 /
+# CVE-2026-137940 (ImageMath INT32_MIN / -1 crash). No release has the fix yet.
+# uv builds it from source, which needs image library headers (CONTRIBUTING.md). pip and the
+# published package ignore this table. Once Pillow 13.1.0 is on PyPI, delete it,
+# raise the Pillow floors above to >=13.1 and relock.
+pillow = { git = "https://github.com/python-pillow/Pillow", rev = "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08" }
+
+[tool.uv.config-settings-package]
+# Pillow silently drops WebP and TIFF when their headers are missing. pyimgtag
+# scans both by default, so fail the source build instead.
+pillow = { webp = "enable", tiff = "enable" }

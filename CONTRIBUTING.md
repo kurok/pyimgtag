@@ -32,6 +32,15 @@ pre-commit install
 pytest
 ```
 
+If you use `uv` instead of `pip`, it currently compiles Pillow from a pinned
+upstream commit (see `[tool.uv.sources]` in `pyproject.toml`), so install the
+image libraries first:
+
+```bash
+brew install pkgconf jpeg-turbo libtiff webp                                       # macOS
+sudo apt-get install gcc pkg-config libjpeg-dev zlib1g-dev libtiff-dev libwebp-dev  # Debian/Ubuntu
+```
+
 ### Project Structure
 
 ```

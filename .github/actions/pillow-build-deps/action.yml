@@ -1,0 +1,44 @@
+name: Pillow build dependencies
+description: >-
+  TEMPORARY. Installs the image libraries needed to compile the Pillow commit
+  pinned in [tool.uv.sources] (GHSA-rr9w-vmjp-9cg9). Delete this action and its
+  uses once Pillow 13.1.0 is on PyPI and the pin is gone.
+
+runs:
+  using: composite
+  steps:
+    - name: Install libraries (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y pkg-config libjpeg-dev zlib1g-dev libtiff-dev libwebp-dev
+    - name: Install libraries (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: brew install jpeg-turbo libtiff webp
+    - name: Install libraries (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        # Static libraries: Python does not search PATH for the DLLs of an
+        # extension module.
+        $triplet = "x64-windows-static-md"
+        & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet $triplet `
+          libjpeg-turbo zlib "tiff[core,jpeg,zip]" libwebp
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $root = "$env:VCPKG_INSTALLATION_ROOT\installed\$triplet"
+        # Newer vcpkg names the static zlib zs/libzs; Pillow looks for zlib.
+        if (-not (Test-Path "$root\lib\zlib.lib")) {
+          $zlib = Get-ChildItem "$root\lib" -Filter *.lib |
+            Where-Object Name -In "zs.lib", "libzs.lib", "z.lib", "libz.lib" |
+            Select-Object -First 1
+          if (-not $zlib) { Get-ChildItem "$root\lib"; throw "static zlib not found" }
+          Copy-Item $zlib.FullName "$root\lib\zlib.lib"
+        }
+        foreach ($name in "JPEG_ROOT", "ZLIB_ROOT", "TIFF_ROOT", "WEBP_ROOT") {
+          "$name=$root" >> $env:GITHUB_ENV
+        }
+        # libwebp needs sharpyuv, which Pillow does not link on Windows.
+        $sharpyuv = Get-ChildItem "$root\lib" -Filter *sharpyuv.lib | Select-Object -First 1
+        if ($sharpyuv) { "LINK=$($sharpyuv.Name)" >> $env:GITHUB_ENV }
