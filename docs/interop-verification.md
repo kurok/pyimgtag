@@ -1,4 +1,4 @@
-# Interop verification: Lightroom Classic and digiKam
+# Keyword interoperability checks
 
 **digiKam 8.6.0 passed** the embedded JPEG and sidecar imports on
 31 December 2026. **Lightroom Classic is pending** on
@@ -45,7 +45,7 @@ Tags|sunset
 
 Alongside the tree, both files carry:
 
-- the flat keywords `Alice Marques, Bo Nilsson, Portugal 2026, beach, castle, sunset`
+- the flat keywords `Alice Marques, Bo Nilsson, Portugal 2026, beach, castle, sunset, Óbidos`
 - a rating of **4 of 5 stars**
 - the description `pyimgtag interop fixture: sunset over the castle at Obidos`
 
@@ -64,7 +64,7 @@ Alongside the tree, both files carry:
 
 ### Verified result
 
-The check ran in Docker Desktop on Linux arm64 with Debian 13, Python 3.12,
+The original six-subject fixture ran in Docker Desktop on Linux arm64 with Debian 13, Python 3.12,
 ExifTool 13.25 and digiKam 8.6.0 under Xvfb. A fresh SQLite catalog scanned
 the two JPEGs with compatible filenames and sidecar reading enabled. The
 sidecar JPEG contained no tags of its own.
@@ -99,6 +99,25 @@ JOIN tree ON tree.id = it.tagid
 WHERE i.name IN ('pyimgtag-interop-embedded.jpg', 'pyimgtag-interop-sidecar.jpg')
 ORDER BY i.name, tree.path;
 ```
+
+## Adobe Bridge
+
+1. Open the directory in Bridge and select the embedded JPEG. Choose
+   **Window → Workspace → Keywords**. Look for all seven assigned names
+   and a checked **Óbidos** under **Places → Portugal → Leiria**.
+2. In **File → File Info → Basic**, compare the description and rating.
+   **Raw Data** shows the stored paths even if Bridge leaves them unchecked.
+3. Select the bare JPEG separately. Check whether Bridge picked up the
+   keywords, description and rating from the companion file.
+
+In Bridge 2027 (17.0.2.16) on macOS, the original fixture showed all seven
+paths in Raw Data but only six assigned keywords. Adding just `Óbidos` to
+`dc:subject` in a control copy made the city appear checked under Leiria.
+The writer now includes the leaf of each path in this field.
+
+The bare JPEG showed no keywords, description or rating with either
+`photo.xmp` or `photo.jpg.xmp`. Use embedded metadata for JPEGs in Bridge.
+This check covers JPEGs only.
 
 ## Lightroom Classic
 

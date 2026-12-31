@@ -97,6 +97,21 @@ def test_dry_run_writes_nothing_and_the_counter_is_zero(tmp_path, capsys):
     assert "  Metadata written:  0" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("filename", "fmt", "expected"),
+    [("a.jpg", "auto", True), ("a.jpg", "iptc", False), ("a.nef", "iptc", True)],
+)
+def test_dry_run_previews_place_leaf_only_for_xmp(tmp_path, capsys, filename, fmt, expected):
+    result = _result(tmp_path / filename)
+    result.nearest_city = "Óbidos"
+    args = _args(
+        write_exif=True, dry_run=True, verbose=True, hierarchical_keywords=True, metadata_format=fmt
+    )
+    _finalize([result], args, _new_stats(1))
+    assert ("XMP subjects: beach, Óbidos" in capsys.readouterr().err) is expected
+    assert result.tags == ["beach"]
+
+
 @pytest.mark.parametrize(("error", "written", "failed"), [(None, 1, 0), ("no access", 0, 1)])
 def test_write_back_success_and_failure_are_told_apart(tmp_path, capsys, error, written, failed):
     stats = _new_stats(1)

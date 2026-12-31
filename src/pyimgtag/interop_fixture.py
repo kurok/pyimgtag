@@ -19,7 +19,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from pyimgtag.hierarchy import keyword_paths, stars_from_score
+from pyimgtag.hierarchy import keyword_paths, stars_from_score, xmp_subjects
 
 #: Written with the tree embedded in the JPEG itself.
 EMBEDDED_NAME = "pyimgtag-interop-embedded.jpg"
@@ -43,6 +43,8 @@ REGION = "Leiria"
 CITY = "Óbidos"
 TAGS: tuple[str, ...] = ("beach", "castle", "sunset")
 EVENT = "Portugal 2026"
+# The writer derives the city from the place path, as it does for a real photo.
+_KEYWORDS = sorted({*TAGS, *PEOPLE, EVENT})
 
 #: ``beach`` sits under a controlled vocabulary, ``castle`` and ``sunset`` do
 #: not, so one fixture covers both shapes of Tags branch.
@@ -79,12 +81,8 @@ def expected_rating() -> int:
 
 
 def flat_keywords() -> list[str]:
-    """The flat ``XMP-dc:Subject`` list, written alongside the tree.
-
-    Flat keywords are what every tool other than these two reads, so they are
-    never dropped in favour of the tree. Both lists must arrive intact.
-    """
-    return sorted({*TAGS, *PEOPLE, EVENT})
+    """The XMP subjects the reader should see, including the place leaf."""
+    return xmp_subjects(_KEYWORDS, expected_paths())
 
 
 def _sample_image(path: Path) -> None:
@@ -126,7 +124,6 @@ def build_fixture(out_dir: str | Path) -> list[Path]:
     directory.mkdir(parents=True, exist_ok=True)
 
     paths = expected_paths()
-    keywords = flat_keywords()
     rating = expected_rating()
 
     embedded = directory / EMBEDDED_NAME
@@ -134,7 +131,7 @@ def build_fixture(out_dir: str | Path) -> list[Path]:
     error = write_exif_description(
         str(embedded),
         description=DESCRIPTION,
-        keywords=keywords,
+        keywords=_KEYWORDS,
         hierarchical=paths,
         rating=rating,
     )
@@ -146,7 +143,7 @@ def build_fixture(out_dir: str | Path) -> list[Path]:
     error = write_xmp_sidecar(
         str(sidecar_image),
         description=DESCRIPTION,
-        keywords=keywords,
+        keywords=_KEYWORDS,
         hierarchical=paths,
         rating=rating,
     )

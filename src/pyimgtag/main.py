@@ -12,6 +12,10 @@ from pyimgtag import __version__
 from pyimgtag.ollama_defaults import DEFAULT_OLLAMA_MODEL, ollama_url_from_env
 from pyimgtag.scanner import DEFAULT_EXTENSIONS_ARG
 
+_HIERARCHICAL_KEYWORDS_HELP = (
+    "Also write XMP-lr:HierarchicalSubject and XMP-digiKam:TagsList trees "
+    "and include each leaf in XMP-dc:Subject for Adobe Bridge"
+)
 _DEFAULT_DB_HELP = (
     "Path to progress database (default: $PYIMGTAG_DB if set, else ~/.cache/pyimgtag/progress.db)"
 )
@@ -556,11 +560,7 @@ def _add_run_flags(run_p: argparse.ArgumentParser) -> None:
     run_p.add_argument(
         "--hierarchical-keywords",
         action="store_true",
-        help=(
-            "Also write hierarchical keyword trees (XMP-lr:HierarchicalSubject and "
-            "XMP-digiKam:TagsList) for Lightroom and digiKam, alongside the flat "
-            "keywords every other tool reads"
-        ),
+        help=_HIERARCHICAL_KEYWORDS_HELP,
     )
     run_p.add_argument(
         "--write-rating",
@@ -932,11 +932,7 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     faces_apply.add_argument(
         "--hierarchical-keywords",
         action="store_true",
-        help=(
-            "Also write hierarchical keyword trees (XMP-lr:HierarchicalSubject and "
-            "XMP-digiKam:TagsList) for Lightroom and digiKam, alongside the flat "
-            "keywords every other tool reads"
-        ),
+        help=_HIERARCHICAL_KEYWORDS_HELP,
     )
     faces_apply.add_argument(
         "--write-exif",
@@ -1409,11 +1405,7 @@ def _add_events_subcommand(subparsers: Any) -> None:
     apply_p.add_argument(
         "--hierarchical-keywords",
         action="store_true",
-        help=(
-            "Also write hierarchical keyword trees (XMP-lr:HierarchicalSubject and "
-            "XMP-digiKam:TagsList) for Lightroom and digiKam, alongside the flat "
-            "keywords every other tool reads"
-        ),
+        help=_HIERARCHICAL_KEYWORDS_HELP,
     )
     apply_p.add_argument(
         "--copy",

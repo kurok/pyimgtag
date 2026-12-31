@@ -101,6 +101,16 @@ def keyword_paths(
     return sorted(paths)
 
 
+def xmp_subjects(keywords: Iterable[str] | None, paths: Iterable[str]) -> list[str]:
+    """Keep explicit keywords first, then add missing leaves for Adobe Bridge."""
+    subjects = dict.fromkeys(keywords or ())
+    for path in paths:
+        leaf = path.rsplit(SEPARATOR, 1)[-1].strip()
+        if leaf:
+            subjects[leaf] = None
+    return list(subjects)
+
+
 def tree_from_paths(paths: Iterable[str]) -> dict:
     """Fold ``A|B|C`` paths into a nested ``{name: {child: {}}}`` tree."""
     tree: dict = {}

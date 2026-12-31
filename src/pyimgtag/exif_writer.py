@@ -12,7 +12,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 from pyimgtag import exiftool
-from pyimgtag.hierarchy import SEPARATOR
+from pyimgtag.hierarchy import SEPARATOR, xmp_subjects
 
 # Date tags that exiftool might silently update when writing other fields.
 _DATE_TAGS = [
@@ -86,12 +86,27 @@ def _read_date_fields(file_path: str) -> dict[str, str] | None:
 _DIGIKAM_PATH = str.maketrans({SEPARATOR: "/", "/": "／"})
 
 
-def _hierarchical_args(paths: list[str], *, merge: bool) -> list[str]:
-    """Encode the same tree for both applications in one ExifTool write."""
+def _xmp_keyword_args(
+    keywords: list[str] | None, paths: list[str] | None, *, merge: bool
+) -> list[str]:
+    """Write flat subjects and both hierarchy formats in one ExifTool pass."""
+    args: list[str] = []
+    # Bridge assigns a hierarchical keyword only when its leaf is also a
+    # subject. A tree-only update must preserve unrelated flat keywords.
+    subjects = xmp_subjects(keywords, paths) if paths else keywords
+    if subjects:
+        if merge or not keywords:
+            for value in subjects:
+                args.extend((f"-XMP:Subject-={value}", f"-XMP:Subject+={value}"))
+        else:
+            args.append("-XMP:Subject=")
+            args.extend(f"-XMP:Subject={value}" for value in subjects)
+    if not paths:
+        return args
+
     lr = "XMP-lr:HierarchicalSubject"
     dk = "XMP-digiKam:TagsList"
     digikam_paths = [path.translate(_DIGIKAM_PATH) for path in paths]
-    args: list[str] = []
     if merge:
         # Remove matching pipe-delimited entries written by older pyimgtag
         # versions. Leave unrelated keywords in both namespaces untouched.
@@ -141,11 +156,9 @@ def write_exif_description(
             before writing.
         hierarchical: ``A|B|C`` keyword paths written to
             ``XMP-lr:HierarchicalSubject`` (Lightroom) and
-            ``XMP-digiKam:TagsList`` (digiKam, as ``A/B/C``). Written alongside the flat
-            ``keywords``, never instead of them: flat Subject is what every
-            other tool reads, and dropping it to gain a tree would trade
-            universal compatibility for two applications. Requires a format
-            that includes XMP.
+            ``XMP-digiKam:TagsList`` (digiKam, as ``A/B/C``). Each leaf is
+            also included in XMP Subject for Bridge. With no explicit
+            keywords, existing subjects are preserved. Requires XMP.
         rating: XMP star rating, 1-5. Skipped when None. See
             :func:`pyimgtag.hierarchy.stars_from_score` for the mapping from
             a 1-10 judge score.
@@ -199,15 +212,6 @@ def write_exif_description(
                 args.append("-IPTC:Keywords=")
                 for kw in keywords:
                     args.append(f"-IPTC:Keywords={kw}")
-        if _write_xmp:
-            if merge:
-                for kw in keywords:
-                    args.append(f"-XMP:Subject-={kw}")
-                    args.append(f"-XMP:Subject+={kw}")
-            else:
-                args.append("-XMP:Subject=")
-                for kw in keywords:
-                    args.append(f"-XMP:Subject={kw}")
         if _write_exif_fields and not merge:
             # XPKeywords is a semicolon-separated single string, not a list:
             # '+=' does not apply and rewriting it would drop existing
@@ -215,8 +219,8 @@ def write_exif_description(
             args.append("-XPKeywords=")
             args.append(f"-XPKeywords={';'.join(keywords)}")
 
-    if hierarchical and _write_xmp:
-        args.extend(_hierarchical_args(hierarchical, merge=merge))
+    if _write_xmp:
+        args.extend(_xmp_keyword_args(keywords, hierarchical, merge=merge))
 
     if rating is not None and _write_xmp:
         args.append(f"-XMP:Rating={rating}")
@@ -271,10 +275,8 @@ def write_xmp_sidecar(
         keywords: List of keyword strings. Skipped when None or empty.
         merge: When True, add keywords/hierarchical entries without erasing
             existing ones (deduplicating via ``-=`` then ``+=``).
-        hierarchical: ``A|B|C`` keyword paths, written alongside the flat
-            ``keywords``. RAW workflows live in sidecars, so a tree that only
-            reached embedded metadata would miss exactly the users who care
-            most about it.
+        hierarchical: ``A|B|C`` keyword paths. Each leaf is also included
+            in XMP Subject, preserving existing subjects if keywords are omitted.
         rating: XMP star rating, 1-5. Skipped when None.
 
     Returns:
@@ -293,19 +295,7 @@ def write_xmp_sidecar(
     if description is not None:
         args.append(f"-XMP:Description={description}")
 
-    if keywords:
-        if merge:
-            for kw in keywords:
-                args.append(f"-XMP:Subject-={kw}")
-                args.append(f"-XMP:Subject+={kw}")
-        else:
-            # Clear existing Subject tags then set new ones for idempotency
-            args.append("-XMP:Subject=")
-            for kw in keywords:
-                args.append(f"-XMP:Subject={kw}")
-
-    if hierarchical:
-        args.extend(_hierarchical_args(hierarchical, merge=merge))
+    args.extend(_xmp_keyword_args(keywords, hierarchical, merge=merge))
 
     if rating is not None:
         args.append(f"-XMP:Rating={rating}")

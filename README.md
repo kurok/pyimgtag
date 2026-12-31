@@ -751,7 +751,7 @@ That is a documented v1 heuristic. A photo judge scores composition and
 exposure, which one representative frame carries better than an average over
 three would — averaging three compositions describes none of them.
 
-#### Interoperability with Lightroom Classic and digiKam
+#### Interoperability with Lightroom Classic, digiKam and Adobe Bridge
 
 Use `--hierarchical-keywords` to group photos by person, location, subject
 and event. Each command writes its part of the tree.
@@ -774,6 +774,13 @@ hierarchy in both applications' formats. The same rules apply to
 | Vocabulary | `Tags\|Nature\|Coast\|beach` | `Tags/Nature/Coast/beach` |
 | Events | `Events\|Italy 2025` | `Events/Italy 2025` |
 
+Adobe Bridge uses the flat keywords to mark the assigned leaves in its
+Keywords panel. With `--hierarchical-keywords`, pyimgtag adds each missing
+leaf to `XMP-dc:Subject` once. For example, a place path ending in Óbidos
+adds `Óbidos`. Existing prefixes such as `person:Alice` and `Event/Italy 2025`
+are retained alongside `Alice` and `Italy 2025`. IPTC and Windows XP keywords
+keep their original values.
+
 Places skip missing levels and combine adjacent repeats such as Zürich
 city and canton. In digiKam alone, a slash inside a name becomes a full-width
 slash (`AC／DC`) to keep the label on one level. Merging a keyword again
@@ -793,6 +800,9 @@ leaves the rating untouched.
   enable sidecar reading and compatible filenames for `photo.xmp`. Add the
   directory to **Collections**, then open **Tags**. For existing items, use
   **Item → Reread Metadata from File**.
+- **Adobe Bridge** — Use embedded XMP for JPEGs. Open **Window → Workspace →
+  Keywords** and check the assigned leaves. Bridge 17.0.2 ignored both
+  `photo.xmp` and `photo.jpg.xmp` in the JPEG test.
 - **Lightroom Classic** — Choose **File → Import Photos and Video → Add**,
   then expand **Keyword List** in Library. Use embedded XMP for JPEGs and
   matching `.xmp` sidecars for proprietary camera RAW files.
