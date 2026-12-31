@@ -312,11 +312,10 @@ class TestExiftoolRoundTrip:
         assert "Tags|sunset" in self._read(target)["TagsList"]
 
         write = write_xmp_sidecar if sidecar else write_exif_description
+        source = str(bare if sidecar else embedded)
         for _ in range(2):
-            assert (
-                write(str(bare if sidecar else embedded), hierarchical=["Tags|sunset"], merge=True)
-                is None
-            )
+            error = write(source, hierarchical=["Tags|sunset"], merge=True)
+            assert error is None
 
         data = self._read(target)
         expected = [p.replace("|", "/") for p in expected_paths()]
