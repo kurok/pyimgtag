@@ -24,8 +24,8 @@ PLACES = "Places"
 TAGS = "Tags"
 EVENTS = "Events"
 
-#: Separator for a hierarchical keyword path. Lightroom's ``HierarchicalSubject``
-#: and digiKam's ``TagsList`` both use it.
+#: Internal and Lightroom path separator. The XMP writer converts it to
+#: a slash when writing digiKam's TagsList.
 SEPARATOR = "|"
 
 
@@ -99,6 +99,16 @@ def keyword_paths(
         paths.add(event_path)
 
     return sorted(paths)
+
+
+def xmp_subjects(keywords: Iterable[str] | None, paths: Iterable[str]) -> list[str]:
+    """Keep explicit keywords first, then add missing leaves for Adobe Bridge."""
+    subjects = dict.fromkeys(keywords or ())
+    for path in paths:
+        leaf = path.rsplit(SEPARATOR, 1)[-1].strip()
+        if leaf:
+            subjects[leaf] = None
+    return list(subjects)
 
 
 def tree_from_paths(paths: Iterable[str]) -> dict:

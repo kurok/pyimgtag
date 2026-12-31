@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import subprocess  # nosec B404
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,7 +89,8 @@ class TestSample:
     def test_flat_keywords_are_sorted_and_unique(self):
         keywords = flat_keywords()
         assert keywords == sorted(set(keywords))
-        assert set(keywords) == {*TAGS, *PEOPLE, EVENT}
+        assert set(keywords) == {*TAGS, *PEOPLE, EVENT, CITY}
+        assert {path.rsplit("|", 1)[-1] for path in expected_paths()} == set(keywords)
 
 
 class TestBuildFixture:
@@ -127,7 +129,7 @@ class TestBuildFixture:
 
         kwargs = embedded.call_args.kwargs
         assert kwargs["hierarchical"] == expected_paths()
-        assert kwargs["keywords"] == flat_keywords()
+        assert kwargs["keywords"] == sorted({*TAGS, *PEOPLE, EVENT})
         assert kwargs["rating"] == expected_rating()
         assert kwargs["description"] == DESCRIPTION
 
@@ -141,7 +143,7 @@ class TestBuildFixture:
 
         kwargs = sidecar.call_args.kwargs
         assert kwargs["hierarchical"] == expected_paths()
-        assert kwargs["keywords"] == flat_keywords()
+        assert kwargs["keywords"] == sorted({*TAGS, *PEOPLE, EVENT})
         assert kwargs["rating"] == expected_rating()
 
     def test_a_failed_embedded_write_raises_rather_than_returning_half_a_fixture(self, tmp_path):
@@ -270,19 +272,74 @@ class TestExiftoolRoundTrip:
         data = self._read(tmp_path / EMBEDDED_NAME)
 
         assert data["HierarchicalSubject"] == expected_paths()
-        assert data["TagsList"] == expected_paths()
+        assert data["TagsList"] == [p.replace("|", "/") for p in expected_paths()]
         assert data["Rating"] == expected_rating()
         assert data["Subject"] == flat_keywords()
 
     @requires_exiftool
     def test_the_sidecar_carries_the_same_tree(self, tmp_path):
         build_fixture(tmp_path)
-        data = self._read((tmp_path / SIDECAR_NAME).with_suffix(".xmp"))
+        sidecar = (tmp_path / SIDECAR_NAME).with_suffix(".xmp")
+        # Parse the standalone packet independently of ExifTool.
+        assert ET.parse(sidecar).getroot().tag == "{adobe:ns:meta/}xmpmeta"
+        data = self._read(sidecar)
 
         assert data["HierarchicalSubject"] == expected_paths()
-        assert data["TagsList"] == expected_paths()
+        assert data["TagsList"] == [p.replace("|", "/") for p in expected_paths()]
         assert data["Rating"] == expected_rating()
         assert data["Subject"] == flat_keywords()
+
+    @requires_exiftool
+    @pytest.mark.parametrize("sidecar", [False, True], ids=["embedded", "sidecar"])
+    def test_merge_repairs_legacy_paths_without_losing_other_tags(self, tmp_path, sidecar):
+        from pyimgtag import exiftool
+        from pyimgtag.exif_writer import write_exif_description, write_xmp_sidecar
+
+        embedded, bare, xmp = build_fixture(tmp_path)
+        target = xmp if sidecar else embedded
+        # Simulate an older pyimgtag entry alongside a user's own tag.
+        proc = exiftool.run(
+            [
+                "exiftool",
+                "-overwrite_original",
+                "-XMP-digiKam:TagsList-=Tags/sunset",
+                "-XMP-digiKam:TagsList+=Tags|sunset",
+                "-XMP-digiKam:TagsList+=Personal/Keep",
+                str(target),
+            ]
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "Tags|sunset" in self._read(target)["TagsList"]
+
+        write = write_xmp_sidecar if sidecar else write_exif_description
+        source = str(bare if sidecar else embedded)
+        for _ in range(2):
+            error = write(source, hierarchical=["Tags|sunset"], merge=True)
+            assert error is None
+
+        data = self._read(target)
+        expected = [p.replace("|", "/") for p in expected_paths()]
+        assert sorted(data["TagsList"]) == sorted([*expected, "Personal/Keep"])
+        assert sorted(data["HierarchicalSubject"]) == expected_paths()
+        assert sorted(data["Subject"]) == flat_keywords()
+        assert data["Rating"] == expected_rating()
+
+    @requires_exiftool
+    @pytest.mark.parametrize("sidecar", [False, True], ids=["embedded", "sidecar"])
+    def test_merge_adds_missing_leaf_once_and_keeps_existing_subjects(self, tmp_path, sidecar):
+        from pyimgtag.exif_writer import write_exif_description, write_xmp_sidecar
+
+        embedded, bare, xmp = build_fixture(tmp_path)
+        write = write_xmp_sidecar if sidecar else write_exif_description
+        source = str(bare if sidecar else embedded)
+        for _ in range(2):
+            error = write(
+                source, keywords=["person:José"], hierarchical=["People|José"], merge=True
+            )
+            assert error is None
+        data = self._read(xmp if sidecar else embedded)
+        assert sorted(data["Subject"]) == sorted([*flat_keywords(), "person:José", "José"])
+        assert sorted(data["HierarchicalSubject"]) == sorted([*expected_paths(), "People|José"])
 
     @requires_exiftool
     def test_the_sidecar_image_itself_stays_bare(self, tmp_path):

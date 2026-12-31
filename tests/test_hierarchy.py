@@ -8,10 +8,12 @@ where exiftool is installed.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess  # nosec B404
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from pyimgtag.hierarchy import (
@@ -141,13 +143,43 @@ class TestHierarchicalExifArgs(unittest.TestCase):
         """Lightroom reads lr:, digiKam reads digiKam:; one alone leaves a pile."""
         args = self._run_writer(hierarchical=["Places|Spain|Madrid"])
         self.assertIn("-XMP-lr:HierarchicalSubject=Places|Spain|Madrid", args)
-        self.assertIn("-XMP-digiKam:TagsList=Places|Spain|Madrid", args)
+        self.assertIn("-XMP-digiKam:TagsList=Places/Spain/Madrid", args)
+
+    def test_a_slash_in_a_label_does_not_add_a_digikam_level(self):
+        args = self._run_writer(keywords=["AC/DC"], hierarchical=["Tags|AC/DC"])
+        self.assertIn("-XMP:Subject=AC/DC", args)
+        self.assertIn("-XMP-lr:HierarchicalSubject=Tags|AC/DC", args)
+        self.assertIn("-XMP-digiKam:TagsList=Tags/AC／DC", args)
 
     def test_flat_subject_is_still_written_alongside(self):
         """Dropping flat Subject would trade every other tool for two."""
         args = self._run_writer(keywords=["sunset"], hierarchical=["Tags|sunset"])
         self.assertIn("-XMP:Subject=sunset", args)
         self.assertIn("-XMP-lr:HierarchicalSubject=Tags|sunset", args)
+
+    def test_bridge_gets_each_leaf_once_without_expanding_iptc_or_xp(self):
+        keywords = ["beach", "custom"]
+        args = self._run_writer(
+            keywords=keywords,
+            hierarchical=[
+                "Places|Portugal|Leiria|Óbidos",
+                "Tags|Nature|Coast|beach",
+                "Tags|Óbidos",
+            ],
+        )
+        self.assertEqual(
+            [arg for arg in args if arg.startswith("-XMP:Subject")],
+            ["-XMP:Subject=", "-XMP:Subject=beach", "-XMP:Subject=custom", "-XMP:Subject=Óbidos"],
+        )
+        self.assertNotIn("-IPTC:Keywords=Óbidos", args)
+        self.assertIn("-XPKeywords=beach;custom", args)
+        self.assertEqual(keywords, ["beach", "custom"])
+
+    def test_no_flat_list_preserves_existing_subjects(self):
+        args = self._run_writer(fmt="xmp", hierarchical=["Places|Portugal|Leiria"])
+        self.assertIn("-XMP:Subject-=Leiria", args)
+        self.assertIn("-XMP:Subject+=Leiria", args)
+        self.assertNotIn("-XMP:Subject=", args)
 
     def test_it_is_one_exiftool_pass(self):
         from pyimgtag.exif_writer import write_exif_description
@@ -174,6 +206,10 @@ class TestHierarchicalExifArgs(unittest.TestCase):
         self.assertIn("-XMP-lr:HierarchicalSubject-=Tags|sunset", args)
         self.assertIn("-XMP-lr:HierarchicalSubject+=Tags|sunset", args)
         self.assertNotIn("-XMP-lr:HierarchicalSubject=", args)
+        self.assertIn("-XMP-digiKam:TagsList-=Tags|sunset", args)
+        self.assertIn("-XMP-digiKam:TagsList-=Tags/sunset", args)
+        self.assertIn("-XMP-digiKam:TagsList+=Tags/sunset", args)
+        self.assertNotIn("-XMP-digiKam:TagsList=", args)
 
     def test_replace_mode_clears_first(self):
         args = self._run_writer(hierarchical=["Tags|sunset"])
@@ -188,8 +224,9 @@ class TestHierarchicalExifArgs(unittest.TestCase):
 
     def test_hierarchical_is_skipped_for_a_non_xmp_format(self):
         """iptc/exif have no equivalent tag; writing one there is meaningless."""
-        args = self._run_writer(keywords=["a"], hierarchical=["Tags|a"], fmt="iptc")
-        self.assertFalse([a for a in args if "HierarchicalSubject" in a])
+        for fmt in ("iptc", "exif"):
+            args = self._run_writer(keywords=["a"], hierarchical=["Places|Lisbon"], fmt=fmt)
+            self.assertFalse([a for a in args if "XMP" in a or "Lisbon" in a])
 
     def test_hierarchical_alone_is_enough_to_write(self):
         """It must not be silently dropped when there is no description."""
@@ -220,25 +257,32 @@ class TestSidecarHierarchical(unittest.TestCase):
     def test_the_sidecar_gets_the_tree_too(self):
         """RAW workflows live in sidecars; a tree that skipped them would miss
         exactly the users who care most about hierarchical keywords."""
-        tmp = Path(__import__("tempfile").mkdtemp())
+        tmp = Path(self.enterContext(TemporaryDirectory()))
         args = self._run_sidecar(tmp, keywords=["sunset"], hierarchical=["Tags|sunset"])
         self.assertIn("-XMP-lr:HierarchicalSubject=Tags|sunset", args)
-        self.assertIn("-XMP-digiKam:TagsList=Tags|sunset", args)
+        self.assertIn("-XMP-digiKam:TagsList=Tags/sunset", args)
         self.assertIn("-XMP:Subject=sunset", args)
 
     def test_a_sidecar_rating_is_written(self):
-        tmp = Path(__import__("tempfile").mkdtemp())
+        tmp = Path(self.enterContext(TemporaryDirectory()))
         self.assertIn("-XMP:Rating=3", self._run_sidecar(tmp, rating=3))
+
+    def test_sidecar_merges_bare_leaves_and_preserves_prefixed_keywords(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        args = self._run_sidecar(
+            tmp,
+            keywords=["person:Alice", "Event/Trip"],
+            hierarchical=["People|Alice", "Events|Trip", "Tags|Trip"],
+            merge=True,
+        )
+        self.assertNotIn("-XMP:Subject=", args)
+        for value in ["person:Alice", "Event/Trip", "Alice", "Trip"]:
+            self.assertEqual(args.count(f"-XMP:Subject+={value}"), 1)
+            self.assertIn(f"-XMP:Subject-={value}", args)
 
 
 class TestExiftoolRoundTrip(unittest.TestCase):
-    """The strongest verification available without Lightroom in the room.
-
-    Writes the tags with exiftool and reads them back with exiftool. It does
-    not prove Lightroom or digiKam *interpret* the tree as expected — that is
-    the manual step still open on the issue — but it does prove the tags land
-    in the right namespaces with the right values.
-    """
+    """Check the two application-specific representations on disk."""
 
     @requires_exiftool
     def test_hierarchical_tags_survive_a_write_and_read(self):
@@ -246,7 +290,7 @@ class TestExiftoolRoundTrip(unittest.TestCase):
 
         from pyimgtag.exif_writer import write_exif_description
 
-        tmp = Path(__import__("tempfile").mkdtemp())
+        tmp = Path(self.enterContext(TemporaryDirectory()))
         photo = tmp / "a.jpg"
         Image.new("RGB", (16, 16), (1, 2, 3)).save(photo)
 
@@ -261,9 +305,7 @@ class TestExiftoolRoundTrip(unittest.TestCase):
         proc = subprocess.run(  # noqa: S603  # nosec B603
             [
                 shutil.which("exiftool"),
-                "-s",
-                "-s",
-                "-s",
+                "-json",
                 "-XMP-lr:HierarchicalSubject",
                 "-XMP-digiKam:TagsList",
                 "-XMP:Rating",
@@ -271,16 +313,15 @@ class TestExiftoolRoundTrip(unittest.TestCase):
                 str(photo),
             ],
             capture_output=True,
-            text=True,
             timeout=30,
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        out = proc.stdout
-        self.assertIn("Places|Spain|Madrid", out)
-        self.assertIn("Tags|sunset", out)
-        self.assertIn("4", out)
-        self.assertIn("sunset", out)
+        data = json.loads(proc.stdout)[0]
+        self.assertEqual(data["HierarchicalSubject"], ["Places|Spain|Madrid", "Tags|sunset"])
+        self.assertEqual(data["TagsList"], ["Places/Spain/Madrid", "Tags/sunset"])
+        self.assertEqual(data["Rating"], 4)
+        self.assertEqual(data["Subject"], ["sunset", "Madrid"])
 
 
 if __name__ == "__main__":

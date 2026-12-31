@@ -751,12 +751,10 @@ That is a documented v1 heuristic. A photo judge scores composition and
 exposure, which one representative frame carries better than an average over
 three would — averaging three compositions describes none of them.
 
-#### Hierarchical keywords (`--hierarchical-keywords`)
+#### Interoperability with Lightroom Classic, digiKam and Adobe Bridge
 
-Flat keywords arrive in Lightroom Classic or digiKam as an unstructured pile.
-Those tools organize by **keyword trees**, and pyimgtag already knows the
-structure — who is in the photo, where it was taken, which event it belongs to
-— so it can write the tree instead of flattening it away.
+Use `--hierarchical-keywords` to group photos by person, location, subject
+and event. Each command writes its part of the tree.
 
 ```bash
 pyimgtag run --input-dir ~/Pictures --write-exif --hierarchical-keywords
@@ -764,48 +762,54 @@ pyimgtag faces apply --write-exif --hierarchical-keywords
 pyimgtag events apply --write-keywords --hierarchical-keywords
 ```
 
-Writes `XMP-lr:HierarchicalSubject` (Lightroom) and `XMP-digiKam:TagsList`
-(digiKam) — **alongside** the flat `XMP-dc:Subject`, never instead of it.
-Dropping the flat list to gain a tree would trade every other tool for two.
-Both namespaces go out in the same exiftool pass.
+One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
+hierarchy in both applications' formats. The same rules apply to
+`--sidecar-only` and automatic RAW sidecars.
 
-```
-People|Alice
-Places|Portugal|Lisboa|Óbidos
-Tags|sunset
-Events|Italy 2025
-```
+| Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
+|---|---|---|
+| People | `People\|Alice` | `People/Alice` |
+| Places | `Places\|Portugal\|Leiria\|Óbidos` | `Places/Portugal/Leiria/Óbidos` |
+| Tags | `Tags\|sunset` | `Tags/sunset` |
+| Vocabulary | `Tags\|Nature\|Coast\|beach` | `Tags/Nature/Coast/beach` |
+| Events | `Events\|Italy 2025` | `Events/Italy 2025` |
 
-Places nest country → region → city. A photo geocoded to a country but no city
-becomes `Places|Spain` — never `Places|Spain||Madrid`, which would import as a
-nameless tag. A city named like its region or country is one node:
-Zürich in canton Zürich is `Places|Schweiz|Zürich`, not a folder inside
-itself. With a controlled vocabulary loaded, a tag's own hierarchy is
-used: `beach` under `Nature|Coast` writes `Tags|Nature|Coast|beach`.
+Adobe Bridge uses the flat keywords to mark the assigned leaves in its
+Keywords panel. With `--hierarchical-keywords`, pyimgtag adds each missing
+leaf to `XMP-dc:Subject` once. For example, a place path ending in Óbidos
+adds `Óbidos`. Existing prefixes such as `person:Alice` and `Event/Italy 2025`
+are retained alongside `Alice` and `Italy 2025`. IPTC and Windows XP keywords
+keep their original values.
 
-Sidecars get the same treatment (`--sidecar-only`), which matters because RAW
-workflows live in sidecars — a tree that only reached embedded metadata would
-miss exactly the people who most want one. Re-running is idempotent: paths are
-sorted and de-duplicated, and merge mode uses exiftool's remove-then-add idiom.
+Places skip missing levels and combine adjacent repeats such as Zürich
+city and canton. In digiKam alone, a slash inside a name becomes a full-width
+slash (`AC／DC`) to keep the label on one level. Merging a keyword again
+replaces its old pipe-delimited digiKam entry and preserves unrelated tags.
 
-**Star ratings.** `--write-rating` maps the 1–10 judge score onto the XMP
-standard's 1–5 stars, two points per star:
+**Star ratings.** Add `--write-rating` to `run` to write the stored judge
+score as `XMP:Rating`. Divide by two and round up. With no score, pyimgtag
+leaves the rating untouched.
 
 | Judge | 1–2 | 3–4 | 5–6 | 7–8 | 9–10 |
 |---|---|---|---|---|---|
 | Stars | ★ | ★★ | ★★★ | ★★★★ | ★★★★★ |
 
-A photo the judge never scored gets no rating, rather than one star.
+**Importing the files**
 
-> **Verified against exiftool, not yet against the applications.** The tags are
-> written and read back with exiftool in CI, which proves they land in the
-> right namespaces with the right values. Nobody has yet imported a
-> pyimgtag-tagged file into a real Lightroom Classic or digiKam and confirmed
-> the tree appears as expected. That round-trip is the one open item on the
-> interop work, and it is ten minutes' work for anyone who has either
-> application: `python -m pyimgtag.interop_fixture` writes the files to import,
-> and [docs/interop-verification.md](docs/interop-verification.md) is the
-> checklist of what to look for and where to record it.
+- **digiKam** — In **Settings → Configure digiKam → Metadata → Sidecars**,
+  enable sidecar reading and compatible filenames for `photo.xmp`. Add the
+  directory to **Collections**, then open **Tags**. For existing items, use
+  **Item → Reread Metadata from File**.
+- **Adobe Bridge** — Use embedded XMP for JPEGs. Open **Window → Workspace →
+  Keywords** and check the assigned leaves. Bridge 17.0.2 ignored both
+  `photo.xmp` and `photo.jpg.xmp` in the JPEG test.
+- **Lightroom Classic** — Choose **File → Import Photos and Video → Add**,
+  then expand **Keyword List** in Library. Use embedded XMP for JPEGs and
+  matching `.xmp` sidecars for proprietary camera RAW files.
+
+[The import checklist and screenshot](docs/interop-verification.md) show
+the embedded and sidecar results in digiKam 8.6.0. Lightroom Classic import
+is still pending on [#357](https://github.com/kurok/pyimgtag/issues/357).
 
 #### `pyimgtag export` — take the library somewhere else
 
@@ -840,13 +844,9 @@ rather than becoming a hundred siblings. A photo geocoded to a country but no
 city is a leaf, not a parent of a blank node. Output is byte-identical between
 runs, so a diff means something changed.
 
-> **Unverified against digiKam itself.** The XML is well-formed and structured
-> as documented, and the shape is pinned by tests — but nobody has yet imported
-> a generated file into a real digiKam and confirmed the tree appears as
-> expected. That round-trip is tracked with the same verification work as the
-> hierarchical-keyword writing — see
-> [docs/interop-verification.md](docs/interop-verification.md) — and this
-> format stays provisional until it is done.
+> **Provisional XML export.** The [digiKam import check](docs/interop-verification.md)
+> covers XMP metadata in photos and sidecars. Importing this separate XML
+> format into digiKam still needs verification.
 
 #### `pyimgtag immich-sync` — push tags to immich *(experimental)*
 

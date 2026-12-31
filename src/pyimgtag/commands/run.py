@@ -1304,11 +1304,24 @@ def _finalize_result(
     if (getattr(args, "write_exif", False) or getattr(args, "sidecar_only", False)) and result.tags:
         if args.dry_run:
             if args.verbose:
-                target = "sidecar" if getattr(args, "sidecar_only", False) else "file"
+                from pyimgtag.exif_writer import SUPPORTED_DIRECT_WRITE_EXTENSIONS
+                from pyimgtag.hierarchy import xmp_subjects
+
+                sidecar = (
+                    getattr(args, "sidecar_only", False)
+                    or file_path.suffix.lower() not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
+                )
+                target = "sidecar" if sidecar else "file"
                 print(f"  [dry-run] Would write to {target}:", file=sys.stderr)
                 if rich_desc:
                     print(f"    description: {rich_desc[:80]}", file=sys.stderr)
                 print(f"    keywords: {', '.join(result.tags)}", file=sys.stderr)
+                if sidecar or getattr(args, "metadata_format", "auto") in ("auto", "xmp"):
+                    paths = _hierarchical_for(result, args, vocabulary)
+                    if paths:
+                        subjects = xmp_subjects(result.tags, paths)
+                        if subjects != result.tags:
+                            print(f"    XMP subjects: {', '.join(subjects)}", file=sys.stderr)
         else:
             if getattr(args, "write_rating", False) and progress_db is not None:
                 wrote = _write_metadata(result, rich_desc, args, vocabulary, progress_db)
