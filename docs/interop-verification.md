@@ -1,6 +1,6 @@
 # Keyword interoperability checks
 
-**digiKam 8.6.0 passed** the embedded JPEG and sidecar imports on
+**digiKam 8.6.0 passed** the earlier six-subject JPEG and sidecar imports on
 31 December 2026. **Lightroom Classic is pending** on
 [#357](https://github.com/kurok/pyimgtag/issues/357).
 
@@ -99,6 +99,16 @@ JOIN tree ON tree.id = it.tagid
 WHERE i.name IN ('pyimgtag-interop-embedded.jpg', 'pyimgtag-interop-sidecar.jpg')
 ORDER BY i.name, tree.path;
 ```
+
+## darktable and the current fixture
+
+The [Docker and macOS results](testing/VM-RESULTS.md) cover the updated
+seven-subject fixture. darktable 5.8.0 read all seven paths and four stars
+from both inputs. It imported the flat city from the standard sidecar but
+omitted that separate keyword from the JPEG. The strict Linux reader
+check also failed on this keyword. The [local setup](testing/LOCAL-TESTING.md)
+and [testing roadmap](testing/TEST-ROADMAP.md) describe the controls and
+remaining checks, including a fresh digiKam import.
 
 ## Adobe Bridge
 
