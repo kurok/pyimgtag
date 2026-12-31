@@ -24,8 +24,8 @@ PLACES = "Places"
 TAGS = "Tags"
 EVENTS = "Events"
 
-#: Separator for a hierarchical keyword path. Lightroom's ``HierarchicalSubject``
-#: and digiKam's ``TagsList`` both use it.
+#: Internal and Lightroom path separator. The XMP writer converts it to
+#: a slash when writing digiKam's TagsList.
 SEPARATOR = "|"
 
 

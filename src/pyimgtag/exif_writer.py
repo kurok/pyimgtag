@@ -12,6 +12,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 from pyimgtag import exiftool
+from pyimgtag.hierarchy import SEPARATOR
 
 # Date tags that exiftool might silently update when writing other fields.
 _DATE_TAGS = [
@@ -80,6 +81,32 @@ def _read_date_fields(file_path: str) -> dict[str, str] | None:
         return None
 
 
+# A literal slash in a label (e.g. AC/DC) must stay inside one digiKam node.
+# translate() replaces the two characters simultaneously, only in TagsList.
+_DIGIKAM_PATH = str.maketrans({SEPARATOR: "/", "/": "／"})
+
+
+def _hierarchical_args(paths: list[str], *, merge: bool) -> list[str]:
+    """Encode the same tree for both applications in one ExifTool write."""
+    lr = "XMP-lr:HierarchicalSubject"
+    dk = "XMP-digiKam:TagsList"
+    digikam_paths = [path.translate(_DIGIKAM_PATH) for path in paths]
+    args: list[str] = []
+    if merge:
+        # Remove matching pipe-delimited entries written by older pyimgtag
+        # versions. Leave unrelated keywords in both namespaces untouched.
+        args.extend(f"-{dk}-={path}" for path in paths if SEPARATOR in path)
+    for tag, values in ((lr, paths), (dk, digikam_paths)):
+        if not merge:
+            args.append(f"-{tag}=")
+        for value in dict.fromkeys(values):
+            if merge:
+                args.extend((f"-{tag}-={value}", f"-{tag}+={value}"))
+            else:
+                args.append(f"-{tag}={value}")
+    return args
+
+
 def write_exif_description(
     file_path: str,
     description: str | None = None,
@@ -114,7 +141,7 @@ def write_exif_description(
             before writing.
         hierarchical: ``A|B|C`` keyword paths written to
             ``XMP-lr:HierarchicalSubject`` (Lightroom) and
-            ``XMP-digiKam:TagsList`` (digiKam). Written alongside the flat
+            ``XMP-digiKam:TagsList`` (digiKam, as ``A/B/C``). Written alongside the flat
             ``keywords``, never instead of them: flat Subject is what every
             other tool reads, and dropping it to gain a tree would trade
             universal compatibility for two applications. Requires a format
@@ -189,20 +216,7 @@ def write_exif_description(
             args.append(f"-XPKeywords={';'.join(keywords)}")
 
     if hierarchical and _write_xmp:
-        # Both tags in the same pass. They are separate namespaces -- Lightroom
-        # reads lr:HierarchicalSubject, digiKam reads digiKam:TagsList -- and
-        # writing only one leaves the other application with a flat pile.
-        for tag in ("XMP-lr:HierarchicalSubject", "XMP-digiKam:TagsList"):
-            if merge:
-                # Same remove-then-add idiom as the flat keywords above, so a
-                # re-run does not accumulate duplicates.
-                for path in hierarchical:
-                    args.append(f"-{tag}-={path}")
-                    args.append(f"-{tag}+={path}")
-            else:
-                args.append(f"-{tag}=")
-                for path in hierarchical:
-                    args.append(f"-{tag}={path}")
+        args.extend(_hierarchical_args(hierarchical, merge=merge))
 
     if rating is not None and _write_xmp:
         args.append(f"-XMP:Rating={rating}")
@@ -291,15 +305,7 @@ def write_xmp_sidecar(
                 args.append(f"-XMP:Subject={kw}")
 
     if hierarchical:
-        for tag in ("XMP-lr:HierarchicalSubject", "XMP-digiKam:TagsList"):
-            if merge:
-                for path in hierarchical:
-                    args.append(f"-{tag}-={path}")
-                    args.append(f"-{tag}+={path}")
-            else:
-                args.append(f"-{tag}=")
-                for path in hierarchical:
-                    args.append(f"-{tag}={path}")
+        args.extend(_hierarchical_args(hierarchical, merge=merge))
 
     if rating is not None:
         args.append(f"-XMP:Rating={rating}")

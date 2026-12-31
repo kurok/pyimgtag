@@ -1,14 +1,9 @@
 """Generate the fixture for the Lightroom Classic / digiKam import check.
 
-Hierarchical keyword writing is verified against exiftool in CI, which proves
-the tags land in the right namespaces with the right values. It cannot prove
-that Lightroom Classic and digiKam *interpret* the tree as intended. Only those
-applications can settle that, and neither is scriptable, so the verification
-splits in two: this module produces the files to import and states the exact
-tree they should produce, and someone with either application in front of them
-does the import and records what they saw.
-
-``docs/interop-verification.md`` is the checklist for that second half.
+The files exercise both XMP namespaces. ExifTool checks their contents in CI.
+See ``docs/interop-verification.md`` for application import steps and results.
+The displayed paths use the internal Lightroom notation. The writer encodes
+the same paths with slashes in digiKam's TagsList.
 
 The sample deliberately exercises every branch the taxonomy can emit in a
 single file -- two people, a three-level place, a plain tag, a
