@@ -1059,7 +1059,7 @@ pyimgtag watch --input-dir C:\Photos --install-service
 pyimgtag watch --uninstall-service
 ```
 
-The unit embeds the exact flags you passed (minus `--install-service`),
+The unit embeds the flags you passed, with absolute paths (minus `--install-service`),
 runs `<current python> -m pyimgtag watch …` so it does not depend on PATH,
 sets `PYIMGTAG_NO_WEB=1`, and restarts on failure. Logs go to
 `~/Library/Logs/pyimgtag-watch.log` (macOS) or `journalctl --user -u pyimgtag-watch`
