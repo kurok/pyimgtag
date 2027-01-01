@@ -111,7 +111,7 @@
       <strong>Do not use this Mac while the job runs.</strong> pyimgtag brings
       Photos to the front, selects each photo and presses its
       <em>Delete Photo</em> menu item. When you work in Photos or in another app
-      meanwhile, photos are not deleted and are reported as failed.
+      meanwhile, a photo may not be deleted. It is then reported as failed.
     </div>
 
     <div class="confirm-row">
@@ -201,10 +201,12 @@ function showSample(id, names, total) {
   }
 }
 
+// Returns whether the page shows the photos that are marked now.
 async function loadMarked() {
   try {
-    const r = await fetch('{{ api_base }}/api/marked');
-    const d = await r.json();
+    const d = await apiFetch('{{ api_base }}/api/marked');
+    // A tick is only for the list that was shown when it was set.
+    if (d.digest !== _markedDigest) document.getElementById('confirmChk').checked = false;
     _markedCount = d.count || 0;
     _markedDigest = d.digest || '';
     const numEl = document.getElementById('markedCount');
@@ -222,7 +224,8 @@ async function loadMarked() {
       'I understand and want to delete ' + photos(_markedCount) + ' from Photos.' +
       (leftOut ? ' ' + leftOutText(leftOut) + '.' : '');
     updateRunButton();
-  } catch (e) { /* leave the placeholder */ }
+    return true;
+  } catch (e) { return false; /* leave what is there */ }
 }
 
 function updateRunButton() {
@@ -315,9 +318,10 @@ async function runJob() {
     if (r.status === 409) {
       // Ask again, about the photos that are marked now.
       document.getElementById('confirmChk').checked = false;
-      await loadMarked();
+      const loaded = await loadMarked();
       alert('Nothing was deleted: other photos are marked now than this page showed. ' +
-            'The list is up to date again. Check it, then confirm again.');
+            (loaded ? 'The list is up to date again. Check it, then confirm again.'
+                    : 'The new list could not be loaded. Load the page again.'));
       return;
     }
     alert('Failed to start: ' + err);

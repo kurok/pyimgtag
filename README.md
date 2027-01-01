@@ -1852,8 +1852,8 @@ hosts a single top-nav with these pages:
   photos that it showed: when other photos are marked by then, it loads the list
   again and asks again. **Do not use the Mac while the job runs.** pyimgtag
   brings Photos to the front, selects each photo and presses its *Delete Photo*
-  menu item. When you work in another app or in Photos meanwhile, it does not
-  delete the photo and reports it as failed.
+  menu item. When you work in another app or in Photos meanwhile, a photo may
+  not be deleted. It is then reported as failed.
 - `/about` — installed version, latest PyPI release, update check, wiki links.
 - `/health` — plain JSON liveness probe (`{ok, version, db}`); used by
   the pre-PR + CI smoke runners.

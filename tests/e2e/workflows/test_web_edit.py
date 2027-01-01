@@ -6,7 +6,8 @@ right one is, is checked in a macOS guest by ``scripts/native/check.py edit``.
 
 from __future__ import annotations
 
-from playwright.sync_api import Page, expect
+import pytest
+from playwright.sync_api import Page, Route, expect
 
 from pyimgtag.models import ImageResult
 from pyimgtag.progress_db import ProgressDB
@@ -78,11 +79,23 @@ def test_a_photo_marked_after_the_page_was_loaded_is_not_deleted(
     said: list[str] = []
     page.on("dialog", lambda dialog: (said.append(dialog.message), dialog.accept()))
     page.locator("#confirmChk").check()
+    # Somebody ticks the box again before the new list is there.
+    page.evaluate(
+        """() => {
+            const send = window.fetch;
+            window.fetch = (url, options) => {
+                const box = document.getElementById('confirmChk');
+                if (url.endsWith('/api/marked')) box.checked = true;
+                return send(url, options);
+            };
+        }"""
+    )
     with page.expect_event("dialog"):
         page.locator("#runBtn").click()
     expect(shown).to_have_count(2)
     expect(shown.nth(1)).to_contain_text(later)
     assert said[0].startswith("Nothing was deleted: other photos are marked now")
+    assert "The list is up to date again." in said[0]
     expect(page.locator("#confirmChk")).not_to_be_checked()
     expect(page.locator("#runBtn")).to_be_disabled()
     expect(page.locator("#statePill")).to_have_text("idle")
@@ -91,3 +104,58 @@ def test_a_photo_marked_after_the_page_was_loaded_is_not_deleted(
     page.locator("#runBtn").click()
     expect(page.locator("#finalSummary")).to_have_text("Finished: 0 deleted, 2 failed, 1 left out.")
     assert library.manifest() == before
+
+
+@pytest.mark.parametrize("failure", ["no answer", "error 500"])
+def test_a_list_that_cannot_be_loaded_again_is_not_called_up_to_date(
+    page: Page, library: S.Library, web: str, failure: str
+) -> None:
+    _mark_original(library, _ORIGINAL)
+    page.goto(web + "/edit")
+    shown = page.locator("#sampleList li")
+    expect(shown).to_have_count(1)
+    _mark_original(library, _ORIGINAL.replace("0001", "0002"))
+
+    def fail(route: Route) -> None:
+        if failure == "no answer":
+            route.abort()
+        else:
+            route.fulfill(status=500, json={"detail": "broken"})
+
+    page.route("**/edit/api/marked", fail)
+    said: list[str] = []
+    page.on("dialog", lambda dialog: (said.append(dialog.message), dialog.accept()))
+    page.locator("#confirmChk").check()
+    with page.expect_event("dialog"):
+        page.locator("#runBtn").click()
+    expect(page.locator("#confirmChk")).not_to_be_checked()
+    assert said[0].startswith("Nothing was deleted: other photos are marked now")
+    assert "up to date" not in said[0]
+    assert "Load the page again" in said[0]
+    # The old list stays: a 0 would say that nothing is marked.
+    expect(page.locator("#markedCount")).to_have_text("1")
+    expect(shown).to_have_count(1)
+
+
+@pytest.mark.parametrize("marks_change", [True, False])
+def test_a_tick_set_while_a_job_runs_is_only_for_the_list_shown_then(
+    page: Page, library: S.Library, web: str, marks_change: bool
+) -> None:
+    _mark_original(library, _ORIGINAL)
+    job = {"state": "running", "total": 1, "done": 0}
+    page.route("**/edit/api/status", lambda route: route.fulfill(json=job))
+    page.goto(web + "/edit")
+    shown = page.locator("#sampleList li")
+    expect(shown).to_have_count(1)
+    expect(page.locator("#statePill")).to_have_text("running")
+    page.locator("#confirmChk").check()
+    expect(page.locator("#runBtn")).to_be_disabled()
+    if marks_change:
+        _mark_original(library, _ORIGINAL.replace("0001", "0002"))
+
+    with page.expect_response("**/edit/api/marked"):
+        job.update(state="done", done=1)
+    expect(page.locator("#statePill")).to_have_text("done")
+    expect(shown).to_have_count(2 if marks_change else 1)
+    expect(page.locator("#confirmChk")).to_be_checked(checked=not marks_change)
+    expect(page.locator("#runBtn")).to_be_enabled(enabled=not marks_change)
