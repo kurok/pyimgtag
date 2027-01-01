@@ -12,10 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Browser workflow tests** (#539): Playwright checks of the web pages on a seeded, disposable library, including saved data, failed saves, keyboard use and the local-only access rules.
 
 ### Fixed
-
-- **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays when its old place is taken.
+- **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays and which copies are in the Trash.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
+- **Dedup page** (#539): after a failed load, "Apply plan to all groups" could move the copy you had chosen to keep. Undo no longer says "Restored" for copies that are in the Trash, and reports every copy it could not bring back.
 - **`immich-sync` could lose tags** (#539): immich rewrites an asset's sidecar after each tagging call, so a photo with two or more tags often kept only some of them although the command reported success. All tags of an asset are now sent in one call. Run `immich-sync --apply` again to restore missing tags.
 - **Semantic search with tokenizers 1.0** (#539): `search`, the dashboard search and MCP `search_photos` no longer fail with `'Tokenizer' object has no attribute 'encode'`.
 - **MCP `export_photos`** (#539): two exports running at once no longer lose one of two files with the same name, a failed copy leaves no partial file, and a folder name with a NUL character is reported as an error on Windows too.

@@ -6,13 +6,16 @@ Every file is compared by hash before and after. The groups come from the real
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
+from pyimgtag.db.dedup_db import ACTION_TRASH
 from pyimgtag.dedup_groups import quarantine_destination
+from pyimgtag.progress_db import ProgressDB
 from tests.e2e.workflows import support as S
 
 _BEST, _OTHERS = "dup-large.jpg", ["dup-medium.jpg", "dup-small.jpg"]
@@ -33,6 +36,10 @@ def dups_web(dups: S.Library) -> Iterator[str]:
 def _records(lib: S.Library) -> list[tuple]:
     sql = "SELECT file_path, action, moved_to FROM dedup_members ORDER BY file_path"
     return lib.query(sql)
+
+
+def _drop(route: Route) -> None:
+    route.abort("connectionfailed")
 
 
 def _banner(page: Page) -> Locator:
@@ -211,20 +218,83 @@ def test_a_failed_move_leaves_every_original(
 def test_a_server_that_cannot_be_reached_is_reported(
     page: Page, dups: S.Library, dups_web: str, tmp_path: Path
 ) -> None:
-    def drop(route: Route) -> None:
-        route.abort("connectionfailed")
-
     before = dups.manifest()
     page.goto(dups_web + "/dedup")
     expect(page.locator(".grp")).to_have_count(1)
-    page.route("**/dedup/api/apply", drop)
+    page.route("**/dedup/api/apply", _drop)
     _move(page, tmp_path / "quarantine")
     expect(_banner(page)).to_contain_text("Cannot reach the pyimgtag server")
     assert dups.manifest() == before
 
-    page.route("**/dedup/api/groups*", drop)
+    page.route("**/dedup/api/groups*", _drop)
     page.get_by_label("show resolved").check()
     expect(page.get_by_role("alert")).to_contain_text("Cannot reach the pyimgtag server")
     page.unroute("**/dedup/api/groups*")
     page.get_by_role("button", name="Retry").click()
     expect(page.locator(".grp")).to_have_count(1)
+
+
+@pytest.mark.workflow("WEB-12", case="safety", kind="simulated")
+def test_apply_all_after_an_outage_keeps_the_chosen_copy(
+    page: Page, dups: S.Library, dups_web: str, tmp_path: Path
+) -> None:
+    before = dups.hashes()
+    page.goto(dups_web + "/dedup")
+    page.locator(".grp input[type=radio]").nth(1).check()
+    page.route("**/dedup/api/apply", _drop)
+    page.route("**/dedup/api/groups*", _drop)
+    _move(page, tmp_path / "quarantine")
+    expect(page.get_by_role("alert")).to_contain_text("Cannot reach the pyimgtag server")
+    # A plan that is not on the screen cannot be applied.
+    expect(page.get_by_role("button", name="Apply plan to all groups")).to_be_hidden()
+    assert dups.hashes() == before
+    page.unroute("**/dedup/api/apply")
+    page.unroute("**/dedup/api/groups*")
+    page.get_by_role("button", name="Retry").click()
+    expect(page.locator(".grp input[type=radio]").nth(1)).to_be_checked()
+
+    _move(page, tmp_path / "quarantine", "Apply plan to all groups")
+    expect(_banner(page)).to_contain_text("Moved 2 copies")
+    assert set(dups.hashes()) == set(before) - {_BEST, "dup-small.jpg"}
+
+
+def _trash(lib: S.Library, *names: str) -> None:
+    """Leave what ``dedup resolve --delete`` leaves, without the real OS Trash."""
+    with ProgressDB(lib.db) as db:
+        group = db.list_dedup_groups(include_resolved=True)[0]
+        for name in names:
+            db.record_dedup_action(group["id"], lib.path(name), ACTION_TRASH)
+            (lib.photos / name).unlink()
+        db.mark_dedup_resolved(group["id"], lib.path(_BEST))
+
+
+@pytest.mark.workflow("WEB-12", case="safety", kind="simulated")
+def test_undo_does_not_claim_to_bring_copies_back_from_the_trash(
+    page: Page, dups: S.Library, dups_web: str
+) -> None:
+    _trash(dups, *_OTHERS)
+    page.goto(dups_web + "/dedup")
+    _show_resolved_and_undo(page)
+    expect(_banner(page)).to_contain_text("dup-medium.jpg, dup-small.jpg: in the Trash")
+    expect(_banner(page)).not_to_contain_text("Restored")
+    expect(_banner(page)).to_have_class(re.compile(r"\berr\b"))
+
+
+@pytest.mark.workflow("WEB-12", case="safety", kind="real")
+def test_undo_reports_a_leftover_together_with_a_lost_copy(
+    page: Page, dups: S.Library, dups_web: str, tmp_path: Path
+) -> None:
+    quarantine = tmp_path / "quarantine"
+    page.goto(dups_web + "/dedup")
+    _move(page, quarantine)
+    expect(_banner(page)).to_contain_text("Moved 2 copies")
+    (dups.photos / "dup-medium.jpg").write_bytes(b"a new photo of the same name")
+    _quarantined(dups, quarantine, "dup-small.jpg").unlink()
+
+    _show_resolved_and_undo(page)
+    kept = _quarantined(dups, quarantine, "dup-medium.jpg")
+    expect(_banner(page)).to_contain_text(
+        "dup-small.jpg: neither the original nor the quarantined copy exists"
+    )
+    expect(_banner(page)).to_contain_text(f"quarantined copy is still at {kept}")
+    expect(_banner(page)).not_to_contain_text("Restored")

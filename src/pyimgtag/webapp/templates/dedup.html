@@ -101,6 +101,9 @@ function esc(s) {
 }
 
 function keptPath(group) {
+  // The choice itself first: a plan that failed to load has no radio to read.
+  const pick = PICKS[group.id];
+  if (group.members.some(m => m.file_path === pick)) return pick;
   const chosen = document.querySelector('input[name="keep-' + group.id + '"]:checked');
   return chosen ? chosen.value : group.best_path;
 }
@@ -264,20 +267,36 @@ function applyAll() {
     dir => applyIds(ids, dir));
 }
 
+// One banner for everything an undo could not do: none of it may hide the rest.
+function showUndo(id, res) {
+  const problems = (res.errors || []).slice();
+  if (res.error) problems.push(ERROR_MESSAGES[res.error] || res.error);
+  const left = res.leftover || [];
+  if (left.length) {
+    problems.push('a file is already in the original place and was left as it is; ' +
+                  'the quarantined copy is still at ' + left.join(' · '));
+  }
+  const trashed = res.trashed || [];
+  if (trashed.length) {
+    problems.push(trashed.join(', ') + ': in the Trash, which pyimgtag cannot undo; ' +
+                  'restore from there by hand');
+  }
+  const restored = res.restored || 0;
+  if (problems.length) {
+    const back = restored ? ['restored ' + restored + (restored === 1 ? ' copy' : ' copies')] : [];
+    setBanner('err', 'Group ' + id + ': ' + back.concat(problems).join(' · '));
+  } else if (restored) {
+    setBanner('ok', 'Restored Group ' + id + ' from quarantine.');
+  } else {
+    setBanner('ok', 'Group ' + id + ': undone; no file had to be moved back.');
+  }
+}
+
 async function undoGroup(id) {
   if (_busy) return;
   _busy = true;
   try {
-    const res = await postJSON('{{ api_base }}/api/undo', {group_id: id});
-    if (!showErrors(res)) {
-      const left = res.leftover || [];
-      if (left.length) {
-        setBanner('err', 'Group ' + id + ': a file is already in the original place and was ' +
-                  'left as it is; the quarantined copy is still at ' + left.join(' · '));
-      } else {
-        setBanner('ok', 'Restored Group ' + id + ' from quarantine.');
-      }
-    }
+    showUndo(id, await postJSON('{{ api_base }}/api/undo', {group_id: id}));
     await load();
   } finally {
     _busy = false;
@@ -292,6 +311,9 @@ async function load() {
     doc = await apiFetch('{{ api_base }}/api/groups?include_resolved=' + incl +
                          '&prefer=' + encodeURIComponent(prefer));
   } catch (err) {
+    // The plan is no longer on the screen, so nothing of it may be applied.
+    GROUPS = [];
+    document.getElementById('applyAllBtn').style.display = 'none';
     showLoadError(document.getElementById('content'), err.message, retryFor(err, load));
     return;
   }
