@@ -97,7 +97,8 @@ pyimgtag faces capture-names --screenshot ~/Desktop/people.png --languages ru-RU
 `capture-names` detects + embeds the face under each People tile, reads the
 caption beneath it with Apple's Vision OCR, and applies the recognized name to
 the matching cluster. Install with `pip install 'pyimgtag[ocr,face]'` (macOS
-only; face model `.dat` files download automatically on first use).
+only). The face model `.dat` files come with it, and are downloaded on first use
+only if `face_recognition_models` cannot be imported.
 
 **Process exported HEIC photos:**
 

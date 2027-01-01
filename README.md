@@ -196,7 +196,7 @@ pyimgtag faces import-photos  # reads system default Photos library
 
 **Note:** Apple Photos library access requires Full Disk Access permission for your terminal app — grant it in System Settings > Privacy & Security > Full Disk Access.
 
-#### Face features: model files are downloaded automatically
+#### Face features: where the model files come from
 
 `pip install 'pyimgtag[face]'` is sufficient. The `face_recognition`
 library depends on the `face_recognition_models` package (dlib `.dat`
@@ -206,7 +206,7 @@ pyimgtag downloads the files on first use to
 of the package's repository and checks each against a pinned SHA-256.
 
 ```bash
-pip install 'pyimgtag[face]'      # models download on first faces command
+pip install 'pyimgtag[face]'      # the model files come with it
 ```
 
 To use pre-downloaded files (air-gapped installs, shared CI caches) when
@@ -1287,9 +1287,9 @@ accepts `--languages ru-RU,en-US` to steer Vision OCR for non-Latin names, and
 > grant it, take the screenshot yourself (Cmd-Shift-4, then Space, click the
 > Photos window) and pass `--screenshot PATH` — that path needs no permission.
 
-The `[face]` extra is required for all detection/embedding; model files
-are downloaded automatically on first use (see
-[Face features: model files are downloaded automatically](#face-features-model-files-are-downloaded-automatically)). `import-photos` additionally needs `[photos-db]` (`pip install
+The `[face]` extra is required for all detection/embedding, and brings the
+model files with it (see
+[Face features: where the model files come from](#face-features-where-the-model-files-come-from)). `import-photos` additionally needs `[photos-db]` (`pip install
 'pyimgtag[photos-db]'`); `capture-names` additionally needs `[ocr]` (`pip install
 'pyimgtag[ocr]'`, macOS only).
 
