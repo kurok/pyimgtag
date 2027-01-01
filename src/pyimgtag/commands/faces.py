@@ -792,6 +792,11 @@ def _handle_faces_capture_names(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    # A mistyped --db is refused before the screen is captured and read.
+    if args.db is not None:
+        with ProgressDB(db_path=args.db, must_exist=True):
+            pass
+
     tmp_holder: tempfile.TemporaryDirectory | None = None
     try:
         if live:

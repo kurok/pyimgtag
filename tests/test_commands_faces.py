@@ -1211,17 +1211,24 @@ class TestHandleFacesCaptureNames:
         defaults.update(kw)
         return _make_args(**defaults)
 
+    @pytest.mark.parametrize("source", ["screenshot", "live"])
     @patch("pyimgtag.face.detection._check_face_recognition")
+    @patch("pyimgtag.face.ocr.capture_people_screenshot")
     @patch("pyimgtag.face.ocr.build_references_from_screenshot")
-    def test_a_mistyped_database_is_not_created(self, mock_build, _mock_check, tmp_path):
+    def test_a_mistyped_database_is_refused_before_the_screen_is_read(
+        self, mock_build, mock_capture, _mock_check, tmp_path, source
+    ):
         shot = tmp_path / "shot.png"
         Image.new("RGB", (10, 10)).save(shot)
         mock_build.return_value = {"Alice": [np.ones(128)]}
         typo = tmp_path / "typo.db"
+        where = {"live": True} if source == "live" else {"screenshot": str(shot)}
 
         with pytest.raises(DatabaseNotFoundError):
-            _handle_faces_capture_names(self._args(tmp_path, screenshot=str(shot), db=str(typo)))
+            _handle_faces_capture_names(self._args(tmp_path, db=str(typo), **where))
 
+        mock_capture.assert_not_called()
+        mock_build.assert_not_called()
         assert not typo.exists()
 
     def test_no_source_returns_1(self, tmp_path, capsys):
