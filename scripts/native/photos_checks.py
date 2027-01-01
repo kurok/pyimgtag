@@ -434,7 +434,7 @@ def edit_left_out(folder: Path, check: Checks) -> None:
         _status, listed = _ask(base, "/edit/api/marked")
         check(
             "the page says before the start what it leaves out",
-            (listed["count"], listed["left_out_sample"]) == (2, [exported.name]),
+            (listed["count"], listed.get("left_out_sample")) == (2, [exported.name]),
             listed,
         )
         _ask(base, "/edit/api/run", {"confirm": True})
@@ -443,7 +443,7 @@ def edit_left_out(folder: Path, check: Checks) -> None:
     check("the marked photo is deleted", results[marked.original.name] == "ok", job)
     check(
         "the file in a folder is left out",
-        results[exported.name] == "not_in_photos_library" and job["skipped"] == 1,
+        results[exported.name] == "not_in_photos_library" and job.get("skipped") == 1,
         job,
     )
     check(
