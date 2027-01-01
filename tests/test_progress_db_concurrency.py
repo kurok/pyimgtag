@@ -155,7 +155,7 @@ def test_the_lock_exists_on_objects_built_with_new(tmp_path: Path) -> None:
     db = ProgressDB.__new__(ProgressDB)
     db._path = tmp_path / "p.db"
     db._conn = sqlite3.connect(str(db._path), check_same_thread=False)
-    db._create_table()
+    db._migrate()
 
     seen: list[object] = []
     barrier = threading.Barrier(8)
