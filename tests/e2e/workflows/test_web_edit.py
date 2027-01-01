@@ -164,7 +164,10 @@ def test_a_tick_set_while_a_job_runs_is_only_for_the_list_shown_then(
 def test_the_drift_card_says_why_rows_are_kept(page: Page, library: S.Library, web: str) -> None:
     """Without an answer of Photos, a photo missing from its library is not called gone."""
     _mark_original(library, _ORIGINAL)
-    (library.photos / "Test.photoslibrary/originals/A" / _ORIGINAL).unlink()
+    original = library.photos / "Test.photoslibrary/originals/A" / _ORIGINAL
+    # An empty folder would count as out of sight, not as a missing file.
+    original.with_name("other.heic").write_bytes(b"x")
+    original.unlink()
     page.goto(web + "/edit")
     expect(page.locator("#driftNotConfirmed")).to_contain_text(
         "1 row(s) are kept: the file is missing from a Photos library"
