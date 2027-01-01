@@ -233,7 +233,7 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
         return
 
     try:
-        deleted = prune_drift(db, prune_paths)
+        deleted = prune_drift(db, prune_paths, only_missing=True)
     except Exception as exc:  # noqa: BLE001 — propagate as job error
         logger.exception("drift job: prune failed")
         with _JOB_LOCK:

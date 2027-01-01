@@ -132,7 +132,7 @@ class TestRunDriftPruneJob:
             ):
                 _run_drift_prune_job(db, job)
             # Only disk_missing rows are auto-pruned by the web job.
-            prune.assert_called_once_with(db, dead)
+            prune.assert_called_once_with(db, dead, only_missing=True)
             assert job.state == "done"
             assert job.ok == 3
             assert job.done == report.dead_count
@@ -160,7 +160,7 @@ class TestRunDriftPruneJob:
                 patch("pyimgtag.cleanup_drift.prune_drift", return_value=1) as prune,
             ):
                 _run_drift_prune_job(db, job)
-            prune.assert_called_once_with(db, disk_missing)
+            prune.assert_called_once_with(db, disk_missing, only_missing=True)
             assert job.state == "done"
             assert job.total == 1
             assert job.done == 1

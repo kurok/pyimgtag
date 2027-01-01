@@ -32,6 +32,7 @@ AppleScript call (see
 from __future__ import annotations
 
 import functools
+import itertools
 import logging
 import os
 import stat
@@ -249,6 +250,7 @@ def prune_drift(
     paths: Iterable[str],
     *,
     batch_size: int = 500,
+    only_missing: bool = False,
 ) -> int:
     """Delete every path in *paths* from ``processed_images``.
 
@@ -257,16 +259,21 @@ def prune_drift(
     keeps the DB writer single-statement-per-batch — that matters when the
     dead set is in the thousands.
 
+    With *only_missing* each batch is classified once more right before its
+    statement, and only rows that are still ``disk_missing`` go: a drive can be
+    disconnected, or a file come back, while a long scan runs.
+
     Returns the number of rows actually deleted (paths that were
     already gone are silently counted as 0).
     """
     deleted = 0
-    batch: list[str] = []
-    for p in paths:
-        batch.append(p)
-        if len(batch) >= batch_size:
-            deleted += db.delete_image_rows(batch)
-            batch = []
-    if batch:
-        deleted += db.delete_image_rows(batch)
+    for batch in itertools.batched(paths, batch_size):
+        chosen = list(batch)
+        if only_missing:
+            in_use = functools.cache(_in_use)
+            chosen = [
+                p for p in chosen if _classify(p, None, _folder_in_use=in_use) == CAT_DISK_MISSING
+            ]
+        if chosen:
+            deleted += db.delete_image_rows(chosen)
     return deleted

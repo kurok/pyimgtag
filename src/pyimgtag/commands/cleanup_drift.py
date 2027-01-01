@@ -52,9 +52,10 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
             for sample in report.sample():
                 print(sample)
 
-            deleted = 0
+            deleted = changed = 0
             if do_prune:
-                deleted += prune_drift(db, report.disk_missing_paths)
+                deleted += prune_drift(db, report.disk_missing_paths, only_missing=True)
+                changed = report.disk_missing - deleted
                 if do_prune_photos:
                     deleted += prune_drift(db, report.photos_missing_paths)
                 if do_prune_unreachable:
@@ -78,6 +79,11 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
         f"{deleted_count} {verb}"
     )
     print(summary)
+    if changed:
+        _emit(
+            f"note: {changed} row(s) kept: their folder went away, or the file came back, "
+            "after the scan. Run again to see the present state."
+        )
     if report.unreachable and not do_prune_unreachable:
         folders = sorted({str(Path(path).parent) for path in report.unreachable_paths})
         _emit(
