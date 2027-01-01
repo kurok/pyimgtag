@@ -20,6 +20,15 @@ from pyimgtag.models import ImageResult
 #: connection by ProgressDB for the --city/--country filters.
 PLACE_MATCH_SQL = "pyimgtag_place_match"
 
+#: SQL name of the tag-matching lower(). SQLite's own LOWER folds ASCII only, so
+#: "Óbidos" would not find the tag "óbidos".
+TEXT_LOWER_SQL = "pyimgtag_lower"
+
+
+def text_lower(value: object) -> str | None:
+    """``str.lower`` for SQL; NULL stays NULL."""
+    return None if value is None else str(value).lower()
+
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -294,7 +303,7 @@ class ImageDB:
             conditions.append(
                 "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "
                 "EXISTS (SELECT 1 FROM json_each(pi.tags) "
-                "WHERE LOWER(value) LIKE LOWER(?) ESCAPE '\\')"
+                f"WHERE {TEXT_LOWER_SQL}(value) LIKE {TEXT_LOWER_SQL}(?) ESCAPE '\\')"  # nosec B608
             )
             params.append(f"%{escaped}%")
         if tags_any is not None:
@@ -305,8 +314,10 @@ class ImageDB:
                 # Placeholders are generated "?" markers; the values are bound.
                 placeholders = ", ".join("?" for _ in wanted)
                 clause = (
-                    "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "
-                    "EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE LOWER(value) IN ("
+                    "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "  # nosec B608
+                    "EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE "
+                    + TEXT_LOWER_SQL
+                    + "(value) IN ("
                     + placeholders  # nosec B608
                     + "))"
                 )

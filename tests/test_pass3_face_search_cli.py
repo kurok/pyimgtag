@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from pyimgtag._face_model_cache import _SHA256 as face_model_checksums
 from pyimgtag._face_model_cache import _download as download_face_model
 from pyimgtag.commands.faces import _handle_faces_cluster, _handle_faces_recluster
 from pyimgtag.face.clustering import cluster_faces, recluster_auto
@@ -496,7 +497,9 @@ class TestFaceModelCacheDownload:
         assert not dest.exists()
         assert list(tmp_path.iterdir()) == []
 
-    def test_uses_unique_temp_and_replaces_existing(self, tmp_path: Path):
+    def test_uses_unique_temp_and_replaces_existing(self, tmp_path: Path, monkeypatch):
+        expected = hashlib.sha256(b"new-binary-model-data").hexdigest()
+        monkeypatch.setitem(face_model_checksums, "model.dat", expected)
         dest = tmp_path / "model.dat"
         dest.write_bytes(b"old")
         seen_paths: list[Path] = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -9,6 +10,56 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from pyimgtag._face_model_cache import ensure_models_cached, inject_shim
+
+# ---------------------------------------------------------------------------
+# what is downloaded, and what is accepted
+# ---------------------------------------------------------------------------
+
+
+def _requested(tmp_path: Path, content: bytes) -> list[str]:
+    """Download with a fake network that answers *content*; return the URLs asked for."""
+    import warnings
+
+    urls: list[str] = []
+
+    def _urlretrieve(url, dest):
+        urls.append(url)
+        Path(dest).write_bytes(content)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with patch("urllib.request.urlretrieve", side_effect=_urlretrieve):
+            ensure_models_cached(tmp_path)
+    return urls
+
+
+class TestDownloadIsPinned:
+    def test_a_download_with_other_content_is_refused_and_removed(self, tmp_path):
+        with pytest.raises(OSError, match="[Cc]hecksum"):
+            _requested(tmp_path, b"<html>404: Not Found</html>")
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_urls_name_one_immutable_commit_on_a_host_that_serves_the_files(self, tmp_path):
+        """The files are plain Git blobs: the LFS media host answers 404 for them."""
+        import re
+
+        urls: list[str] = []
+
+        def _urlretrieve(url, dest):
+            urls.append(url)
+            raise OSError("stop at the first request")
+
+        with pytest.warns(UserWarning), pytest.raises(OSError):
+            with patch("urllib.request.urlretrieve", side_effect=_urlretrieve):
+                ensure_models_cached(tmp_path)
+
+        assert re.fullmatch(
+            r"https://raw\.githubusercontent\.com/ageitgey/face_recognition_models/"
+            r"[0-9a-f]{40}/face_recognition_models/models/\w+\.dat",
+            urls[0],
+        ), urls[0]
+
 
 # ---------------------------------------------------------------------------
 # ensure_models_cached
@@ -204,3 +255,177 @@ class TestInjectShim:
 
         assert len(called) == 4
         assert sys.modules["face_recognition_models"] is not None
+
+
+class TestShimForFaceRecognition14:
+    """face_recognition 1.4 does not call the shim: it looks for the files on disk.
+
+    It asks ``importlib.util.find_spec`` for the package and reads
+    ``<first search location>/models/<file>``.
+    """
+
+    NAMES = (
+        "dlib_face_recognition_resnet_model_v1.dat",
+        "shape_predictor_68_face_landmarks.dat",
+        "shape_predictor_5_face_landmarks.dat",
+        "mmod_human_face_detector.dat",
+    )
+
+    def _models_dir(self) -> Path:
+        spec = importlib.util.find_spec("face_recognition_models")
+        assert spec is not None and spec.submodule_search_locations
+        return Path(list(spec.submodule_search_locations)[0]) / "models"
+
+    @pytest.mark.parametrize("folder", ["face_models", "models"])
+    def test_the_files_are_found_where_it_looks(self, tmp_path, missing_frm, folder):
+        cache = tmp_path / folder
+        cache.mkdir()
+        for name in self.NAMES:
+            (cache / name).write_bytes(name.encode())
+
+        inject_shim(cache)
+
+        found = self._models_dir()
+        assert {name: (found / name).read_bytes() for name in self.NAMES} == {
+            name: name.encode() for name in self.NAMES
+        }
+
+    def test_a_replaced_file_is_picked_up_without_hard_links(self, tmp_path, missing_frm):
+        cache = tmp_path / "face_models"
+        cache.mkdir()
+        for name in self.NAMES:
+            (cache / name).write_bytes(b"first")
+
+        with patch("os.link", side_effect=OSError("not supported")):
+            inject_shim(cache)
+            (cache / self.NAMES[0]).write_bytes(b"second, and longer")
+            sys.modules["face_recognition_models"] = None  # a new process
+            inject_shim(cache)
+
+        assert (self._models_dir() / self.NAMES[0]).read_bytes() == b"second, and longer"
+
+
+def _refuse_mkdir(monkeypatch, *folders: Path) -> None:
+    """Make ``Path.mkdir`` fail in and below *folders*, as a read-only mount does."""
+    real_mkdir = Path.mkdir
+
+    def _mkdir(self, *args, **kwargs):
+        if any(self == folder or folder in self.parents for folder in folders):
+            raise PermissionError(30, "Read-only file system", str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+
+
+class TestShimWithAReadOnlyModelFolder:
+    """PYIMGTAG_FACE_MODEL_DIR may be a mounted folder that cannot be written."""
+
+    NAMES = TestShimForFaceRecognition14.NAMES
+    LOCATIONS = (
+        "face_recognition_model_location",
+        "pose_predictor_model_location",
+        "pose_predictor_five_point_model_location",
+        "cnn_face_detector_model_location",
+    )
+
+    @pytest.fixture
+    def places(self, tmp_path, monkeypatch, missing_frm):
+        """A filled model folder, a user cache and a temporary directory."""
+        cache = tmp_path / "shared-models"
+        cache.mkdir()
+        for name in self.NAMES:
+            (cache / name).write_bytes(name.encode())
+        user = tmp_path / "user-cache"
+        temp = tmp_path / "tmp"
+        temp.mkdir()
+        monkeypatch.setattr("pyimgtag._face_model_cache._PACKAGE_CACHE_DIR", user)
+        monkeypatch.setattr("tempfile.tempdir", str(temp))
+        return cache, user, temp
+
+    def _locations(self) -> set[str]:
+        shim = sys.modules["face_recognition_models"]
+        return {getattr(shim, function)() for function in self.LOCATIONS}
+
+    def _found_below(self, root: Path) -> None:
+        """face_recognition 1.4 reads every file from a folder below *root*."""
+        spec = importlib.util.find_spec("face_recognition_models")
+        assert spec is not None and spec.submodule_search_locations
+        found = Path(list(spec.submodule_search_locations)[0]) / "models"
+        assert root in found.parents
+        assert {name: (found / name).read_bytes() for name in self.NAMES} == {
+            name: name.encode() for name in self.NAMES
+        }
+
+    @pytest.mark.parametrize("symlinks", [True, False], ids=["links", "copies"])
+    def test_the_package_is_built_in_the_user_cache(self, places, monkeypatch, symlinks):
+        cache, user, _ = places
+        _refuse_mkdir(monkeypatch, cache / "package")
+        if not symlinks:
+
+            def _no_symlink(*args, **kwargs):
+                raise OSError("not permitted")
+
+            monkeypatch.setattr("os.symlink", _no_symlink)
+
+        inject_shim(cache)
+
+        self._found_below(user)
+        assert self._locations() == {str(cache / name) for name in self.NAMES}
+        assert sorted(path.name for path in cache.iterdir()) == sorted(self.NAMES)
+
+    def test_two_model_folders_do_not_share_a_package(self, places, tmp_path, monkeypatch):
+        cache, user, _ = places
+        other = tmp_path / "other-models"
+        other.mkdir()
+        for name in self.NAMES:
+            (other / name).write_bytes(b"other")
+        _refuse_mkdir(monkeypatch, cache / "package", other / "package")
+
+        inject_shim(other)
+        sys.modules["face_recognition_models"] = None
+        inject_shim(cache)
+
+        self._found_below(user)
+        assert len(list(user.iterdir())) == 2
+
+    def test_the_package_is_built_in_a_temporary_directory(self, places, monkeypatch):
+        cache, user, temp = places
+        _refuse_mkdir(monkeypatch, cache / "package", user)
+
+        inject_shim(cache)
+
+        self._found_below(temp)
+
+    def test_the_location_functions_work_when_no_folder_can_be_made(self, places, monkeypatch):
+        """face_recognition 1.3 only calls them, so this must not fail."""
+        cache, user, temp = places
+        _refuse_mkdir(monkeypatch, cache / "package", user)
+
+        def _no_temporary_directory(*args, **kwargs):
+            raise PermissionError(30, "Read-only file system")
+
+        monkeypatch.setattr("tempfile.mkdtemp", _no_temporary_directory)
+
+        with pytest.warns(UserWarning, match="1.4"):
+            inject_shim(cache)
+
+        assert self._locations() == {str(cache / name) for name in self.NAMES}
+        spec = importlib.util.find_spec("face_recognition_models")
+        assert spec is not None and not spec.submodule_search_locations
+
+    def test_no_half_written_file_is_left_behind(self, places, monkeypatch):
+        cache, user, temp = places
+        _refuse_mkdir(monkeypatch, cache / "package")
+        real_replace = Path.replace
+
+        def _fail_in_user_cache(self, target):
+            if user in self.parents:
+                raise OSError("disk full")
+            return real_replace(self, target)
+
+        monkeypatch.setattr(Path, "replace", _fail_in_user_cache)
+
+        inject_shim(cache)
+
+        self._found_below(temp)
+        assert not list(user.rglob("*.tmp"))

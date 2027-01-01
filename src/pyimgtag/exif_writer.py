@@ -1,8 +1,8 @@
 """Write description and keywords back to image EXIF metadata via exiftool.
 
 Writes to all standard metadata fields for maximum compatibility across photo
-managers: EXIF, IPTC, XMP, and Windows XP fields.  Preserves existing date
-fields to prevent silent timestamp corruption.
+managers: EXIF, IPTC, XMP, and Windows XP fields.  Dates and every other field
+that is not named in a write stay as they are: exiftool changes named tags only.
 """
 
 from __future__ import annotations
@@ -13,17 +13,6 @@ from pathlib import Path
 
 from pyimgtag import exiftool
 from pyimgtag.hierarchy import SEPARATOR, xmp_subjects
-
-# Date tags that exiftool might silently update when writing other fields.
-_DATE_TAGS = [
-    "DateTimeOriginal",
-    "CreateDate",
-    "ModifyDate",
-    "DateCreated",
-    "DigitalCreationDate",
-    "DigitalCreationTime",
-    "TimeCreated",
-]
 
 # File extensions that support direct in-file metadata writes via exiftool.
 SUPPORTED_DIRECT_WRITE_EXTENSIONS: frozenset[str] = frozenset(
@@ -65,25 +54,23 @@ RAW_SIDECAR_ONLY_EXTENSIONS: frozenset[str] = frozenset(
 _run_exiftool = exiftool.run
 
 
-def _read_date_fields(file_path: str) -> dict[str, str] | None:
-    """Read existing date fields from the image so we can restore them after writing."""
-    try:
-        args = ["exiftool", "-json", "-n"] + [f"-{tag}" for tag in _DATE_TAGS] + [file_path]
-        proc = _run_exiftool(args, timeout=10)
-        if proc.returncode != 0:
-            return None
-        data = json.loads(proc.stdout)
-        if not data:
-            return None
-        # Return only fields that have actual values
-        return {k: v for k, v in data[0].items() if k in _DATE_TAGS and v}
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
-        return None
-
-
 # A literal slash in a label (e.g. AC/DC) must stay inside one digiKam node.
 # translate() replaces the two characters simultaneously, only in TagsList.
 _DIGIKAM_PATH = str.maketrans({SEPARATOR: "/", "/": "／"})
+
+#: IPTC IIM limits each keyword to this many bytes.
+_IPTC_KEYWORD_BYTES = 64
+
+
+def _iptc_keywords(keywords: list[str]) -> list[str]:
+    """Shorten *keywords* to what IPTC can hold, on a character boundary.
+
+    ExifTool cuts a longer value itself, but only on writing and in the middle
+    of a multi-byte character. The full text then never matches the stored one,
+    so every merge would add one more copy.
+    """
+    cut = (kw.encode()[:_IPTC_KEYWORD_BYTES].decode(errors="ignore") for kw in keywords)
+    return list(dict.fromkeys(cut))
 
 
 def _xmp_keyword_args(
@@ -122,6 +109,25 @@ def _xmp_keyword_args(
     return args
 
 
+def _write(args: list[str]) -> str | None:
+    """Run exiftool on *args*. Returns None on success, or the error message."""
+    try:
+        proc = _run_exiftool(args, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "exiftool timed out after 30 seconds"
+    except OSError as exc:
+        return f"Failed to launch exiftool: {exc}"
+
+    if proc.returncode != 0:
+        stderr = proc.stderr.strip()
+        return (
+            f"exiftool error (exit {proc.returncode}): {stderr}"
+            if stderr
+            else f"exiftool failed with exit code {proc.returncode}"
+        )
+    return None
+
+
 def write_exif_description(
     file_path: str,
     description: str | None = None,
@@ -135,8 +141,7 @@ def write_exif_description(
     """Write description and/or keywords to image EXIF using exiftool.
 
     Sets metadata fields according to the chosen format for maximum
-    compatibility across photo managers.  Preserves all date fields to
-    prevent silent timestamp corruption.
+    compatibility across photo managers.  No date field is touched.
 
     Args:
         file_path: Path to the image file.
@@ -144,8 +149,7 @@ def write_exif_description(
         keywords: List of keyword strings. Skipped when None or empty.
         fmt: Metadata standard to write. One of ``"auto"``, ``"xmp"``,
             ``"iptc"``, or ``"exif"``. ``"auto"`` writes all compatible
-            fields (default). An unrecognized value writes none of the
-            description/keyword fields (only date fields are restored).
+            fields (default). An unrecognized value writes nothing.
             Whenever IPTC text goes out, ``IPTC:CodedCharacterSet`` is
             declared as UTF-8 alongside it: IIM has no default encoding, so
             undeclared non-ASCII is read as Latin-1 and arrives mangled.
@@ -171,9 +175,6 @@ def write_exif_description(
 
     if not is_exiftool_available():
         return "exiftool is not available on this system"
-
-    # Read date fields before writing so we can restore them
-    saved_dates = _read_date_fields(file_path)
 
     args = ["exiftool", "-overwrite_original"]
 
@@ -205,12 +206,12 @@ def write_exif_description(
         # (remove-then-add avoids duplicate entries on re-runs).
         if _write_iptc:
             if merge:
-                for kw in keywords:
+                for kw in _iptc_keywords(keywords):
                     args.append(f"-IPTC:Keywords-={kw}")
                     args.append(f"-IPTC:Keywords+={kw}")
             else:
                 args.append("-IPTC:Keywords=")
-                for kw in keywords:
+                for kw in _iptc_keywords(keywords):
                     args.append(f"-IPTC:Keywords={kw}")
         if _write_exif_fields and not merge:
             # XPKeywords is a semicolon-separated single string, not a list:
@@ -225,29 +226,9 @@ def write_exif_description(
     if rating is not None and _write_xmp:
         args.append(f"-XMP:Rating={rating}")
 
-    # Restore date fields to prevent silent timestamp changes
-    if saved_dates:
-        for tag, value in saved_dates.items():
-            args.append(f"-{tag}={value}")
-
     args.append(file_path)
 
-    try:
-        proc = _run_exiftool(args, timeout=30)
-    except subprocess.TimeoutExpired:
-        return "exiftool timed out after 30 seconds"
-    except OSError as exc:
-        return f"Failed to launch exiftool: {exc}"
-
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        return (
-            f"exiftool error (exit {proc.returncode}): {stderr}"
-            if stderr
-            else f"exiftool failed with exit code {proc.returncode}"
-        )
-
-    return None
+    return _write(args)
 
 
 def write_xmp_sidecar(
@@ -289,6 +270,19 @@ def write_xmp_sidecar(
         return "exiftool is not available on this system"
 
     sidecar_path = Path(file_path).with_suffix(".xmp")
+    copied = False
+    if not sidecar_path.exists():
+        if not Path(file_path).is_file():
+            return f"File not found: {file_path}"
+        # Copy the source's metadata in a pass of its own. In one pass with the
+        # new values exiftool copies last, and a caption, rating or keyword list
+        # in the source silently wins. "-XMP:all" comes after "-all" because an
+        # EXIF date would otherwise replace the XMP one and its time zone. The
+        # pass fails when there is nothing to copy.
+        source = ["-tagsfromfile", "@", "-all", "-XMP:all"]
+        # Only a pass without an error made the file. Otherwise one that is there
+        # now came from another process, and must not be removed below.
+        copied = _write(["exiftool", *source, "-o", str(sidecar_path), file_path]) is None
 
     args = ["exiftool"]
 
@@ -301,27 +295,15 @@ def write_xmp_sidecar(
         args.append(f"-XMP:Rating={rating}")
 
     if sidecar_path.exists():
-        # Update existing sidecar in-place
         args += ["-overwrite_original", str(sidecar_path)]
     else:
-        # Create new sidecar from source file (preserves other source metadata)
         args += ["-o", str(sidecar_path), file_path]
 
-    try:
-        proc = _run_exiftool(args, timeout=30)
-    except subprocess.TimeoutExpired:
-        return "exiftool timed out after 30 seconds"
-    except OSError as exc:
-        return f"Failed to launch exiftool: {exc}"
-
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        return (
-            f"exiftool error (exit {proc.returncode}): {stderr}"
-            if stderr
-            else f"exiftool failed with exit code {proc.returncode}"
-        )
-    return None
+    error = _write(args)
+    if error and copied:
+        # A sidecar without the new values would look like a finished one.
+        sidecar_path.unlink(missing_ok=True)
+    return error
 
 
 def read_existing_metadata(file_path: str) -> dict[str, object]:

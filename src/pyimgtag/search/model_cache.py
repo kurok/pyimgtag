@@ -5,7 +5,7 @@ Mirrors the :mod:`pyimgtag._face_model_cache` pattern: files land in
 fetched at most once, and a failed download explains how to place the files by
 hand — which is also how an air-gapped install works.
 
-Unlike the face models these are checksum-verified. They are pinned to one
+Like the face models these are checksum-verified. They are pinned to one
 immutable revision of one Hugging Face repository, so a mismatch means the
 bytes are not what this code was written against.
 """

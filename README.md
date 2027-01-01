@@ -196,18 +196,21 @@ pyimgtag faces import-photos  # reads system default Photos library
 
 **Note:** Apple Photos library access requires Full Disk Access permission for your terminal app — grant it in System Settings > Privacy & Security > Full Disk Access.
 
-#### Face features: model files are downloaded automatically
+#### Face features: where the model files come from
 
 `pip install 'pyimgtag[face]'` is sufficient. The `face_recognition`
-library depends on `face_recognition_models` (dlib `.dat` files) which
-was never published to PyPI. pyimgtag downloads those files automatically
-on first use to `~/.cache/pyimgtag/face_models/` (~130 MB, one-time).
+library depends on the `face_recognition_models` package (dlib `.dat`
+files), which pip installs with it. If that package cannot be imported,
+pyimgtag downloads the files on first use to
+`~/.cache/pyimgtag/face_models/` (~130 MB, one-time) from one pinned commit
+of the package's repository and checks each against a pinned SHA-256.
 
 ```bash
-pip install 'pyimgtag[face]'      # models download on first faces command
+pip install 'pyimgtag[face]'      # the model files come with it
 ```
 
-To use pre-downloaded files (air-gapped installs, shared CI caches):
+To use pre-downloaded files (air-gapped installs, shared CI caches) when
+`face_recognition_models` cannot be imported:
 
 ```bash
 export PYIMGTAG_FACE_MODEL_DIR=/path/to/models
@@ -217,7 +220,10 @@ pyimgtag faces scan ...
 The four required files are the standard dlib model files from
 `ageitgey/face_recognition_models`. If the automatic download fails,
 download them manually and point `PYIMGTAG_FACE_MODEL_DIR` at the
-directory containing the `.dat` files.
+directory containing the `.dat` files. That directory may be read-only:
+face_recognition 1.4 and later reads the files from a package folder, which
+pyimgtag then makes in `~/.cache/pyimgtag/face_package/`, or in a temporary
+directory.
 
 ### Linux Setup
 
@@ -769,7 +775,10 @@ pyimgtag events apply --write-keywords --hierarchical-keywords
 
 One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
-`--sidecar-only` and automatic RAW sidecars.
+`--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
+keyword lists of a file, while the other two add to them. After you tag a photo
+again, repeat `faces apply` and `events apply`. Both exit 1 when every write
+failed.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -804,7 +813,9 @@ leaves the rating untouched.
 - **digiKam** — In **Settings → Configure digiKam → Metadata → Sidecars**,
   enable sidecar reading and compatible filenames for `photo.xmp`. Add the
   directory to **Collections**, then open **Tags**. For existing items, use
-  **Item → Reread Metadata from File**.
+  **Item → Reread Metadata from File**. If you edit photos that have a sidecar,
+  also let digiKam write to sidecars. Otherwise
+  [the sidecar wins on the next read](docs/interop-verification.md#edit-in-digikam-and-read-again).
 - **Adobe Bridge** — Use embedded XMP for JPEGs. Open **Window → Workspace →
   Keywords** and check the assigned leaves. Bridge 17.0.2 ignored both
   `photo.xmp` and `photo.jpg.xmp` in the JPEG test.
@@ -834,7 +845,7 @@ judge score and the event each photo belongs to, joined in from their own
 tables. Rows come out ordered by path, so two exports of the same library
 diff cleanly. Tags are `;`-joined in CSV and stay a list in JSON.
 
-**`digikam`** emits a `<digikam-tags>` tag-tree XML for digiKam's tag importer:
+**`digikam`** emits the tag tree of the library as a `<digikam-tags>` XML:
 
 ```
 Places|Portugal|Lisboa|Óbidos
@@ -849,9 +860,10 @@ rather than becoming a hundred siblings. A photo geocoded to a country but no
 city is a leaf, not a parent of a blank node. Output is byte-identical between
 runs, so a diff means something changed.
 
-> **Provisional XML export.** The [digiKam import check](docs/interop-verification.md)
-> covers XMP metadata in photos and sidecars. Importing this separate XML
-> format into digiKam still needs verification.
+> **digiKam cannot import this file.** digiKam 8.6.0 has
+> [no importer for it](docs/interop-verification.md#the-standalone-tag-xml). To get
+> the tree into digiKam, write it into the photos or sidecars with
+> `--hierarchical-keywords` and let digiKam read them.
 
 #### `pyimgtag immich-sync` — push tags to immich *(experimental)*
 
@@ -981,7 +993,9 @@ pyimgtag events apply --write-keywords          # Event/<name> into the file's m
 `--export-dir` symlinks by default: an album of 4,000 photos should not double
 the library's size to exist. Two events that share a generated name — the
 consecutive days of one trip do — get distinct folders rather than silently
-merging.
+merging. You can repeat the command: it skips the links and copies it made
+before. With `--copy` it knows a copy only while the photo is unchanged. After
+you edit or tag the photo, the next run adds a second copy.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
@@ -1297,9 +1311,9 @@ accepts `--languages ru-RU,en-US` to steer Vision OCR for non-Latin names, and
 > grant it, take the screenshot yourself (Cmd-Shift-4, then Space, click the
 > Photos window) and pass `--screenshot PATH` — that path needs no permission.
 
-The `[face]` extra is required for all detection/embedding; model files
-are downloaded automatically on first use (see
-[Face features: model files are downloaded automatically](#face-features-model-files-are-downloaded-automatically)). `import-photos` additionally needs `[photos-db]` (`pip install
+The `[face]` extra is required for all detection/embedding, and brings the
+model files with it (see
+[Face features: where the model files come from](#face-features-where-the-model-files-come-from)). `import-photos` additionally needs `[photos-db]` (`pip install
 'pyimgtag[photos-db]'`); `capture-names` additionally needs `[ocr]` (`pip install
 'pyimgtag[ocr]'`, macOS only).
 
@@ -1979,7 +1993,7 @@ a default server cannot see them at all. No tool deletes anything.
 | `PYIMGTAG_NO_WEB` | All commands that start the dashboard | `1` / `true` / `yes` disables the dashboard by default (same as `--no-web`). |
 | `PYIMGTAG_MAP_TILES` | `/map` page | Raster tile URL template (default `https://tile.openstreetmap.org/{z}/{x}/{y}.png`). Point at a LAN/offline tile server to keep browsing private — see [Map tiles and privacy](#map-tiles-and-privacy). |
 | `PYIMGTAG_MAP_TILES_ATTRIBUTION` | `/map` page | Attribution line drawn on the map (default `© OpenStreetMap contributors`). |
-| `PYIMGTAG_FACE_MODEL_DIR` | `pyimgtag faces` | Directory holding pre-downloaded dlib `.dat` files for offline/air-gapped installs (default `~/.cache/pyimgtag/face_models/`). |
+| `PYIMGTAG_FACE_MODEL_DIR` | `pyimgtag faces` | Directory holding pre-downloaded dlib `.dat` files for offline/air-gapped installs, used when `face_recognition_models` cannot be imported (default `~/.cache/pyimgtag/face_models/`). May be read-only. |
 | `PYIMGTAG_SEARCH_MODEL_DIR` | `pyimgtag index` / `search` / `/search` / `mcp` (`search_photos`) | Directory holding the CLIP ONNX files. Point it at pre-downloaded models for an air-gapped install (default `~/.cache/pyimgtag/search_models/`). Overridden by `--model-dir`. |
 | `PYIMGTAG_NO_UPDATE_CHECK` | All `pyimgtag` invocations | Skip the PyPI update check on startup. |
 | `PYIMGTAG_NO_MIGRATION_BACKUP` | Anything that opens the progress DB | `1` skips the `<db>.bak-v<N>` copy written before an existing database is migrated to a newer schema (see [Database upgrades](#database-upgrades)). |

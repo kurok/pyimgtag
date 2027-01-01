@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from pyimgtag.face.clustering import cluster_faces, recluster_auto
-from pyimgtag.models import FaceDetection
+from pyimgtag.models import FaceDetection, PersonCluster
 from pyimgtag.progress_db import ProgressDB
 
 
@@ -123,6 +123,26 @@ class TestClusterFacesMocked:
                 cluster_faces(db)
             persons = db.get_persons()
             assert persons[0].label == "Person 1"
+
+    def test_a_number_held_in_another_case_is_skipped(self, tmp_path):
+        """``search --person`` ignores case, so "person 1" already holds the label."""
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            db.create_person(label="person 1", confirmed=True)
+            db.create_person(label="PERSON 2", confirmed=True)
+            _seed_faces(db, [np.ones(128), np.ones(128)])
+            with patch.dict(sys.modules, {"sklearn.cluster": _fake_dbscan([0, 0])}):
+                result = cluster_faces(db)
+            labels = {person.person_id: person.label for person in db.get_persons()}
+            assert labels[next(iter(result))] == "Person 3"
+
+    def test_a_person_without_a_label_does_not_stop_clustering(self, tmp_path):
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            _seed_faces(db, [np.ones(128), np.ones(128)])
+            unlabelled = PersonCluster(person_id=99, label=None)
+            with patch.object(db, "get_persons", return_value=[unlabelled]):
+                with patch.dict(sys.modules, {"sklearn.cluster": _fake_dbscan([0, 0])}):
+                    result = cluster_faces(db)
+            assert len(result) == 1
 
 
 class TestReclusterAuto:

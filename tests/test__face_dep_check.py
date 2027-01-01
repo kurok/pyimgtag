@@ -85,7 +85,7 @@ class TestEnsureFaceDepModelsMissing:
 
     def test_inject_shim_failure_raises_missing_face_models_error(self):
         """If inject_shim raises, _ensure_face_dep wraps it in MissingFaceModelsError."""
-        with patch.dict(sys.modules, {"face_recognition": None}):
+        with patch.dict(sys.modules, {"face_recognition": _fake_module("face_recognition")}):
             with patch(
                 "pyimgtag._face_model_cache.inject_shim",
                 side_effect=OSError("network unreachable"),
@@ -94,11 +94,12 @@ class TestEnsureFaceDepModelsMissing:
                     _ensure_face_dep()
         msg = str(exc.value)
         assert "Could not download face recognition models automatically" in msg
+        assert "network unreachable" in msg
         assert sys.executable in msg
 
     def test_models_import_fails_after_inject_raises_missing_error(self):
         """ModuleNotFoundError from face_recognition_models import → MissingFaceModelsError."""
-        with patch.dict(sys.modules, {"face_recognition_models": None}):
+        with _patch_face_modules(models_ok=False):
             with patch("pyimgtag._face_model_cache.inject_shim"):
                 with pytest.raises(MissingFaceModelsError) as exc:
                     _ensure_face_dep()
@@ -115,7 +116,7 @@ class TestEnsureFaceDepModelsMissing:
                 raise ImportError("broken in some other way")
             return real_import(name, *args, **kwargs)
 
-        with patch.dict(sys.modules, {"face_recognition_models": None}):
+        with _patch_face_modules(models_ok=False):
             with patch("pyimgtag._face_model_cache.inject_shim"):
                 with patch.object(builtins, "__import__", side_effect=fake_import):
                     with pytest.raises(MissingFaceModelsError) as exc:
@@ -145,6 +146,34 @@ class TestEnsureFaceDepFaceRecognitionMissing:
         assert "face_recognition is not installed" in msg
         assert "[face]" in msg
         assert not isinstance(exc.value, MissingFaceModelsError)
+
+    def test_nothing_is_downloaded_when_face_recognition_is_not_installed(self):
+        """The models are 130 MB and of no use without the library."""
+        with patch.dict(sys.modules, {"face_recognition": None}):
+            with patch("pyimgtag._face_model_cache.inject_shim") as download:
+                with pytest.raises(ImportError, match="face_recognition is not installed"):
+                    _ensure_face_dep()
+        download.assert_not_called()
+
+    def test_an_installed_library_that_cannot_be_imported_says_why(self):
+        """It is not reported as missing: the reason would be lost."""
+        import builtins
+
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "face_recognition":
+                raise ImportError("libdlib.so: cannot open shared object file")
+            return real_import(name, *args, **kwargs)
+
+        fake_models = MagicMock()
+        with patch.dict(sys.modules, {"face_recognition_models": fake_models}):
+            with patch("pyimgtag._face_model_cache.inject_shim"):
+                with patch("pyimgtag._face_dep_check._is_installed", return_value=True):
+                    with patch.object(builtins, "__import__", side_effect=fake_import):
+                        with pytest.raises(ImportError) as exc:
+                            _ensure_face_dep()
+        assert "could not be imported: libdlib.so" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------

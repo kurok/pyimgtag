@@ -1,8 +1,45 @@
 # pyimgtag 357 · local import results
 
-macOS: 31 December 2026, in the Tart guest `pyimgtag-357` running macOS 27.2 (26B123). Linux: 1 January 2027, in Docker Desktop on arm64.
+[All seven controls](#all-seven-controls) in darktable and digiKam: 1 January 2027. Earlier macOS check: 31 December 2026, in the Tart guest `pyimgtag-357` running macOS 27.2 (26B123). Linux: 1 January 2027, in Docker Desktop on arm64.
 
 **The seven paths and four-star rating survive both macOS imports.** The JPEG still lacks a separate flat Óbidos tag in darktable. Adding just that keyword to the JPEG's IPTC list fixed the discrepancy in a test copy. The standard `photo.xmp` pairing already works with the current writer.
+
+## All seven controls
+
+1 January 2027, on the output of the current writer. Linux is darktable 5.0.1 and digiKam 8.6.0 in Docker on arm64. macOS is darktable 5.8.0 in a clone of the Tart guest (macOS 27.2), with the network denied to the application. Every catalog was new, and all input hashes matched after each import.
+
+**darktable gives the same answer on both systems.** Flat names out of 7, separate Óbidos, and the nested Óbidos path:
+
+| Input | Paths | Flat names | Separate Óbidos | Óbidos path | Stars |
+|---|---:|---:|---|---|---:|
+| Current embedded JPEG | 7 | 6 | **No** | Yes | 4 |
+| Bare JPEG + `photo.xmp` | 7 | 7 | Yes | Yes | 4 |
+| Óbidos added to IPTC | 7 | 7 | Yes | Yes | 4 |
+| No IPTC block | 7 | 0 | No | Yes | 4 |
+| Bare JPEG + `photo.jpg.xmp` | 7 | 0 | No | Yes | 4 |
+| Previous six-subject JPEG | 7 | 6 | No | Yes | 4 |
+| Bare JPEG alone | 0 | 0 | No | No | 1, darktable's default |
+
+**Caption.** With `description_flag=4`, all six tagged inputs have the exact caption on both systems. Without a setting, 5.0.1 imports it too, and 5.8.0 imports none. On macOS the values 1, 2 and 8 import none either. The setting changes nothing else.
+
+**digiKam 8.6.0 matches for every input.** All six tagged inputs have seven paths, four stars and the caption. The bare JPEG has nothing. IPTC makes no difference here. `photo.jpg.xmp` was read with compatible filenames off, and the other inputs with them on. Selecting Óbidos shows both fixture photos. See also [editing in digiKam](../interop-verification.md#edit-in-digikam-and-read-again) and [the standalone tag XML](../interop-verification.md#the-standalone-tag-xml).
+
+[`run-controls.py`](LOCAL-TESTING.md#import-all-controls-into-darktable-and-digikam) repeats the Linux part. The macOS part used `darktable-cli` and the same `read-darktable.py` in the guest. Its `darktable.app` is the copy from the earlier check. `codesign` reports it as ad-hoc signed with one missing resource link (`Contents/share`), so the signature does not prove where it comes from. The graphical application was not opened again.
+
+## Formats and writers
+
+The tests in `tests/workflows/test_metadata_*.py` run the real CLI and read the files with ExifTool. They pass in Docker with ExifTool 13.25 and FFmpeg 7.1.6. They also pass in a macOS 27.2 guest with ExifTool 13.55 and FFmpeg 9.0.2. Some FFmpeg versions cannot read the HEIC file. The comparison of its picture is then skipped.
+
+| Input | Real or synthetic | Result |
+|---|---|---|
+| JPEG, PNG, TIFF, HEIC | Real files with synthetic pictures | Written in the file. Dates, other metadata and decoded pixels are unchanged. ExifTool stores no IPTC in HEIC |
+| DNG | A TIFF with DNG tags, not a camera file | Same |
+| WebP | Real file, synthetic picture | Sidecar. The photo is unchanged, byte for byte |
+| 14 proprietary RAW extensions | **Text files with a RAW extension** | Sidecar, source unchanged. This proves the routing only. Real camera files are still to be tested, see [#541](https://github.com/kurok/pyimgtag/issues/541) |
+| MP4, MOV, M4V | Real H.264 clips of a test pattern | Sidecar, clip unchanged |
+| Live Photo | A JPEG or HEIC with a MOV of the same name, not from an iPhone | The still is written once. The clip is left out |
+| Damaged, empty and renamed files | Synthetic | Reported, unchanged, and no sidecar |
+| No FFmpeg | Not run on Windows | Clips are left out with a warning. Photos are written |
 
 ## macOS darktable 5.8.0
 
@@ -57,7 +94,7 @@ An earlier run on 31 December 2026 stopped at the first missing name and could n
 
 ## Adobe and other readers
 
-The guest verified the copied Adobe Bridge 2027 app signature and opened both thumbnails. Four stars appeared on the embedded JPEG. Bridge then required online subscription verification and returned error 10000. The app was closed without connecting to Adobe, signing in or starting a trial. Keyword assignments and sidecar handling in this guest remain unverified. No Lightroom Classic or updated digiKam import was run here. An optional Spotlight diagnostic terminated with an exception, so it supplies no keyword evidence.
+The guest verified the copied Adobe Bridge 2027 app signature and opened both thumbnails. Four stars appeared on the embedded JPEG. Bridge then required online subscription verification and returned error 10000. The app was closed without connecting to Adobe, signing in or starting a trial. Keyword assignments and sidecar handling in this guest remain unverified. No Lightroom Classic import was run here. An optional Spotlight diagnostic terminated with an exception, so it supplies no keyword evidence.
 
 ## Evidence and repeatability
 
@@ -75,3 +112,69 @@ The Linux runs of 1 January 2027 produced the same bytes for the three generated
 | `no-iptc.jpg` | `0d054789c61afda0b3590ce894990a0db7b52f8d32bd169fcffec5fd4780db35` |
 
 **Compatibility decision.** For readers that require standalone JPEG keywords, consider including the same safe leaf names in both XMP and IPTC when hierarchy export is enabled. Confirm the intended scope first, since this would expose additional place names to IPTC readers. The seven-name IPTC copy is diagnostic only.
+
+## Library workflows with real models
+
+1 January 2027, Docker Desktop on arm64, Python 3.12, CPU only. The deterministic tests for these commands are in `tests/workflows/`; this section holds what only a real model can show. Reproduce it with `scripts/workflows/model_quality.py`, whose docstring names the commands and holds the labels. The set is small, so read the numbers as a check that the commands work with the real models, not as a benchmark.
+
+The images ship inside scikit-image 0.26.0, scikit-learn 1.10.0, matplotlib 3.11.2 and the face_recognition 1.3.0 source distribution. No other data was downloaded, and no personal photo was used.
+
+Licences, as those packages state them:
+
+- scikit-image: 14 of the images are public domain, CC0 or without known copyright restrictions (astronaut, brick, camera, cat, clock, coffee, coins, grass, gravel, horse, Hubble deep field, rocket, handwriting and retina). It states no licence for the checkerboard, moon, page and motorcycle images.
+- scikit-learn: both photos are CC BY 2.0, `china.jpg` by the Flickr user danielbuechele and `flower.jpg` by vultilion.
+- matplotlib states no licence for its two sample images.
+- face_recognition is MIT licensed as a whole and states no licence for its individual test photos.
+
+The images were used only for this local measurement, and none is stored in the repository.
+
+### Faces with real models
+
+dlib 20.0.1, face_recognition 1.4.4 and face_recognition_models 0.3.0. The set has 17 face photos of four people and 19 other images. Only six of the face photos are different photographs: three of one person and one of each of the others. The rest are mirrored, turned, darkened or cropped copies, which are easy to match.
+
+| Check | Result |
+|---|---:|
+| Face photos with their face found | 17 of 17 |
+| False detections in face photos (parts of one spacesuit, in two copies) | 2 |
+| False detections in the 19 other images | 0 |
+| Pairs of the same person clustered together | 28 of 28 |
+| The three pairs between different photographs | 3 of 3 |
+| Clusters that mix two people | 0 |
+| Extra clusters made of the two false detections | 1 |
+| Faces of the two referenced people named correctly | 7 of 7 |
+| Faces given a wrong name | 0 |
+
+`faces review` counts matched the database. A `match-references` preview changed no row. A second scan skipped all 36 files. No labelled public face set with a stated licence was at hand, so how often two different people get one name is not measured here.
+
+The same numbers came out with `face_recognition_models` uninstalled, which makes the product download the four model files from their pinned commit into an empty home directory. With that package uninstalled and no network, `faces scan` ended with the download message and its reason, and created no database. The download path also found a face with face_recognition 1.3.0.
+
+### Search with the real CLIP model
+
+The pinned CLIP ViT-B/32 files with onnxruntime 1.32.0 and tokenizers 1.0.1, no network. 23 images, one text query written for each of 22 of them.
+
+| Check | Result |
+|---|---:|
+| Target ranked first | 22 of 22 |
+| Target in the first five | 22 of 22 |
+| `--similar-to` returns the other half of a stereo pair first | 2 of 2 |
+| Index built in two steps equals a clean build | Yes |
+| Files embedded by a run with nothing new | 0 |
+
+For the motorcycle query either half of the stereo pair counts as the target. `--min-similarity 0.99` returned nothing. An empty index, an unknown example image and a missing model each ended with exit status 1 and a message. Text search needed the tokenizers 1.0 fix of issue #539: without it every query ended in `AttributeError`.
+
+### Tags and event names with gemma4
+
+Ollama 0.40.26 with `gemma4:e4b` (ID `dc35e8d9c606`) in a container on CPU. The 22 images were tagged with a strict vocabulary of the 41 labelled words, so every answer is either on the label list of its image or not.
+
+| Check | Result |
+|---|---:|
+| Images answered | 22 of 22 |
+| Recall: required tags given | 42 of 44 (95.5%) |
+| Precision: given tags that are on the image's label list | 64 of 87 (73.6%) |
+| Images with every required tag | 20 of 22 |
+
+The `tags` step tagged the images. Its scoring then stopped on a fault in the script, so the scores and the naming check come from the `rescore` step, run on the database that `tags` had filled.
+
+The misses were `clock` on a motion-blurred clock, which the model read as a night sky, and `document` on a printed page. Of the 23 tags that were not on a label list, 7 were `pattern` and 9 were space words (`stars`, `galaxy`, `space`). The lists were not changed after seeing the answers.
+
+`events name` asked the model through a recording proxy in the script. Both requests held one message with only `role` and `content`, the larger of them 680 bytes, so no image was sent. The two events without a name got one from the model, the event renamed by hand kept its name through a second run and a new detection, and `--fallback-only` sent no request.

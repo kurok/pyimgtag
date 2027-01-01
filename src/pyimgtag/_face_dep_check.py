@@ -1,12 +1,11 @@
 """Pre-flight check for the face_recognition runtime dependency.
 
-The ``face_recognition`` PyPI wheel does **not** declare its data-files
-dependency ``face_recognition_models`` because that package was never
-published to PyPI — it only exists as a git URL. When the models package
-is missing, ``face_recognition`` swallows the ``ImportError`` and prints
-its own stderr message *before* raising, so the user sees no Python
-traceback. This module catches that case earlier and surfaces a clear,
-actionable error.
+``face_recognition`` depends on the data-files package
+``face_recognition_models``, so pip normally installs both. When the models
+package is missing or cannot be imported, ``face_recognition`` swallows the
+``ImportError`` and prints its own stderr message *before* raising, so the
+user sees no Python traceback. This module downloads the model files in that
+case, or surfaces a clear, actionable error.
 
 It is imported lazily by :mod:`pyimgtag.face.detection` and
 :mod:`pyimgtag.face.embedding` to keep ``face_recognition`` itself out of
@@ -15,6 +14,7 @@ the import graph until a face operation is actually requested.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import warnings
 from types import ModuleType
@@ -40,6 +40,13 @@ _DOWNLOAD_FAILED_HINT = (
     "PYIMGTAG_FACE_MODEL_DIR to the directory containing the .dat files\n"
     "and re-run the command."
 )
+
+
+def _is_installed(name: str) -> bool:
+    """Whether module *name* is there, found out without importing it."""
+    if name in sys.modules:
+        return sys.modules[name] is not None
+    return importlib.util.find_spec(name) is not None
 
 
 def _inject_pkg_resources_shim() -> None:
@@ -97,6 +104,13 @@ def _ensure_face_dep() -> ModuleType:
             and the automatic download failed (e.g. no internet access).
         ImportError: If ``face_recognition`` itself is not installed.
     """
+    # Before the download: the models are 130 MB and of no use without it.
+    if not _is_installed("face_recognition"):
+        raise ImportError(
+            "face_recognition is not installed. "
+            "Install the [face] extra: pip install 'pyimgtag[face]'"
+        )
+
     _inject_pkg_resources_shim()
 
     # Auto-download the model .dat files and inject a shim so that
@@ -106,7 +120,8 @@ def _ensure_face_dep() -> ModuleType:
 
         inject_shim()
     except Exception as exc:
-        raise MissingFaceModelsError(_DOWNLOAD_FAILED_HINT.format(python=sys.executable)) from exc
+        hint = _DOWNLOAD_FAILED_HINT.format(python=sys.executable)
+        raise MissingFaceModelsError(f"{hint}\n\nReason: {exc}") from exc
 
     try:
         with warnings.catch_warnings():
@@ -121,10 +136,9 @@ def _ensure_face_dep() -> ModuleType:
 
     try:
         import face_recognition
-    except ImportError:
+    except ImportError as exc:
         raise ImportError(
-            "face_recognition is not installed. "
-            "Install the [face] extra: pip install 'pyimgtag[face]'"
-        ) from None
+            f"face_recognition is installed but could not be imported: {exc}"
+        ) from exc
 
     return face_recognition

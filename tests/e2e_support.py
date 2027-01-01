@@ -189,13 +189,15 @@ def fake_ollama(
     judge_reply: str = '{"score": 7, "reason": "fine"}',
     tag_reply: str = "{}",
     tag_replies: Sequence[str] | None = None,
+    received: list[dict] | None = None,
 ) -> Iterator[str]:
     """Serve a minimal Ollama on loopback; yield its base URL.
 
     ``GET /api/tags`` lists *models*. ``POST /api/chat`` answers with
     *chat_status*; on 200 the reply is *judge_reply* for a judge prompt (one
     that asks for a ``"score"``) and *tag_reply* otherwise. *tag_replies*,
-    when given, are served in turn (cycling) instead of *tag_reply*.
+    when given, are served in turn (cycling) instead of *tag_reply*. Every
+    chat request body is appended to *received*.
     """
     tag_turn = itertools.count()
 
@@ -213,6 +215,8 @@ def fake_ollama(
 
         def do_POST(self) -> None:  # noqa: N802 — http.server API
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if received is not None:
+                received.append(request)
             if chat_status != 200:
                 self._send(chat_status, {"error": "model crashed"})
                 return
