@@ -714,7 +714,9 @@ class TestICloudInTheCommand:
         with ProgressDB(db_path=tmp_path / "t.db") as db:
             assert set(db.iter_image_paths()) == {here, cloud}
 
-    @pytest.mark.parametrize("window", ["file back", "library away", "folder back"])
+    @pytest.mark.parametrize(
+        "window", ["file back", "library away", "subfolder away", "subfolder empty", "folder back"]
+    )
     def test_prune_unreachable_looks_again_before_the_delete(
         self,
         tmp_path: Path,
@@ -725,6 +727,8 @@ class TestICloudInTheCommand:
         """A long scan, and then the person connects or disconnects a drive."""
         library = _Library(tmp_path)
         here, cloud = library.original(1, on_disk=True), library.original(2)
+        # The rest of the library stays when only one of its folders goes away.
+        (library.package / "database").mkdir()
         away = tmp_path / "drive" / "x.jpg"
         _store(tmp_path / "t.db", [here, cloud, str(away)])
 
@@ -735,6 +739,10 @@ class TestICloudInTheCommand:
                 Path(cloud).write_bytes(b"x")
             elif window == "library away":
                 library.package.rename(tmp_path / "gone")
+            elif window == "subfolder away":
+                Path(cloud).parent.rename(tmp_path / "gone")
+            elif window == "subfolder empty":
+                Path(here).unlink()
             else:
                 away.parent.mkdir()
                 away.write_bytes(b"x")

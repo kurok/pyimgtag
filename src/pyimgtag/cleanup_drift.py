@@ -210,15 +210,17 @@ def _classify_missing(
     if os.path.islink(path):
         return CAT_UNREACHABLE
     package = photos_package(path)
+    confirmed = package is None
     if package is not None:
         if not in_use(str(package)):
             return CAT_UNREACHABLE
         original = library_original(str(path))
         if original and membership is not None and original[1].casefold() in membership:
             return CAT_IN_ICLOUD
-        if original is None or original[0] not in open_libraries:
-            return CAT_NOT_CONFIRMED
-    return CAT_DISK_MISSING if in_use(str(path.parent)) else CAT_UNREACHABLE
+        confirmed = original is not None and original[0] in open_libraries
+    if not in_use(str(path.parent)):
+        return CAT_UNREACHABLE
+    return CAT_DISK_MISSING if confirmed else CAT_NOT_CONFIRMED
 
 
 def _weigh_answer(
