@@ -53,9 +53,27 @@ _C = TypeVar("_C", bound=type)
 # give the same value; setting it explicitly keeps it from changing silently.
 _BUSY_TIMEOUT_MS = 5000
 
-# The same while a database is opened. Another process may be upgrading it, and
-# the backup and the rewrites of a large database take longer than one write.
+# How long opening a database waits for other connections, all its statements
+# together. Another process may be upgrading it, and the backup and the rewrites
+# of a large database take longer than one write.
 _OPEN_BUSY_TIMEOUT_MS = 60_000
+
+# The longest of those waits inside SQLite, which runs no signal handler: Ctrl-C
+# and a requested stop act between two of them.
+_OPEN_BUSY_SLICE_MS = 100
+
+_BASELINE_TABLE = """
+CREATE TABLE IF NOT EXISTS processed_images (
+    file_path    TEXT PRIMARY KEY,
+    file_size    INTEGER,
+    file_mtime   REAL,
+    tags         TEXT,
+    scene_summary TEXT,
+    processed_at TEXT,
+    status       TEXT,
+    error_message TEXT
+)
+"""
 
 # Set to "1" to skip the copy of an existing database that is written before
 # pending schema migrations are applied to it.
@@ -168,7 +186,7 @@ def _serialise_connection_access(cls: _C) -> _C:
     """Apply :func:`_locked` to every connection-touching method of *cls*.
 
     Dunder methods (``__init__`` takes the lock around its schema work through
-    ``_create_table``), properties and methods already wrapped (the iterator
+    ``_migrate``), properties and methods already wrapped (the iterator
     ones use :func:`_locked_iter`) are left alone.
     """
     for name, attr in list(vars(cls).items()):
@@ -226,12 +244,47 @@ def _optional_column(sql: str) -> tuple[str, str] | None:
     return table, column
 
 
+class _LockWait:
+    """Run statements, waiting in short steps while another connection is in the way.
+
+    One limit, :data:`_OPEN_BUSY_TIMEOUT_MS`, covers every statement run through
+    the same object. SQLite does not call its busy handler for all of them (the
+    switch to WAL fails at once), so the retry is needed either way.
+    """
+
+    def __init__(
+        self, conn: sqlite3.Connection, stop_requested: Callable[[], bool] | None = None
+    ) -> None:
+        self._conn = conn
+        self._stop_requested = stop_requested
+        self._left = _OPEN_BUSY_TIMEOUT_MS / 1000
+
+    def execute(self, sql: str) -> sqlite3.Cursor:
+        """Execute *sql* as soon as the database lets it through.
+
+        Raises:
+            sqlite3.OperationalError: If the file stays locked beyond the limit.
+            KeyboardInterrupt: If a stop is requested while waiting.
+        """
+        while True:
+            started = time.monotonic()
+            try:
+                return self._conn.execute(sql)
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or self._left <= 0:
+                    raise
+            if self._stop_requested is not None and self._stop_requested():
+                raise KeyboardInterrupt
+            time.sleep(0.02)
+            self._left -= time.monotonic() - started
+
+
 @_serialise_connection_access
 class ProgressDB:
     """Track which images have been processed to enable incremental re-runs."""
 
     # Each entry is (target_version, sql_statement).
-    # Version 1 is the baseline schema created by _create_table().
+    # Version 1 is the baseline schema created by _BASELINE_TABLE.
     # Migrations are applied in ascending version order on every open.
     _MIGRATIONS: tuple[tuple[int, str], ...] = (
         (2, "ALTER TABLE processed_images ADD COLUMN scene_category TEXT"),
@@ -431,7 +484,13 @@ class ProgressDB:
         (19, "ALTER TABLE processed_images ADD COLUMN nearest_country_code TEXT"),
     )
 
-    def __init__(self, db_path: str | Path | None = None, *, must_exist: bool = False) -> None:
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        *,
+        must_exist: bool = False,
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> None:
         """Open (creating if needed) the SQLite progress database.
 
         Args:
@@ -441,6 +500,9 @@ class ProgressDB:
                 :class:`DatabaseNotFoundError` before anything is created on
                 disk (no parent directory, no file). Read-only commands pass
                 it when the user named ``--db`` explicitly.
+            stop_requested: Asked while opening waits for another connection;
+                ``True`` ends the wait with ``KeyboardInterrupt``. For a caller
+                whose signal handler only sets a flag.
 
         The parent directory is created if missing, the connection is opened
         with ``check_same_thread=False`` (a background thread may read while the
@@ -475,11 +537,12 @@ class ProgressDB:
         self._conn.create_function(PLACE_MATCH_SQL, 4, place_matches, deterministic=True)
         self._conn.create_function(TEXT_LOWER_SQL, 1, text_lower, deterministic=True)
         try:
-            self._conn.execute(f"PRAGMA busy_timeout = {_OPEN_BUSY_TIMEOUT_MS}")
+            self._conn.execute(f"PRAGMA busy_timeout = {_OPEN_BUSY_SLICE_MS}")
+            wait = _LockWait(self._conn, stop_requested)
             # Checked before anything writes to the file, WAL mode included.
-            self._refuse_newer_schema()
-            self._use_wal()
-            self._create_table()
+            self._refuse_newer_schema(wait)
+            wait.execute("PRAGMA journal_mode=WAL")
+            self._migrate(wait)
             self._conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
         except BaseException as exc:
             # Release the file (Windows keeps it locked while a connection
@@ -669,82 +732,72 @@ class ProgressDB:
         """Delegate to :meth:`InsightsDB.compute`."""
         return self._insights.compute(top_n=top_n)
 
-    def _refuse_newer_schema(self) -> None:
+    def _refuse_newer_schema(self, wait: _LockWait) -> None:
         """Raise :class:`SchemaTooNewError` if the file is ahead of this code."""
-        current: int = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        current: int = wait.execute("PRAGMA user_version").fetchone()[0]
         if current > SCHEMA_VERSION:
             raise SchemaTooNewError(self._path, current, SCHEMA_VERSION)
 
-    def _use_wal(self) -> None:
-        """Switch the file to WAL mode, waiting for whoever else is opening it.
+    def _holds_rows(self) -> bool:
+        """Whether any table has a row, so that a copy would keep something.
 
-        SQLite does not call its busy handler for this switch: a process that
-        opens a new file together with another one would fail at once.
-
-        Raises:
-            sqlite3.OperationalError: If the file stays locked for as long as
-                opening waits for any other lock.
+        A table that cannot be read counts as one with rows. It is read through
+        a connection of its own, because SQLite goes on refusing statements in
+        a write transaction that met a damaged page.
         """
-        deadline = time.monotonic() + _OPEN_BUSY_TIMEOUT_MS / 1000
-        while True:
-            try:
-                self._conn.execute("PRAGMA journal_mode=WAL")
-                return
-            except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc) or time.monotonic() >= deadline:
-                    raise
-            time.sleep(0.02)
+        with contextlib.closing(sqlite3.connect(str(self._path))) as source:
+            tables = source.execute(
+                "SELECT name FROM sqlite_master"
+                " WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'"
+            ).fetchall()
+            for (name,) in tables:
+                quoted = name.replace('"', '""')
+                try:
+                    row = source.execute(f'SELECT 1 FROM "{quoted}" LIMIT 1').fetchone()  # nosec B608
+                except sqlite3.DatabaseError:
+                    return True
+                if row:
+                    return True
+        return False
 
-    def _create_table(self) -> None:
-        # A file with no tables yet is new: it gets no pre-migration backup.
-        # A pre-versioning file (user_version 0 with tables) is existing; it
-        # has the baseline schema, so its backup is .bak-v1.
-        tables: int = self._conn.execute(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
-        ).fetchone()[0]
-        existing = tables > 0
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS processed_images (
-                file_path    TEXT PRIMARY KEY,
-                file_size    INTEGER,
-                file_mtime   REAL,
-                tags         TEXT,
-                scene_summary TEXT,
-                processed_at TEXT,
-                status       TEXT,
-                error_message TEXT
-            )
-            """
-        )
-        self._conn.commit()
-        self._migrate(backup=existing)
+    def _migrate(self, wait: _LockWait | None = None) -> None:
+        """Create the baseline table and apply any pending versioned migrations.
 
-    def _migrate(self, *, backup: bool = False) -> None:
-        """Apply any pending versioned migrations and update user_version.
+        An existing database is first copied to ``<db>.bak-v<old version>`` (see
+        :meth:`_backup_before_migrating`). A file with no rows is not: the copy
+        would keep nothing, and replace the backup of an earlier database. The
+        baseline is what a pre-versioning file (version 0) has, so its backup
+        is ``.bak-v1``.
 
         Args:
-            backup: When True and a migration is pending, first copy the
-                database to ``<db>.bak-v<old version>`` (see
-                :meth:`_backup_before_migrating`).
+            wait: The waiting limit shared with the rest of the open.
         """
-        current: int = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        wait = wait or _LockWait(self._conn)
+        current: int = wait.execute("PRAGMA user_version").fetchone()[0]
         if not any(ver > current for ver, _ in self._MIGRATIONS):
-            return  # a current database takes no write lock
+            if wait.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'processed_images'"
+            ).fetchone():
+                return  # a current database takes no write lock
         # Data fixes call the geocoder's own naming rule (v18).
         self._conn.create_function(_NATIVE_NAME_SQL, 2, _native_name_sql, deterministic=True)
-        # One transaction for all versions. An upgrade that stops part way leaves
-        # the old schema and data, so the next attempt backs up the same database
-        # again, not a half migrated one that would replace the only way back.
-        self._conn.execute("BEGIN IMMEDIATE")
+        # One transaction for the baseline and all versions. Nobody sees a half
+        # made database, and an upgrade that stops part way leaves the old one,
+        # so the next attempt backs up the same data again.
+        wait.execute("BEGIN IMMEDIATE")
         try:
             # Read again under the lock: another process may have upgraded the
             # file, to a newer schema too, since the look above.
-            self._refuse_newer_schema()
-            current = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            self._refuse_newer_schema(wait)
+            current = wait.execute("PRAGMA user_version").fetchone()[0]
             pending_versions = sorted({ver for ver, _ in self._MIGRATIONS if ver > current})
-            if pending_versions and backup and os.environ.get(NO_MIGRATION_BACKUP_ENV) != "1":
+            if (
+                pending_versions
+                and os.environ.get(NO_MIGRATION_BACKUP_ENV) != "1"
+                and self._holds_rows()
+            ):
                 self._backup_before_migrating(max(current, 1))
+            self._conn.execute(_BASELINE_TABLE)
             for target_ver in pending_versions:
                 for sql in (sql for ver, sql in self._MIGRATIONS if ver == target_ver):
                     optional = _optional_column(sql)
@@ -758,7 +811,8 @@ class ProgressDB:
                         if "duplicate column name" not in str(exc).lower():
                             raise
                 self._conn.execute(f"PRAGMA user_version = {int(target_ver)}")  # nosec B608
-            self._conn.commit()
+            # Without WAL, readers have to leave first.
+            wait.execute("COMMIT")
         except BaseException:
             self._conn.rollback()
             raise

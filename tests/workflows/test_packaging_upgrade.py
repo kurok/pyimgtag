@@ -394,3 +394,121 @@ def test_a_switch_to_wal_that_never_gets_through_is_reported(tmp_path, monkeypat
             ProgressDB(database)
 
     assert _version(database) == 0
+
+
+def _older_backup(folder: Path) -> Path:
+    backup = folder / f"progress.db.bak-v{OLD}"
+    backup.write_bytes(b"the copy of the library that was here before")
+    return backup
+
+
+def _backups(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.glob("progress.db.bak-v*"))
+
+
+@pytest.mark.parametrize("pause", [_on_the_first_look_at_the_steps, _after_the_second_version_read])
+def test_two_processes_creating_a_database_keep_an_older_backup(tmp_path, monkeypatch, pause):
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    older = _older_backup(tmp_path)
+
+    with monkeypatch.context() as patch:
+        waiting = pause(patch, lambda: ProgressDB(database).close())
+        ProgressDB(database).close()
+
+    assert not waiting, "the other process never ran"
+    assert _version(database) == SCHEMA_VERSION
+    assert _backups(tmp_path) == [older.name]
+
+
+def test_the_start_after_a_stopped_creation_keeps_an_older_backup(tmp_path, monkeypatch):
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    older = _older_backup(tmp_path)
+
+    _die_at(database, "BEGIN IMMEDIATE")
+    ProgressDB(database).close()
+
+    assert _version(database) == SCHEMA_VERSION
+    assert _backups(tmp_path) == [older.name]
+
+
+@pytest.mark.parametrize("version", [0, 1])
+def test_a_table_without_rows_is_not_backed_up(tmp_path, monkeypatch, version):
+    """As an older pyimgtag left a database that it stopped creating."""
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _database_of(database, 0)
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("DELETE FROM processed_images")
+        conn.execute(f"PRAGMA user_version = {version}")
+        conn.commit()
+    older = _older_backup(tmp_path)
+
+    ProgressDB(database).close()
+
+    assert _version(database) == SCHEMA_VERSION
+    assert _backups(tmp_path) == [older.name]
+
+
+def test_rows_outside_the_image_table_are_backed_up(tmp_path, monkeypatch):
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("DELETE FROM processed_images")
+        conn.execute("INSERT INTO persons (label) VALUES ('Ana')")
+        conn.commit()
+
+    ProgressDB(database).close()
+
+    with closing(sqlite3.connect(tmp_path / f"progress.db.bak-v{OLD}")) as conn:
+        assert conn.execute("SELECT label FROM persons").fetchall() == [("Ana",)]
+
+
+def test_an_upgrade_without_wal_waits_for_a_reader(tmp_path, monkeypatch):
+    """Without WAL the upgrade can only be stored when nobody is reading."""
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+    reader = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM processed_images").fetchall()
+    release = threading.Timer(0.5, reader.close)
+    connect = sqlite3.connect
+
+    class NoWal(sqlite3.Connection):
+        def execute(self, sql, *args):
+            return super().execute(sql.replace("journal_mode=WAL", "journal_mode=DELETE"), *args)
+
+    release.start()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=NoWal, **kw))
+            ProgressDB(database).close()
+    finally:
+        release.join()
+
+    assert _version(database) == SCHEMA_VERSION
+
+
+def test_a_damaged_table_does_not_stop_the_upgrade(tmp_path, monkeypatch):
+    """What cannot be read may hold rows: it is backed up, not refused."""
+    monkeypatch.delenv(progress_db.NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    ProgressDB(database).close()
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'persons'").fetchone()
+    with database.open("r+b") as file:
+        file.seek((page[0] - 1) * page_size)
+        file.write(b"\xff" * page_size)
+
+    ProgressDB(database).close()
+
+    assert _version(database) == SCHEMA_VERSION
+    assert _backups(tmp_path) == [f"progress.db.bak-v{SCHEMA_VERSION - 1}"]

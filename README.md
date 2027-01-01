@@ -1681,12 +1681,14 @@ older database, it first copies the file to `<db>.bak-v<old version>` (for
 example `progress.db.bak-v15`), then applies the pending migrations. The
 upgrade is stored in one step: if it is stopped, the database keeps its old
 schema and data, and the next start does it again. Only the most recent backup
-is kept, and a new or already-current database gets none.
+is kept. A new, empty or already-current database gets none, and an older backup
+stays where it is.
 Set `PYIMGTAG_NO_MIGRATION_BACKUP=1` to skip the copy.
 
 Copy and upgrade happen while one process holds the database. Another pyimgtag
 that opens it meanwhile waits for up to 60 seconds and finds the work done; if it
-cannot get in, it says that the database is locked and changes nothing. Stop an
+cannot get in, it says that the database is locked and changes nothing. Ctrl-C
+ends the wait. Stop an
 older pyimgtag that is still running (`watch`, `review`) before you upgrade: it
 does not follow these rules.
 

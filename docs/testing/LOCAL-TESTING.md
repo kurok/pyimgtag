@@ -251,7 +251,7 @@ Docker Desktop 29.9.3 on an Apple silicon Mac (linux/arm64), Python 3.12.16, Exi
 
 | Case | Result |
 |---|---|
-| Install from cached artifacts without network | Passed, 164 checks: plain, each of the 12 extras and the sdist. All 47 subcommands answer `--help`, the dashboard serves its 14 pages through all three entry points, and the MCP server lists 10 tools, or 14 with writes |
+| Install from cached artifacts without network | Passed: plain, each of the 12 extras and the sdist. 164 checks with `--search-models`, 156 without it, which leaves out semantic search. All 47 subcommands answer `--help`, the dashboard serves its 14 pages through all three entry points, and the MCP server lists 10 tools, or 14 with writes |
 | Dependencies a user gets | pip ignores the Pillow pin in `pyproject.toml`, which only uv reads. The wheel asks for `Pillow>=12.3` and got 13.0.0, which does not have the fix for CVE-2026-137940. pyimgtag does not use `ImageMath`, where that crash is |
 | Upgrade from 0.29.2 (schema 12) and 0.30.1 (schema 19) | Passed. Every table keeps its row count, no photo goes to the model again, the original file is untouched and the restored database opens with the old release. There is no migration from 0.30.1: the schema is the same |
 | Upgrade killed | Passed after a fix, at 5 fixed moments and after 12 delays, on 100,000 rows: the database was whole every time, old or new, and the one backup held the old data |
