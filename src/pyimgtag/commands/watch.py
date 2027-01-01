@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -117,6 +118,10 @@ def _lock_file(fd: int) -> bool | None:
     return True
 
 
+#: Seconds to wait for another ``watch`` that is just taking the lock.
+_CLAIM_WAIT = 5.0
+
+
 class WatchLock:
     """A lock file that the operating system frees when its process ends.
 
@@ -141,27 +146,66 @@ class WatchLock:
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 locked = _lock_file(fd)
-                holder = self._read_pid()
-                if locked is None:
-                    held = holder not in (None, os.getpid()) and _pid_alive(holder or 0)
-                else:
-                    held = not locked
-                if held:
-                    raise WatchLockHeld(self.path, holder or -1)
-                if not self._is_current(fd):
-                    os.close(fd)  # the last holder removed this file just now
-                    continue
-                os.ftruncate(fd, 0)
-                os.lseek(fd, 0, os.SEEK_SET)
-                os.write(fd, str(os.getpid()).encode())
+                with self._claimed() if locked is None else contextlib.nullcontext():
+                    taken = self._take(fd, locked)
             except BaseException:
                 os.close(fd)
                 raise
-            self._fd = fd
-            return
+            if taken:
+                self._fd = fd
+                return
+            os.close(fd)
         raise OSError(f"cannot lock {self.path}: it is replaced all the time")
 
+    def _take(self, fd: int, locked: bool | None) -> bool:
+        """Write our PID. False when the last holder removed this file just now."""
+        holder = self._read_pid()
+        if locked is None:
+            held = holder not in (None, os.getpid()) and _pid_alive(holder or 0)
+        else:
+            held = not locked
+        if held:
+            raise WatchLockHeld(self.path, holder or -1)
+        if not self._is_current(fd):
+            return False
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, str(os.getpid()).encode())
+        return True
+
+    @contextlib.contextmanager
+    def _claimed(self) -> Iterator[None]:
+        """Let one process at a time look at the PID and replace it.
+
+        Every file system can create a file exclusively. It is there for a
+        moment only, so one that stays was left by a crash in that moment. It is
+        not removed here: two processes could do that after each other.
+        """
+        claim = self.path.with_name(self.path.name + ".claim")
+        deadline = time.monotonic() + _CLAIM_WAIT
+        while True:
+            try:
+                os.close(os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                break
+            except (FileExistsError, PermissionError) as exc:
+                if isinstance(exc, PermissionError) and sys.platform != "win32":
+                    raise  # Windows says this while the file is being removed
+                if time.monotonic() > deadline:
+                    raise OSError(
+                        f"cannot lock {self.path}: {claim} is in the way. Delete it if no "
+                        "other watch is starting"
+                    ) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            claim.unlink(missing_ok=True)
+
     def _is_current(self, fd: int) -> bool:
+        if sys.platform == "win32":
+            # Nobody can remove a file that is open there, and fstat() and stat()
+            # do not always give the same ids.
+            return True
         try:
             return os.path.samestat(os.fstat(fd), os.stat(self.path))
         except FileNotFoundError:
