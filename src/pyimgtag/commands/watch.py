@@ -13,6 +13,8 @@ loop, the stability gate, a single-instance lock, and graceful shutdown.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import os
 import signal
 import sys
@@ -89,61 +91,82 @@ def lock_path_for_db(db_path: str | Path | None) -> Path:
     return p.with_name(p.name + ".watch.lock")
 
 
+#: Errors of a file system that has no file locks.
+_NO_LOCK_SUPPORT = {errno.ENOLCK, errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+#: Windows locks a byte range for reading too, so lock one far behind the PID.
+_LOCK_OFFSET = 1 << 30
+
+
+def _lock_file(fd: int) -> bool | None:
+    """Lock *fd* until it is closed. None when the file system cannot lock."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in _NO_LOCK_SUPPORT:
+            return None
+        if isinstance(exc, (BlockingIOError, PermissionError)) or exc.errno == errno.EDEADLK:
+            return False
+        raise
+    return True
+
+
 class WatchLock:
-    """PID lockfile; stale locks (dead PID / unreadable content) are reclaimed."""
+    """A lock file that the operating system frees when its process ends.
+
+    The PID in it is for the message only: after a crash or a restart the same
+    number can belong to another program. Just where the file system has no
+    locks, a live PID counts as a holder.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._held = False
+        self._fd: int | None = None
 
     def acquire(self) -> None:
-        import contextlib
-        import tempfile
+        """Take the lock.
 
+        Raises:
+            WatchLockHeld: Another live process has it.
+            OSError: The lock file cannot be written.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Write our PID into a private temp file first, then atomically link
-        # it to ``self.path`` so a racing process never observes a 0-byte lock.
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
-        )
-        tmp = Path(tmp_name)
-        try:
-            os.chmod(tmp, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(str(os.getpid()))
-            for _attempt in range(2):
-                try:
-                    os.link(tmp, self.path)
-                    self._held = True
-                    return
-                except FileExistsError:
-                    holder = self._read_pid()
-                    if holder is not None and holder != os.getpid() and _pid_alive(holder):
-                        raise WatchLockHeld(self.path, holder) from None
-                    # Stale (dead pid or garbage) — reclaim and retry.
-                    try:
-                        self.path.unlink()
-                    except FileNotFoundError:
-                        pass  # already removed by another racing watch process
+        for _attempt in range(100):
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                locked = _lock_file(fd)
+                holder = self._read_pid()
+                if locked is None:
+                    held = holder not in (None, os.getpid()) and _pid_alive(holder or 0)
+                else:
+                    held = not locked
+                if held:
+                    raise WatchLockHeld(self.path, holder or -1)
+                if not self._is_current(fd):
+                    os.close(fd)  # the last holder removed this file just now
                     continue
-                except OSError:
-                    # Filesystem without hardlink support: fall back to O_EXCL.
-                    try:
-                        lfd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    except FileExistsError:
-                        holder = self._read_pid()
-                        if holder is not None and holder != os.getpid() and _pid_alive(holder):
-                            raise WatchLockHeld(self.path, holder) from None
-                        with contextlib.suppress(FileNotFoundError):
-                            self.path.unlink()
-                        continue
-                    with os.fdopen(lfd, "w", encoding="utf-8") as fh:
-                        fh.write(str(os.getpid()))
-                    self._held = True
-                    return
-            raise WatchLockHeld(self.path, self._read_pid() or -1)
-        finally:
-            tmp.unlink(missing_ok=True)
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, str(os.getpid()).encode())
+            except BaseException:
+                os.close(fd)
+                raise
+            self._fd = fd
+            return
+        raise OSError(f"cannot lock {self.path}: it is replaced all the time")
+
+    def _is_current(self, fd: int) -> bool:
+        try:
+            return os.path.samestat(os.fstat(fd), os.stat(self.path))
+        except FileNotFoundError:
+            return False
 
     def _read_pid(self) -> int | None:
         try:
@@ -152,14 +175,18 @@ class WatchLock:
             return None
 
     def release(self) -> None:
-        if not self._held:
+        if self._fd is None:
             return
-        self._held = False
-        if self._read_pid() == os.getpid():
-            try:
+        fd, self._fd = self._fd, None
+        ours = self._read_pid() == os.getpid()
+        if sys.platform == "win32":
+            os.close(fd)  # an open file cannot be removed there
+        if ours:
+            # On Windows the next holder may have it open already: then it stays.
+            with contextlib.suppress(FileNotFoundError, PermissionError):
                 self.path.unlink()
-            except FileNotFoundError:
-                pass  # already removed (e.g. by an external cleanup)
+        if sys.platform != "win32":
+            os.close(fd)
 
     def __enter__(self) -> WatchLock:
         self.acquire()
@@ -400,7 +427,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     lock = WatchLock(lock_path_for_db(args.db))
     try:
         lock.acquire()
-    except WatchLockHeld as exc:
+    except (WatchLockHeld, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

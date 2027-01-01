@@ -1015,9 +1015,10 @@ pyimgtag watch --input-dir ~/Pictures --write-exif --backend openai   # any run 
   unchanged across two consecutive polls, so half-copied imports are never
   tagged. Changed files (new size/mtime) are re-processed; unchanged ones
   never hit the model again. A file that errored is not retried until it changes.
-- **One watch per DB** — a PID lockfile next to the progress DB
+- **One watch per DB** — a lock file next to the progress DB
   (`progress.db.watch.lock`). A second `watch` on the same DB exits non-zero
-  naming the holder's PID; locks left by a dead process are reclaimed.
+  naming the holder's PID. The system frees the lock when the process ends, so
+  a file left by a crash or a restart never blocks the next start.
 - **Graceful stop** — Ctrl-C, SIGTERM, or the dashboard **Stop** button let
   the in-flight image finish, commit the DB, and release the lock. The
   dashboard shows a `watching` state with per-cycle counters.

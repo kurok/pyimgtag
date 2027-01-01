@@ -40,11 +40,22 @@ def test_lock_acquire_release_and_contention(tmp_path):
     path = tmp_path / "x.lock"
     with WatchLock(path):
         assert path.read_text() == str(os.getpid())
-        # A *different* live pid (our parent) holds it → refused, pid in the message.
-        path.write_text(str(os.getppid()))
-        with pytest.raises(WatchLockHeld, match=str(os.getppid())):
-            WatchLock(path).acquire()
-        path.write_text(str(os.getpid()))
+        # Held → refused, with the pid in the message, and still held afterwards.
+        for _ in range(2):
+            with pytest.raises(WatchLockHeld, match=str(os.getpid())):
+                WatchLock(path).acquire()
+    assert not path.exists()
+
+
+def test_a_live_pid_holds_the_lock_where_files_cannot_be_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr("pyimgtag.commands.watch._lock_file", lambda _fd: None)
+    path = tmp_path / "x.lock"
+    path.write_text(str(os.getppid()))
+    with pytest.raises(WatchLockHeld, match=str(os.getppid())):
+        WatchLock(path).acquire()
+    path.write_text("not-a-pid")
+    with WatchLock(path):
+        assert path.read_text() == str(os.getpid())
     assert not path.exists()
 
 
@@ -271,16 +282,11 @@ def test_watch_second_instance_exits_with_holder_pid(tmp_path, capsys):
     photos = tmp_path / "photos"
     photos.mkdir()
     db = tmp_path / "p.db"
-    # Simulate a live holder: our parent process (pytest / xdist worker parent).
-    lock_path = lock_path_for_db(db)
-    lock_path.write_text(str(os.getppid()))
-    try:
+    with WatchLock(lock_path_for_db(db)):
         rc = _run_watch(["--input-dir", str(photos), "--db", str(db), "--max-cycles", "1"], None)
-    finally:
-        lock_path.unlink(missing_ok=True)
     assert rc == 1
     err = capsys.readouterr().err
-    assert f"pid {os.getppid()}" in err and "already using this DB" in err
+    assert f"pid {os.getpid()}" in err and "already using this DB" in err
 
 
 def test_watch_dashboard_stop_request_ends_loop(tmp_path):
