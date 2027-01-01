@@ -1134,6 +1134,42 @@ class TestCollectViaOsxphotos:
             assert photos_importer._collect_name_to_uuids(said.append) == found
         assert ("pyimgtag[photos-db]" in "".join(said)) is (not found)
 
+    @pytest.mark.parametrize("library", ["/p/Other.photoslibrary", ""])
+    @pytest.mark.parametrize("installed", [True, False])
+    def test_a_chosen_library_is_never_replaced_by_the_open_one(
+        self, tmp_path, capsys, library, installed
+    ):
+        """AppleScript and photoscript read only the library that Photos has open."""
+        import types
+
+        from pyimgtag.face import photos_importer
+        from pyimgtag.main import main
+        from pyimgtag.progress_db import ProgressDB
+
+        def cannot_open(*paths):
+            assert paths == (library,)
+            raise FileNotFoundError("no such library")
+
+        reader = types.ModuleType("osxphotos")
+        reader.PhotosDB = cannot_open
+        db_path = tmp_path / "t.db"
+        with (
+            patch.dict("sys.modules", {"osxphotos": reader if installed else None}),
+            patch.object(photos_importer, "is_applescript_available", return_value=True),
+            patch.object(photos_importer, "_has_photoscript", return_value=True),
+            patch.object(photos_importer, "_collect_via_bulk_applescript") as applescript,
+            patch.object(photos_importer, "_collect_via_photoscript") as photoscript,
+        ):
+            command = ["faces", "import-photos", "--library", library, "--db", str(db_path)]
+            assert main(command) == 1
+        applescript.assert_not_called()
+        photoscript.assert_not_called()
+        said = capsys.readouterr().err
+        assert f"Error: Could not read the Photos library '{library}'" in said
+        assert ("no such library" if installed else "pyimgtag[photos-db]") in said
+        with ProgressDB(db_path) as db:
+            assert db.get_persons() == []
+
     def test_import_prefers_osxphotos_and_links_face(self, tmp_path):
         """End-to-end: osxphotos is used over AppleScript and its UUID links a
         scanned face onto the named person."""

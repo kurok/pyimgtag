@@ -120,7 +120,8 @@ def import_photos_persons(
             messages go to stderr by default — never silenced, because
             silence-by-default is exactly the bug this guards against.
         library_path: Optional path to a ``.photoslibrary`` for the
-            osxphotos reader. ``None`` auto-detects the system library.
+            osxphotos reader. ``None`` auto-detects the system library. Only
+            that reader can open a given library, so without it the import fails.
 
     Returns:
         Tuple of ``(imported_count, skipped_count)`` where
@@ -130,7 +131,7 @@ def import_photos_persons(
 
     Raises:
         RuntimeError: If neither the AppleScript path nor photoscript is
-            available.
+            available, or *library_path* cannot be read.
     """
     emit = progress if progress is not None else _default_progress
 
@@ -149,10 +150,17 @@ def _collect_name_to_uuids(
     Prefers reading the Photos library DB via osxphotos (exact names, no
     AppleScript), then the bulk AppleScript against the running Photos app,
     then photoscript. Each path emits at least one progress line.
+
+    The last two see only the library that is open in Photos, so they never
+    stand in for *library_path*.
     """
     try:
         return _collect_via_osxphotos(emit, library_path)
     except _OsxphotosUnavailable as exc:
+        if library_path is not None:
+            raise RuntimeError(
+                f"Could not read the Photos library {library_path!r}: {exc}"
+            ) from exc
         logger.info("osxphotos path unavailable (%s); trying AppleScript", exc)
         unread = str(exc)
 
@@ -202,7 +210,8 @@ def _collect_via_osxphotos(
 
     Raises:
         _OsxphotosUnavailable: osxphotos is not installed or the library
-            cannot be opened — the caller then falls back to AppleScript.
+            cannot be opened — the caller then falls back to AppleScript,
+            unless *library_path* was given.
     """
     try:
         import osxphotos
@@ -213,7 +222,7 @@ def _collect_via_osxphotos(
 
     emit("Reading the Apple Photos library database (osxphotos)…")
     try:
-        db = osxphotos.PhotosDB(library_path) if library_path else osxphotos.PhotosDB()
+        db = osxphotos.PhotosDB() if library_path is None else osxphotos.PhotosDB(library_path)
     except Exception as exc:  # noqa: BLE001 — many failure modes; degrade to AppleScript
         raise _OsxphotosUnavailable(f"could not open Photos library: {exc}") from exc
 
