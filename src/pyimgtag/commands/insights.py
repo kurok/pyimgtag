@@ -44,7 +44,11 @@ def cmd_insights(args: argparse.Namespace) -> int:
         text = render_terminal(doc)
 
     if output:
-        Path(output).write_text(text, encoding="utf-8")
+        try:
+            Path(output).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: could not write {output}: {exc.strerror or exc}", file=sys.stderr)
+            return 1
         print(f"Wrote {fmt} report to {output}", file=sys.stderr)
     else:
         sys.stdout.write(text)

@@ -196,18 +196,21 @@ pyimgtag faces import-photos  # reads system default Photos library
 
 **Note:** Apple Photos library access requires Full Disk Access permission for your terminal app — grant it in System Settings > Privacy & Security > Full Disk Access.
 
-#### Face features: model files are downloaded automatically
+#### Face features: where the model files come from
 
 `pip install 'pyimgtag[face]'` is sufficient. The `face_recognition`
-library depends on `face_recognition_models` (dlib `.dat` files) which
-was never published to PyPI. pyimgtag downloads those files automatically
-on first use to `~/.cache/pyimgtag/face_models/` (~130 MB, one-time).
+library depends on the `face_recognition_models` package (dlib `.dat`
+files), which pip installs with it. If that package cannot be imported,
+pyimgtag downloads the files on first use to
+`~/.cache/pyimgtag/face_models/` (~130 MB, one-time) from one pinned commit
+of the package's repository and checks each against a pinned SHA-256.
 
 ```bash
-pip install 'pyimgtag[face]'      # models download on first faces command
+pip install 'pyimgtag[face]'      # the model files come with it
 ```
 
-To use pre-downloaded files (air-gapped installs, shared CI caches):
+To use pre-downloaded files (air-gapped installs, shared CI caches) when
+`face_recognition_models` cannot be imported:
 
 ```bash
 export PYIMGTAG_FACE_MODEL_DIR=/path/to/models
@@ -217,7 +220,10 @@ pyimgtag faces scan ...
 The four required files are the standard dlib model files from
 `ageitgey/face_recognition_models`. If the automatic download fails,
 download them manually and point `PYIMGTAG_FACE_MODEL_DIR` at the
-directory containing the `.dat` files.
+directory containing the `.dat` files. That directory may be read-only:
+face_recognition 1.4 and later reads the files from a package folder, which
+pyimgtag then makes in `~/.cache/pyimgtag/face_package/`, or in a temporary
+directory.
 
 ### Linux Setup
 
@@ -1289,9 +1295,9 @@ accepts `--languages ru-RU,en-US` to steer Vision OCR for non-Latin names, and
 > grant it, take the screenshot yourself (Cmd-Shift-4, then Space, click the
 > Photos window) and pass `--screenshot PATH` — that path needs no permission.
 
-The `[face]` extra is required for all detection/embedding; model files
-are downloaded automatically on first use (see
-[Face features: model files are downloaded automatically](#face-features-model-files-are-downloaded-automatically)). `import-photos` additionally needs `[photos-db]` (`pip install
+The `[face]` extra is required for all detection/embedding, and brings the
+model files with it (see
+[Face features: where the model files come from](#face-features-where-the-model-files-come-from)). `import-photos` additionally needs `[photos-db]` (`pip install
 'pyimgtag[photos-db]'`); `capture-names` additionally needs `[ocr]` (`pip install
 'pyimgtag[ocr]'`, macOS only).
 
@@ -1969,7 +1975,7 @@ a default server cannot see them at all. No tool deletes anything.
 | `PYIMGTAG_NO_WEB` | All commands that start the dashboard | `1` / `true` / `yes` disables the dashboard by default (same as `--no-web`). |
 | `PYIMGTAG_MAP_TILES` | `/map` page | Raster tile URL template (default `https://tile.openstreetmap.org/{z}/{x}/{y}.png`). Point at a LAN/offline tile server to keep browsing private — see [Map tiles and privacy](#map-tiles-and-privacy). |
 | `PYIMGTAG_MAP_TILES_ATTRIBUTION` | `/map` page | Attribution line drawn on the map (default `© OpenStreetMap contributors`). |
-| `PYIMGTAG_FACE_MODEL_DIR` | `pyimgtag faces` | Directory holding pre-downloaded dlib `.dat` files for offline/air-gapped installs (default `~/.cache/pyimgtag/face_models/`). |
+| `PYIMGTAG_FACE_MODEL_DIR` | `pyimgtag faces` | Directory holding pre-downloaded dlib `.dat` files for offline/air-gapped installs, used when `face_recognition_models` cannot be imported (default `~/.cache/pyimgtag/face_models/`). May be read-only. |
 | `PYIMGTAG_SEARCH_MODEL_DIR` | `pyimgtag index` / `search` / `/search` / `mcp` (`search_photos`) | Directory holding the CLIP ONNX files. Point it at pre-downloaded models for an air-gapped install (default `~/.cache/pyimgtag/search_models/`). Overridden by `--model-dir`. |
 | `PYIMGTAG_NO_UPDATE_CHECK` | All `pyimgtag` invocations | Skip the PyPI update check on startup. |
 | `PYIMGTAG_NO_MIGRATION_BACKUP` | Anything that opens the progress DB | `1` skips the `<db>.bak-v<N>` copy written before an existing database is migrated to a newer schema (see [Database upgrades](#database-upgrades)). |

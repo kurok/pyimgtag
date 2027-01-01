@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 #: A gap longer than this ends an event. Six hours splits "morning at the
 #: museum" from "dinner that evening" without splitting a long lunch.
@@ -141,7 +141,8 @@ def _breaks_event(
 ) -> bool:
     """True when *current* starts a new event rather than continuing one."""
     assert previous.taken_at is not None and current.taken_at is not None  # nosec B101
-    if current.taken_at - previous.taken_at > timedelta(hours=gap_hours):
+    # In seconds, not as a timedelta, so that an infinite gap means "never".
+    if (current.taken_at - previous.taken_at).total_seconds() > gap_hours * 3600:
         return True
     # Only a pair that both have coordinates can be said to be far apart. One
     # missing reading is not evidence of travel.

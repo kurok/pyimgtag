@@ -36,10 +36,11 @@ cd pyimgtag
 pip install -e ".[all,dev]"
 ```
 
-Face features (`[face]` or `[all]`) download the required dlib `.dat` model
-files automatically on first use to `~/.cache/pyimgtag/face_models/` (~130 MB).
-For air-gapped installs, set `PYIMGTAG_FACE_MODEL_DIR` to a directory holding
-the `.dat` files.
+Face features (`[face]` or `[all]`) take the dlib `.dat` model files from the
+`face_recognition_models` package, which pip installs with `face_recognition`.
+If that package cannot be imported, pyimgtag downloads the files on first use
+to `~/.cache/pyimgtag/face_models/` (~130 MB). For air-gapped installs, set
+`PYIMGTAG_FACE_MODEL_DIR` to a directory holding the `.dat` files.
 
 ### Available Features
 
@@ -96,7 +97,8 @@ pyimgtag faces capture-names --screenshot ~/Desktop/people.png --languages ru-RU
 `capture-names` detects + embeds the face under each People tile, reads the
 caption beneath it with Apple's Vision OCR, and applies the recognized name to
 the matching cluster. Install with `pip install 'pyimgtag[ocr,face]'` (macOS
-only; face model `.dat` files download automatically on first use).
+only). The face model `.dat` files come with it, and are downloaded on first use
+only if `face_recognition_models` cannot be imported.
 
 **Process exported HEIC photos:**
 
@@ -345,7 +347,7 @@ pyimgtag run --input-dir "C:\Users\YourName\Pictures" --output-json results.json
 | `[heic]` | pillow-heif | HEIC support on Linux/Windows |
 | `[photos]` | photoscript | Faster in-process Apple Photos access (macOS) |
 | `[photos-db]` | osxphotos | `faces import-photos` reads names from the Photos library DB (macOS) |
-| `[face]` | face-recognition, scikit-learn | Face detection / clustering (models auto-download to `~/.cache/pyimgtag/face_models/`) |
+| `[face]` | face-recognition, scikit-learn | Face detection / clustering (models come with `face_recognition_models`; downloaded to `~/.cache/pyimgtag/face_models/` if it cannot be imported) |
 | `[ocr]` | pyobjc-framework-Vision, pyobjc-framework-Quartz | `faces capture-names` screen OCR (macOS only) |
 | `[review]` | fastapi, uvicorn, pydantic, jinja2 | Local web review / dashboard UIs |
 | `[dedup]` | send2trash | OS-trash support for `dedup resolve --delete --yes` |
@@ -360,6 +362,7 @@ pyimgtag run --input-dir "C:\Users\YourName\Pictures" --output-json results.json
 | `[screenshot]` | playwright, Pillow | Local webapp screenshot smoke suite |
 | `[e2e]` | playwright, pytest-playwright, requests | End-to-end Playwright smoke suite |
 
-> **Offline / air-gapped face models:** `pyimgtag` downloads the four dlib
-> `.dat` model files automatically on first use to `~/.cache/pyimgtag/face_models/`.
-> To use pre-downloaded files offline, set `PYIMGTAG_FACE_MODEL_DIR=/path/to/models`.
+> **Offline / air-gapped face models:** when `face_recognition_models` cannot be
+> imported, `pyimgtag` downloads the four dlib `.dat` model files on first use to
+> `~/.cache/pyimgtag/face_models/`. To use pre-downloaded files offline, set
+> `PYIMGTAG_FACE_MODEL_DIR=/path/to/models`.

@@ -342,6 +342,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_no_clusters_prints_message(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0
@@ -350,6 +351,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_with_clusters_reports_counts(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {1: [10, 11], 2: [12]}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0
@@ -1175,6 +1177,7 @@ class TestHandleFacesMatchReferences:
         self, _mock_load, mock_match, _mock_check, tmp_path
     ):
         """`--threshold 0` (strictest) must not be silently replaced by 0.5."""
+        ProgressDB(tmp_path / "faces.db").close()  # a named database has to exist
         args = _make_args(
             faces_action="match-references",
             reference_dir=str(tmp_path),

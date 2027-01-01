@@ -116,12 +116,14 @@ def cmd_query(args: argparse.Namespace) -> int:
     if tags_any is not None:
         print(f"Matching tags: {', '.join(tags_any)}", file=sys.stderr)
 
+    fmt = args.format
     if not results:
+        if fmt == "json":
+            print("[]")  # an empty answer is still a JSON document
         print("No images matched the given filters.", file=sys.stderr)
         suggest_places(args)
         return 0
 
-    fmt = args.format
     if fmt == "paths":
         for r in results:
             print(r["file_path"])
