@@ -17,7 +17,12 @@ from pathlib import Path
 
 import pytest
 
-from pyimgtag.db.progress_db import NO_MIGRATION_BACKUP_ENV, SCHEMA_VERSION, ProgressDB
+from pyimgtag.db.progress_db import (
+    NO_MIGRATION_BACKUP_ENV,
+    SCHEMA_VERSION,
+    MigrationBackupError,
+    ProgressDB,
+)
 from tests.e2e_support import child_env, run_cli
 from tests.workflows.library_seed import time_limit
 
@@ -135,4 +140,29 @@ def test_a_killed_upgrade_keeps_the_old_data_and_its_backup(tmp_path, monkeypatc
     for name in ("progress.db-wal", "progress.db-shm"):
         (tmp_path / name).unlink(missing_ok=True)
     shutil.copyfile(backup, database)
+    assert _read(database) == old
+
+
+def test_a_backup_that_runs_out_of_disk_leaves_no_file(tmp_path, monkeypatch):
+    """On a full disk SQLite keeps the journal of the copy. Stood in for here:
+    ``reliability.py upgrade`` fills a real disk.
+    """
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    old = _read(database)
+    connect = sqlite3.connect
+
+    def full(path, *args, **kwargs):
+        if ".bak-tmp-" in str(path):
+            Path(f"{path}-journal").write_bytes(b"journal")
+            raise sqlite3.OperationalError("database or disk is full")
+        return connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", full)
+        with pytest.raises(MigrationBackupError, match="disk is full"):
+            ProgressDB(database)
+
+    assert [path.name for path in tmp_path.iterdir() if ".bak" in path.name] == []
     assert _read(database) == old

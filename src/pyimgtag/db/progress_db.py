@@ -751,8 +751,10 @@ class ProgressDB:
             os.replace(partial, target)
         except (OSError, sqlite3.Error) as exc:
             if partial is not None:
-                with contextlib.suppress(OSError):
-                    partial.unlink(missing_ok=True)
+                # On a full disk SQLite leaves the journal of the copy behind.
+                for left in (partial, Path(f"{partial}-journal")):
+                    with contextlib.suppress(OSError):
+                        left.unlink(missing_ok=True)
             raise MigrationBackupError(self._path, exc) from exc
         backup_name = re.compile(re.escape(name) + r"\.bak-v\d+")
         for old in self._path.parent.iterdir():
