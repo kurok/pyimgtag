@@ -109,6 +109,25 @@ def _xmp_keyword_args(
     return args
 
 
+def _write(args: list[str]) -> str | None:
+    """Run exiftool on *args*. Returns None on success, or the error message."""
+    try:
+        proc = _run_exiftool(args, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "exiftool timed out after 30 seconds"
+    except OSError as exc:
+        return f"Failed to launch exiftool: {exc}"
+
+    if proc.returncode != 0:
+        stderr = proc.stderr.strip()
+        return (
+            f"exiftool error (exit {proc.returncode}): {stderr}"
+            if stderr
+            else f"exiftool failed with exit code {proc.returncode}"
+        )
+    return None
+
+
 def write_exif_description(
     file_path: str,
     description: str | None = None,
@@ -209,22 +228,7 @@ def write_exif_description(
 
     args.append(file_path)
 
-    try:
-        proc = _run_exiftool(args, timeout=30)
-    except subprocess.TimeoutExpired:
-        return "exiftool timed out after 30 seconds"
-    except OSError as exc:
-        return f"Failed to launch exiftool: {exc}"
-
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        return (
-            f"exiftool error (exit {proc.returncode}): {stderr}"
-            if stderr
-            else f"exiftool failed with exit code {proc.returncode}"
-        )
-
-    return None
+    return _write(args)
 
 
 def write_xmp_sidecar(
@@ -266,6 +270,18 @@ def write_xmp_sidecar(
         return "exiftool is not available on this system"
 
     sidecar_path = Path(file_path).with_suffix(".xmp")
+    copied = False
+    if not sidecar_path.exists():
+        if not Path(file_path).is_file():
+            return f"File not found: {file_path}"
+        # Copy the source's metadata in a pass of its own. In one pass with the
+        # new values exiftool copies last, and a caption, rating or keyword list
+        # in the source silently wins. "-XMP:all" comes after "-all" because an
+        # EXIF date would otherwise replace the XMP one and its time zone. The
+        # pass fails when there is nothing to copy.
+        source = ["-tagsfromfile", "@", "-all", "-XMP:all"]
+        _write(["exiftool", *source, "-o", str(sidecar_path), file_path])
+        copied = sidecar_path.exists()
 
     args = ["exiftool"]
 
@@ -278,27 +294,15 @@ def write_xmp_sidecar(
         args.append(f"-XMP:Rating={rating}")
 
     if sidecar_path.exists():
-        # Update existing sidecar in-place
         args += ["-overwrite_original", str(sidecar_path)]
     else:
-        # Create new sidecar from source file (preserves other source metadata)
         args += ["-o", str(sidecar_path), file_path]
 
-    try:
-        proc = _run_exiftool(args, timeout=30)
-    except subprocess.TimeoutExpired:
-        return "exiftool timed out after 30 seconds"
-    except OSError as exc:
-        return f"Failed to launch exiftool: {exc}"
-
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        return (
-            f"exiftool error (exit {proc.returncode}): {stderr}"
-            if stderr
-            else f"exiftool failed with exit code {proc.returncode}"
-        )
-    return None
+    error = _write(args)
+    if error and copied:
+        # A sidecar without the new values would look like a finished one.
+        sidecar_path.unlink(missing_ok=True)
+    return error
 
 
 def read_existing_metadata(file_path: str) -> dict[str, object]:

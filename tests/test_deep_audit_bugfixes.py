@@ -51,7 +51,7 @@ def test_exiftool_argfile_spills_merge_newlines_and_escapes_hash_paths():
     assert "./#hash.jpg" in lines
 
 
-def test_faces_apply_merges_xmp_sidecar_instead_of_wiping():
+def test_faces_apply_merges_xmp_sidecar_instead_of_wiping(tmp_path):
     args = argparse.Namespace(sidecar_only=True, hierarchical_keywords=True)
     with patch("pyimgtag.exif_writer.write_xmp_sidecar", return_value=None) as mock_sidecar:
         err = _write_person_keywords("/photos/IMG_0001.CR3", ["person:Alice"], args)
@@ -59,6 +59,8 @@ def test_faces_apply_merges_xmp_sidecar_instead_of_wiping():
     assert mock_sidecar.call_args.kwargs["merge"] is True
 
     # Verify write_xmp_sidecar(merge=True) emits -= and += rather than clearing Subject=
+    raw = tmp_path / "a.cr3"
+    raw.touch()
     captured: list[list[str]] = []
     with (
         patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True),
@@ -69,11 +71,11 @@ def test_faces_apply_merges_xmp_sidecar_instead_of_wiping():
             ),
         ),
     ):
-        err = write_xmp_sidecar("/photos/a.cr3", keywords=["person:Alice"], merge=True)
+        err = write_xmp_sidecar(str(raw), keywords=["person:Alice"], merge=True)
     assert err is None
-    assert "-XMP:Subject=" not in captured[0]
-    assert "-XMP:Subject-=person:Alice" in captured[0]
-    assert "-XMP:Subject+=person:Alice" in captured[0]
+    assert "-XMP:Subject=" not in captured[-1]
+    assert "-XMP:Subject-=person:Alice" in captured[-1]
+    assert "-XMP:Subject+=person:Alice" in captured[-1]
 
 
 def test_events_apply_keywords_routes_raw_to_sidecar_and_skips_photos_library(tmp_path):

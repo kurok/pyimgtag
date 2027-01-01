@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
 - **Capture dates stay exact** (#537): a metadata write no longer cuts the time zone and the fractions of a second off XMP dates, and adds no date fields of its own.
 - **Long IPTC keywords** (#537) are cut to the 64 bytes of the format between two letters. A repeated merge adds no more copies of them.
+- **New XMP sidecars** (#537) get the new caption, rating and keywords when the photo already has its own, and keep its exact XMP dates. A missing photo is an error and leaves no sidecar.
 
 ## [0.30.1] - 2026-12-26
 

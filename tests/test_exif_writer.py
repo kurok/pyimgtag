@@ -291,10 +291,12 @@ class TestWriteExifDescriptionFormats:
 
 
 class TestWriteXmpSidecar:
-    def _patch_run(self, *side_effects):
+    def _patch_run(self, *side_effects, new=True):
+        """Patch exiftool. A *new* sidecar starts with a pass that copies the source."""
+        copy_pass = [_make_completed_process(1, stderr="Nothing to write")] if new else []
         return patch(
             "pyimgtag.exif_writer._run_exiftool",
-            side_effect=list(side_effects),
+            side_effect=[*copy_pass, *side_effects],
         )
 
     def test_nothing_to_write_returns_none(self):
@@ -315,7 +317,7 @@ class TestWriteXmpSidecar:
             with self._patch_run(_make_completed_process(0)) as mock_run:
                 result = write_xmp_sidecar(str(src), description="desc", keywords=["k1"])
                 assert result is None
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 assert "-XMP:Description=desc" in cmd
                 assert "-XMP:Subject=k1" in cmd
                 # Should use -o output source pattern (not -overwrite_original)
@@ -328,10 +330,10 @@ class TestWriteXmpSidecar:
         sidecar = tmp_path / "photo.xmp"
         sidecar.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(_make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0), new=False) as mock_run:
                 result = write_xmp_sidecar(str(src), description="desc")
                 assert result is None
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 assert "-overwrite_original" in cmd
                 assert str(sidecar) in cmd
                 assert str(src) not in cmd  # source not passed when updating sidecar
@@ -368,10 +370,33 @@ class TestWriteXmpSidecar:
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_xmp_sidecar(str(src), keywords=["kw"])
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 clear_idx = cmd.index("-XMP:Subject=")
                 set_idx = cmd.index("-XMP:Subject=kw")
                 assert clear_idx < set_idx
+
+    def test_a_failed_update_leaves_no_half_finished_sidecar(self, tmp_path):
+        src = tmp_path / "photo.jpg"
+        src.touch()
+        sidecar = tmp_path / "photo.xmp"
+
+        def run(args, timeout):
+            if "-o" in args:
+                sidecar.write_text("<xmp/>")
+                return _make_completed_process(0)
+            return _make_completed_process(1, stderr="disk full")
+
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with patch("pyimgtag.exif_writer._run_exiftool", side_effect=run):
+                error = write_xmp_sidecar(str(src), description="desc")
+        assert error is not None and "disk full" in error
+        assert not sidecar.exists()
+
+    def test_a_missing_photo_gets_no_sidecar(self, tmp_path):
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            error = write_xmp_sidecar(str(tmp_path / "gone.nef"), keywords=["k"])
+        assert error is not None and "not found" in error
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestReadExistingMetadata:
@@ -486,7 +511,7 @@ class TestWriteXmpSidecarErrors:
         src = tmp_path / "photo.jpg"
         src.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(OSError("No such file")):
+            with self._patch_run(*2 * [OSError("No such file")]):
                 result = write_xmp_sidecar(str(src), description="desc")
         assert result is not None
         assert "Failed to launch exiftool" in result
@@ -497,7 +522,7 @@ class TestWriteXmpSidecarErrors:
         src = tmp_path / "photo.jpg"
         src.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(_make_completed_process(2, stderr="")):
+            with self._patch_run(*2 * [_make_completed_process(2, stderr="")]):
                 result = write_xmp_sidecar(str(src), description="desc")
         assert result is not None
         assert "2" in result
