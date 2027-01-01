@@ -275,7 +275,7 @@ def test_undo_does_not_claim_to_bring_copies_back_from_the_trash(
     _trash(dups, *_OTHERS)
     page.goto(dups_web + "/dedup")
     _show_resolved_and_undo(page)
-    expect(_banner(page)).to_contain_text("dup-medium.jpg, dup-small.jpg: in the Trash")
+    expect(_banner(page)).to_contain_text("dup-medium.jpg, dup-small.jpg were sent to the Trash")
     expect(_banner(page)).not_to_contain_text("Restored")
     expect(_banner(page)).to_have_class(re.compile(r"\berr\b"))
 

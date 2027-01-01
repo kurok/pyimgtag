@@ -278,8 +278,8 @@ function showUndo(id, res) {
   }
   const trashed = res.trashed || [];
   if (trashed.length) {
-    problems.push(trashed.join(', ') + ': in the Trash, which pyimgtag cannot undo; ' +
-                  'restore from there by hand');
+    problems.push(trashed.join(', ') + (trashed.length === 1 ? ' was' : ' were') +
+                  ' sent to the Trash and must be restored from there by hand');
   }
   const restored = res.restored || 0;
   if (problems.length) {
