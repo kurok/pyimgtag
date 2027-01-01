@@ -124,8 +124,14 @@ def test_the_poles_and_the_date_line_are_on_the_map_and_the_rest_is_counted(
     # Leaflet ignores a click while the zoom of the one before is drawn, so the
     # clicks are not counted. force: the last one may meet a disabled button.
     with page.expect_response(lambda r: "/map/api/clusters?zoom=0&" in r.url):
-        while "leaflet-disabled" not in (zoom_out.get_attribute("class") or ""):
+
+        def all_the_way_out() -> bool:
+            if "leaflet-disabled" in (zoom_out.get_attribute("class") or ""):
+                return True
             zoom_out.click(force=True)
+            return False
+
+        S.wait_until(all_the_way_out, "the smallest zoom")
     # The markers of the zoom before stay until that answer is drawn.
     page.wait_for_function(_ALL_INSIDE)
     expect(page.locator("#meta")).to_contain_text("6 photos in view")
