@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import plistlib
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from pyimgtag import service_units as su
+
+# Windows PowerShell 5.1 and PowerShell 7 pass arguments differently: check both.
+_SHELLS = [name for name in ("powershell", "pwsh") if shutil.which(name)]
 
 ARGV = ["watch", "--input-dir", "/Pics/my photos", "--interval", "60", "--install-service"]
 
@@ -138,7 +144,7 @@ def test_install_windows_prints_recipe_only(tmp_path, capsys):
         su.install_service(ARGV, platform="Windows", home=tmp_path, runner=runner, python="py") == 0
     )
     err = capsys.readouterr().err
-    assert "schtasks /Create" in err and "pyimgtag watch" in err
+    assert "schtasks --% /Create" in err and "pyimgtag watch" in err
     assert runner.calls == []
     assert not list(tmp_path.iterdir())
 
@@ -327,3 +333,52 @@ def test_watch_install_service_exits_non_zero_on_failure(tmp_path, monkeypatch, 
     rc = main(["watch", "--input-dir", str(tmp_path), "--install-service"])
     assert rc == 1
     assert _SYSTEMD_ERR in capsys.readouterr().err
+
+
+def _recipe_line(argv: list[str]) -> str:
+    return next(line.strip() for line in su._windows_recipe(argv).splitlines() if "/Create" in line)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not _SHELLS,
+    reason="only Windows hands the line after --% on as written",
+)
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_the_windows_recipe_reaches_schtasks_whole_from_powershell(shell, tmp_path):
+    """The recipe says PowerShell, where a backslash does not escape a quote."""
+    echo = tmp_path / "echo.py"
+    echo.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    argv = ["C:\\Program Files\\py.exe", "-m", "pyimgtag", "watch", "--input-dir", "C:\\My Photos"]
+    line = _recipe_line(argv).replace("schtasks", f"& '{sys.executable}' '{echo}'", 1)
+    script = tmp_path / "recipe.ps1"
+    script.write_text(line + "\n", encoding="utf-8-sig")
+
+    done = subprocess.run(
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    received = json.loads(done.stdout)
+    assert received[received.index("/TR") + 1] == subprocess.list2cmdline([*argv, "--no-web"])
+    assert received[received.index("/TN") + 1] == "pyimgtag watch"
+
+
+def test_the_windows_recipe_stops_powershell_from_reading_the_quotes():
+    line = _recipe_line(["py", "-m", "pyimgtag", "watch", "--input-dir", "C:\\My Photos"])
+    assert line.startswith("schtasks --% /Create ")
+    assert line.endswith(r'''/TR "py -m pyimgtag watch --input-dir \"C:\My Photos\" --no-web"''')
+
+
+def test_the_windows_task_starts_no_dashboard_unless_asked_for():
+    assert "--no-web" in _recipe_line(su.service_argv(["watch"], python="py"))
+    assert "--no-web" not in _recipe_line(su.service_argv(["watch", "--web"], python="py"))
+
+
+def test_the_windows_recipe_says_when_the_command_is_too_long_for_schtasks():
+    short = su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
+    long = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "x" * 261])
+    assert "261" not in short and "261" in long

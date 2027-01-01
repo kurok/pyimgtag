@@ -179,15 +179,32 @@ WantedBy=default.target
 """
 
 
+#: The longest command that ``schtasks /TR`` takes.
+_SCHTASKS_LIMIT = 261
+
+
 def _windows_recipe(argv: Sequence[str]) -> str:
-    cmd = subprocess.list2cmdline(list(argv)).replace('"', '\\"')
-    return (
+    # A task that starts at logon must not open a dashboard, as on the other systems.
+    if not {"--web", "--no-web"} & set(argv):
+        argv = [*argv, "--no-web"]
+    command = subprocess.list2cmdline(list(argv))
+    # PowerShell does not take \" as a quote inside a string. After "--%" it
+    # hands the rest of the line to schtasks as written.
+    text = (
         "Windows: service automation is not implemented. Create a scheduled task that\n"
-        "starts at logon and keeps running, e.g. from an elevated PowerShell:\n\n"
-        f'  schtasks /Create /TN "pyimgtag watch" /SC ONLOGON /RL LIMITED /TR "{cmd}"\n\n'
+        "starts at logon and keeps running, e.g. from an elevated PowerShell\n"
+        '(in cmd.exe leave out "--%"):\n\n'
+        '  schtasks --% /Create /TN "pyimgtag watch" /SC ONLOGON /RL LIMITED /TR '
+        f"{subprocess.list2cmdline([command])}\n\n"
         "Remove it with:\n\n"
         '  schtasks /Delete /TN "pyimgtag watch" /F\n'
     )
+    if len(command) > _SCHTASKS_LIMIT:
+        text += (
+            f"\nschtasks takes at most {_SCHTASKS_LIMIT} characters after /TR, and this command has "
+            f"{len(command)}. Put it in a .cmd file and give that file to /TR.\n"
+        )
+    return text
 
 
 def install_service(
