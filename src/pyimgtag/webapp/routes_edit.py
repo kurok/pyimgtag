@@ -127,7 +127,7 @@ def _snapshot(job: _Job) -> dict[str, Any]:
 
 def _marked_rows(db: ProgressDB) -> tuple[list[dict], list[dict]]:
     """Return the rows marked ``delete``: those Photos is asked about, and the rest."""
-    from pyimgtag.applescript_writer import photos_library_id
+    from pyimgtag.applescript_writer import library_original
 
     rows = db.get_images(
         limit=10_000_000,  # effectively "all"
@@ -137,7 +137,7 @@ def _marked_rows(db: ProgressDB) -> tuple[list[dict], list[dict]]:
     targets: list[dict] = []
     left_out: list[dict] = []
     for row in rows:
-        (targets if photos_library_id(row["file_path"]) else left_out).append(row)
+        (targets if library_original(row["file_path"]) else left_out).append(row)
     return targets, left_out
 
 

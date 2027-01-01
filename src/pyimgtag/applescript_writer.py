@@ -17,7 +17,7 @@ import subprocess  # nosec B404
 import sys
 import time
 from functools import lru_cache
-from pathlib import PurePosixPath
+from pathlib import PurePath, PurePosixPath
 
 from pyimgtag import child_process
 
@@ -60,13 +60,13 @@ def _use_photoscript() -> bool:
 # Non-matching stems go straight to the O(n) filename scan, avoiding a slow
 # AppleScript timeout that occurs when media item id is called with an unknown id.
 _UUID_RE = re.compile(
-    r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 )
 
 
 def _looks_like_uuid(stem: str) -> bool:
     """Return True if *stem* matches the 8-4-4-4-12 hex UUID format used by Photos."""
-    return bool(_UUID_RE.match(stem))
+    return bool(_UUID_RE.fullmatch(stem))
 
 
 def is_applescript_available() -> bool:
@@ -95,17 +95,21 @@ def _escape_applescript_string(value: str) -> str:
     return value
 
 
-def photos_library_id(file_path: str) -> str | None:
-    """Return the Photos id of *file_path*, or None when the path does not give one.
+def library_original(file_path: str) -> tuple[str, str] | None:
+    """Return the library and the Photos id of *file_path*, or None.
 
-    Only an original in a ``.photoslibrary`` package has its id as file name. The
-    name of every other file says nothing certain: Photos can have a different
+    Only a file below ``<name>.photoslibrary/originals`` has its id as file name.
+    The name of every other file says nothing certain: Photos can have a different
     picture of the same name.
     """
-    path = PurePosixPath(file_path)
-    in_library = any(part.lower().endswith(".photoslibrary") for part in path.parts[:-1])
-    if in_library and ".." not in path.parts and _looks_like_uuid(path.stem):
-        return path.stem
+    path = PurePath(file_path)
+    parts = path.parts
+    if ".." in parts or not _looks_like_uuid(path.stem):
+        return None
+    for index, part in enumerate(parts[:-2]):
+        below = parts[index + 1].lower()
+        if part.lower().endswith(".photoslibrary") and below == "originals":
+            return str(PurePath(*parts[: index + 1])), path.stem
     return None
 
 
@@ -320,10 +324,11 @@ def categorise_error(err: str) -> str:
         return "photos_timeout"
     # System Events accessibility-denied must be checked BEFORE the generic
     # ``applescript``/``osascript`` mention because that stderr always begins
-    # with ``AppleScript error …``. Markers: AppleEvent codes ``(-1719)`` /
-    # ``(-25204)``, "assistive access" (System Events' own wording), or any
-    # explicit mention of accessibility.
-    if "(-1719)" in err or "(-25204)" in err or "assistive access" in low or "accessibility" in low:
+    # with ``AppleScript error …``. Markers: the codes below, "assistive
+    # access" (System Events' own wording), or any explicit mention of
+    # accessibility.
+    codes = ("(-1719)", "(-25204)", "(-25211)")
+    if any(code in err for code in codes) or "assistive access" in low or "accessibility" in low:
         return "accessibility_denied"
     if "osascript" in low or "applescript" in low:
         return "photos_unavailable"
@@ -783,22 +788,109 @@ def fetch_photos_membership(
     return _parse_membership_output(out), None
 
 
+# AppleScript handlers of the delete script. System Events talks to the process
+# of Photos here, whatever app is in front.
+_DELETE_HANDLERS = """\
+on isThere(itemId)
+    tell application "Photos" to return exists media item id itemId
+end isThere
+
+-- Photos 12 (macOS 27) names the selected item in a form that it cannot read
+-- itself. Its error message still holds the id.
+on isSelected(itemId)
+    tell application "Photos"
+        set chosen to get selection
+        if (count of chosen) is not 1 then return false
+        try
+            set found to id of item 1 of chosen
+        on error message
+            set found to message
+        end try
+    end tell
+    return found contains itemId
+end isSelected
+
+-- Image > Delete Photo, found by its shortcut: the Delete key (51) with Command
+-- only (0). Its name depends on the language.
+on deleteMenuItem()
+    tell application "System Events" to tell process "Photos"
+        repeat with m in menu bar items of menu bar 1
+            try
+                tell menu 1 of m
+                    set itemKeys to value of attribute "AXMenuItemCmdVirtualKey" of menu items
+                    set itemModifiers to value of attribute "AXMenuItemCmdModifiers" of menu items
+                end tell
+                repeat with n from 1 to count of itemKeys
+                    if item n of itemKeys is 51 and item n of itemModifiers is 0 then
+                        return menu item n of menu 1 of m
+                    end if
+                end repeat
+            end try
+        end repeat
+    end tell
+    error "Not deleted: Photos has no menu item to delete a photo"
+end deleteMenuItem
+
+-- The Info panel is a window of its own, in front of the main one.
+on obstacle()
+    tell application "System Events" to tell process "Photos"
+        repeat with w in windows
+            if (count of sheets of w) > 0 then return "Photos shows a dialog"
+            if subrole of w is in {"AXDialog", "AXSystemDialog"} then return "Photos shows a dialog"
+            try
+                if value of attribute "AXModal" of w then return "Photos shows a dialog"
+            end try
+        end repeat
+        set focusRole to ""
+        try
+            set focusRole to role of (value of attribute "AXFocusedUIElement")
+        end try
+        if focusRole is in {"AXTextField", "AXTextArea", "AXComboBox"} then
+            return "the cursor is in a text field of Photos"
+        end if
+    end tell
+    return ""
+end obstacle
+
+-- Photos may ask first, and it explains Recently Deleted after the first delete.
+-- The question is about the selected photo. Returns false when that is another
+-- one now; the question is then answered with Cancel.
+on answerSheet(itemId)
+    try
+        tell application "System Events" to tell process "Photos"
+            repeat with w in windows
+                if (count of sheets of w) > 0 then
+                    set theSheet to sheet 1 of w
+                    if (count of buttons of theSheet) is 1 or my isSelected(itemId) then
+                        click (value of attribute "AXDefaultButton" of theSheet)
+                    else if my isThere(itemId) then
+                        click (value of attribute "AXCancelButton" of theSheet)
+                        return false
+                    end if
+                    return true
+                end if
+            end repeat
+        end tell
+    end try
+    return true
+end answerSheet
+"""
+
+
 def _build_delete_applescript(photo_id: str) -> str:
     """Build AppleScript that deletes the media item with that id from Photos.
 
-    Apple Photos.app's ``delete`` AppleScript verb is declared in the
-    dictionary but has been broken since Catalina — it consistently
-    returns ``-10000 AppleEvent handler failed``. The reliable
-    workaround is UI scripting: spotlight the item, then send
-    ``Cmd+Delete`` via System Events so the Photos UI itself performs
-    the deletion. The item then routes through Photos' standard flow
-    into the *Recently Deleted* album (30-day undo).
+    The ``delete`` verb of Photos is in its dictionary but fails since Catalina
+    (``-10000 AppleEvent handler failed``). So the script selects the photo and
+    presses Photos' own menu item *Delete Photo* through Accessibility. The
+    photo goes to the *Recently Deleted* album, with its 30 days.
 
-    A keystroke reports nothing, so the script looks before and after it.
-    It is sent only while Photos is the front app and has just this item
-    selected: otherwise it would delete another photo, or a file in Finder.
-    The script succeeds only when Photos no longer has the item. Every other
-    end is an error that starts with ``Not deleted:``.
+    A shortcut would go to whatever app is in front; the menu item belongs to
+    Photos, which disables it while another app is in front or a dialog is open.
+    The press reports nothing, so the script looks before and after it: just
+    this photo must be selected, no dialog open and no text field in use, and
+    afterwards Photos must not have the photo any more. Every other end is an
+    error that starts with ``Not deleted:``.
 
     The terminal/IDE running pyimgtag needs Accessibility permission
     (System Settings → Privacy & Security → Accessibility).
@@ -807,15 +899,7 @@ def _build_delete_applescript(photo_id: str) -> str:
     lookup = _id_lookup_block(photo_id, f'            error "Photo not found: {photo_id}"\n')
 
     return (
-        # The Info panel is a window of its own, in front of the main one.
-        "on hasDialog()\n"
-        + '    tell application "System Events" to tell process "Photos"\n'
-        + "        repeat with w in windows\n"
-        + "            if exists sheet 1 of w then return true\n"
-        + "        end repeat\n"
-        + "    end tell\n"
-        + "    return false\n"
-        + "end hasDialog\n"
+        _DELETE_HANDLERS
         + 'tell application "Photos"\n'
         + "    activate\n"
         # The lookup hides its errors. Without this, a refused permission would
@@ -824,52 +908,36 @@ def _build_delete_applescript(photo_id: str) -> str:
         + lookup
         + "    set itemId to id of theItem\n"
         + "    spotlight theItem\n"
-        + "    set chosen to false\n"
-        + "    repeat 20 times\n"
-        + "        delay 0.25\n"
-        + "        if (count of (get selection)) is 1 then\n"
-        # Photos 12 (macOS 27) names the selected item in a form that it
-        # cannot read itself. Its error message still holds the id.
-        + "            try\n"
-        + "                set found to id of item 1 of (get selection)\n"
-        + "            on error message\n"
-        + "                set found to message\n"
-        + "            end try\n"
-        + "            if found contains itemId then\n"
-        + "                set chosen to true\n"
-        + "                exit repeat\n"
-        + "            end if\n"
-        + "        end if\n"
-        + "    end repeat\n"
-        + '    if not chosen then error "Not deleted: Photos did not select the photo"\n'
         + "end tell\n"
+        + "set chosen to false\n"
+        + "repeat 20 times\n"
+        + "    delay 0.25\n"
+        + "    set chosen to my isSelected(itemId)\n"
+        + "    if chosen then exit repeat\n"
+        + "end repeat\n"
+        + 'if not chosen then error "Not deleted: Photos did not select the photo"\n'
+        + "set menuItem to my deleteMenuItem()\n"
+        + "set reason to my obstacle()\n"
+        + 'if reason is not "" then error "Not deleted: " & reason\n'
+        + 'tell application "System Events" to set inFront to frontmost of process "Photos"\n'
+        + 'if not inFront then error "Not deleted: Photos is not the front app"\n'
+        + "if not (my isThere(itemId) and my isSelected(itemId)) then\n"
+        + '    error "Not deleted: the selection in Photos changed"\n'
+        + "end if\n"
         + 'tell application "System Events"\n'
-        + '    tell process "Photos"\n'
-        + '        if not frontmost then error "Not deleted: Photos is not the front app"\n'
-        # Return would answer a dialog that was open before.
-        + "        if my hasDialog() then\n"
-        + '            error "Not deleted: Photos shows a dialog"\n'
-        + "        end if\n"
-        # 51 is the Delete key. A typed ASCII 127 is ignored by macOS 27.
-        + "        key code 51 using command down\n"
-        + "    end tell\n"
+        + "    if not (enabled of menuItem) then\n"
+        + '        error "Not deleted: Photos cannot delete the photo now"\n'
+        + "    end if\n"
+        + "    click menuItem\n"
         + "end tell\n"
         + "set gone to false\n"
         + "repeat 20 times\n"
         + "    delay 0.25\n"
-        # Photos may ask first, or explain Recently Deleted after the first
-        # delete. Return (36) presses the default button; without a question it
-        # would open the photo editor.
-        + '    tell application "System Events"\n'
-        + '        tell process "Photos"\n'
-        + "            try\n"
-        + "                if frontmost and my hasDialog() then key code 36\n"
-        + "            end try\n"
-        + "        end tell\n"
-        + "    end tell\n"
-        # One more round after the item is gone, for a late explanation.
+        + "    if not (my answerSheet(itemId)) then error"
+        + ' "Not deleted: the selection in Photos changed"\n'
+        # One more round after the photo is gone, for a late explanation.
         + "    if gone then return\n"
-        + '    tell application "Photos" to set gone to not (exists media item id itemId)\n'
+        + "    set gone to not (my isThere(itemId))\n"
         + "end repeat\n"
         + 'if not gone then error "Not deleted: Photos still has the photo"'
     )
@@ -887,7 +955,8 @@ def delete_from_photos(file_path: str) -> str | None:
     must have the id of the file.
 
     Args:
-        file_path: Full path of an original in a ``.photoslibrary`` package.
+        file_path: Full path of a file below ``originals`` in a
+            ``.photoslibrary`` package.
 
     Returns:
         ``None`` on success, or an error message string on failure
@@ -895,15 +964,15 @@ def delete_from_photos(file_path: str) -> str | None:
         unavailable, photo not found, still there afterwards, or any
         AppleScript error).
     """
-    photo_id = photos_library_id(file_path)
-    if photo_id is None:
+    original = library_original(file_path)
+    if original is None:
         return PhotosError(f"Not in a Photos library: {file_path}")
     if not _IS_MACOS:
         return PhotosError("Apple Photos delete is only available on macOS")
     if not is_applescript_available():
         return PhotosError("osascript is not available on this system")
 
-    script = _build_delete_applescript(photo_id)
+    script = _build_delete_applescript(original[1])
     # The script itself waits up to 10 s. The rest is for a slow Photos.app
     # launch (cold start, big library), so that it is no spurious timeout.
     _out, err = _run_osascript(

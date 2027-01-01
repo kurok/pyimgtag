@@ -6,7 +6,7 @@ import importlib
 import os
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -48,6 +48,7 @@ class TestLooksLikeUuid:
 
     def test_empty_string_is_not_uuid(self):
         assert _looks_like_uuid("") is False
+        assert _looks_like_uuid(f"{_UUID_STEM}\n") is False
 
     def test_uuid_with_spaces_is_not_uuid(self):
         assert _looks_like_uuid("A1B2C3D4 E5F6 7890 ABCD EF1234567890") is False
@@ -1025,93 +1026,95 @@ class TestBuildDeleteApplescript:
         assert f'error "Photo not found: {_UUID_STEM}"' in script
         assert "filename" not in script
         # Each lookup hides its error, also the one of a refused permission.
-        assert script.index("count of media items") < script.index("media item id")
+        assert script.index("count of media items") < script.index("set theItem to media item id")
 
-    def test_script_invokes_delete_on_photos(self):
-        """The script must use the UI-scripting path: spotlight in Photos
-        then send Cmd+Delete via System Events.
+    def test_it_presses_the_menu_item_of_photos_and_no_key(self):
+        """A key goes to whatever app is in front: in Finder it would trash a file.
 
-        Photos.app's native ``delete`` AppleScript verb has been broken
-        since Catalina (returns ``-10000 AppleEvent handler failed``);
-        the working approach is selecting the item and sending the UI
-        keyboard shortcut. The script must NOT use the bare
-        ``delete theItem`` form, must spotlight the item first, and
-        must keystroke into the Photos process with the command
-        modifier.
+        The ``delete`` verb of Photos fails with -10000 since Catalina. Only
+        scripts/native/ can show that the menu item works.
         """
-        from pyimgtag.applescript_writer import _build_delete_applescript
-
-        script = _build_delete_applescript(_UUID_STEM)
-        assert 'tell application "Photos"' in script
-        # The bare ``delete`` verb is broken — must not be used.
+        script = _aw._build_delete_applescript(_UUID_STEM)
+        assert "key code" not in script
+        assert "keystroke" not in script
         assert "delete theItem" not in script
-        # Selection happens via ``spotlight``; the keystroke goes
-        # through System Events into the Photos process with Cmd held.
-        assert "spotlight theItem" in script
-        assert 'tell application "System Events"' in script
-        assert 'tell process "Photos"' in script
-        assert "using command down" in script
-        # We deliberately rely on Photos' Recently Deleted bin for the
-        # 30-day undo window; the script must NOT empty that bin.
+        # Found by its shortcut, because its name depends on the language.
+        assert "item n of itemKeys is 51 and item n of itemModifiers is 0" in script
+        # The 30 days in Recently Deleted are the way back.
         assert "empty" not in script.lower()
 
-    def test_the_script_looks_before_and_after_the_keystroke(self):
-        """A keystroke reports nothing: the photo may still be there, and the row gone.
-
-        Seen with macOS 27, where Photos ignored the old one (a typed ASCII
-        127). Only scripts/native/ can show that this script works.
-        """
-        from pyimgtag.applescript_writer import _build_delete_applescript
-
-        script = _build_delete_applescript(_UUID_STEM)
-        before, after = script.split("key code 51 using command down")
-        assert "if not chosen then error" in before
-        assert "if not frontmost then error" in before
-        assert "exists media item id itemId" in after
+    def test_the_selection_is_checked_last_before_the_press(self):
+        script = _aw._build_delete_applescript(_UUID_STEM)
+        main = script[script.index('tell application "Photos"\n    activate') :]
+        before, after = main.split("click menuItem")
+        order = [
+            "spotlight theItem",
+            "my deleteMenuItem()",
+            "my obstacle()",
+            "frontmost",
+            "my isThere(itemId) and my isSelected(itemId)",
+            "enabled of menuItem",
+        ]
+        places = [before.rindex(step) for step in order]
+        assert places == sorted(places)
+        assert "if not (my answerSheet(itemId)) then error" in after
         assert after.rstrip().endswith(
             'if not gone then error "Not deleted: Photos still has the photo"'
         )
-        # Return opens the editor when no dialog is there to take it.
-        assert "ASCII character 127" not in script
-        (line,) = [line for line in script.splitlines() if "key code 36" in line]
-        assert "my hasDialog()" in line
-        assert "if my hasDialog() then" in before
-        # The Info panel is a window too, and then it is the first one.
-        assert "repeat with w in windows" in before
-        assert "sheet 1 of window 1" not in script
+
+    def test_what_stops_the_press(self):
+        script = _aw._build_delete_applescript(_UUID_STEM)
+        obstacle = script[script.index("on obstacle()") : script.index("end obstacle")]
+        for sign in ("sheets", "AXModal", "AXDialog", "AXSystemDialog"):
+            assert sign in obstacle
+        for role in ("AXTextField", "AXTextArea", "AXComboBox"):
+            assert role in obstacle
 
 
-class TestPhotosLibraryId:
+class TestLibraryOriginal:
     @pytest.mark.parametrize(
-        "path",
+        ("library", "file"),
         [
-            f"/Users/me/Pictures/Photos Library.photoslibrary/originals/A/{_UUID_FILE}",
-            f"/Volumes/USB/Old.PhotosLibrary/originals/A/{_UUID_STEM.lower()}.heic",
+            ("/Users/me/Pictures/Photos Library.photoslibrary", f"originals/A/{_UUID_FILE}"),
+            ("/Volumes/USB/Old.PhotosLibrary", f"Originals/A/{_UUID_STEM.lower()}.heic"),
         ],
     )
-    def test_an_original_of_a_library_has_one(self, path):
-        from pyimgtag.applescript_writer import photos_library_id
+    def test_an_original_has_a_library_and_an_id(self, library, file, monkeypatch):
+        monkeypatch.setattr(_aw, "PurePath", PurePosixPath)
+        photo_id = PurePosixPath(file).stem
+        assert _aw.library_original(f"{library}/{file}") == (library, photo_id)
 
-        assert photos_library_id(path) == Path(path).stem
+    def test_the_path_is_read_as_this_system_writes_it(self, monkeypatch):
+        """Photos is only on macOS. But the page, and its tests, run on Windows too."""
+        path = f"C:\\p\\My.photoslibrary\\originals\\A\\{_UUID_FILE}"
+        monkeypatch.setattr(_aw, "PurePath", PureWindowsPath)
+        assert _aw.library_original(path) == ("C:\\p\\My.photoslibrary", _UUID_STEM)
+        # On macOS a backslash is part of a name, here of one file in no library.
+        monkeypatch.setattr(_aw, "PurePath", PurePosixPath)
+        assert _aw.library_original(path) is None
+        assert _aw.library_original(f"/p/{path}") is None
 
     @pytest.mark.parametrize(
         "path",
         [
             "/exports/IMG_1234.jpg",
             f"/exports/{_UUID_FILE}",
+            f"/exports/originals/A/{_UUID_FILE}",
             "/p/Photos Library.photoslibrary/Masters/2015/IMG_1234.jpg",
-            f"/p/Photos Library.photoslibrary/derivatives/{_UUID_STEM}_1_105_c.jpeg",
-            f"/p/notes.photoslibrary.old/{_UUID_FILE}",
-            f"/p/My.photoslibrary/../exports/{_UUID_FILE}",
+            f"/p/Photos Library.photoslibrary/Masters/2015/{_UUID_FILE}",
+            f"/p/Photos Library.photoslibrary/{_UUID_FILE}",
+            f"/p/Photos Library.photoslibrary/originals/A/{_UUID_STEM}_1_105_c.jpeg",
+            f"/p/Photos Library.photoslibrary/originals/A/{_UUID_STEM}\n.jpeg",
+            f"/p/notes.photoslibrary.old/originals/A/{_UUID_FILE}",
+            f"/p/My.photoslibrary/../originals/{_UUID_FILE}",
+            f"/p/My.photoslibrary/originals/../../exports/{_UUID_FILE}",
             f"{_UUID_STEM}.photoslibrary",
             _UUID_FILE,
             "",
         ],
     )
     def test_no_other_file_has_one(self, path):
-        from pyimgtag.applescript_writer import photos_library_id
-
-        assert photos_library_id(path) is None
+        assert _aw.library_original(path) is None
 
 
 class TestDeleteFromPhotos:
