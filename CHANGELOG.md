@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays when its old place is taken.
-- **Text search with `tokenizers` 1.0** (#539): `pyimgtag search` and the Search page no longer fail on a fresh install of the `[search]` extra.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
 - **`immich-sync` could lose tags** (#539): immich rewrites an asset's sidecar after each tagging call, so a photo with two or more tags often kept only some of them although the command reported success. All tags of an asset are now sent in one call. Run `immich-sync --apply` again to restore missing tags.
