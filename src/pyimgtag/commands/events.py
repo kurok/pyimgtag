@@ -499,9 +499,10 @@ def _folder_name(event: dict, used: set[str]) -> tuple[str, str]:
         # The suffixes hold only digits, '-', spaces and parentheses, which
         # every filesystem accepts, so only the base needs trimming.
         candidate = base[: _DIRNAME_MAX - len(suffix)].rstrip(". ") + suffix
-        if candidate not in used:
+        # Photos and most macOS and Windows disks take "Trip" and "TRIP" as one.
+        if candidate.casefold() not in used:
             break
-    used.add(candidate)
+    used.add(candidate.casefold())
     return candidate, suffix
 
 
@@ -620,24 +621,36 @@ def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[
 
     from pyimgtag.applescript_writer import add_to_album
 
-    created = added = failed = 0
-    for event in events:
+    touched = added = absent = failed = 0
+    used: set[str] = set()
+    # Oldest id first: an event that is detected later must not take the album
+    # of an earlier one, because photos cannot be taken out of it again.
+    for event in sorted(events, key=lambda event: event["id"]):
+        album = (event["name"] or "event") + _folder_name(event, used)[1]
         paths = sorted(db.event_paths(event["id"]))
         if not paths:
             continue
         # Album membership only: nothing is moved, renamed or deleted in the
         # user's Photos library by this command.
-        ok, count = add_to_album(event["name"], paths, dry_run=args.dry_run)
+        ok, count = add_to_album(album, paths, dry_run=args.dry_run)
         if ok:
-            created += 1
+            touched += bool(count)
             added += count
+            absent += len(paths) - count
         else:
             failed += 1
+    if args.dry_run:
+        print(
+            f"[dry-run] Would fill {touched} album(s) with up to {added} photo(s).",
+            file=sys.stderr,
+        )
+        return 0
+    extra = f", {absent} not found in Photos" if absent else ""
     print(
-        f"{created} album(s) touched, {added} photo(s) added, {failed} failed.",
+        f"{touched} album(s) touched, {added} photo(s) in them{extra}, {failed} failed.",
         file=sys.stderr,
     )
-    return 1 if failed and not created else 0
+    return 1 if failed else 0
 
 
 def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:

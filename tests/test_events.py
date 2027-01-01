@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from pyimgtag.events import (
     DEFAULT_DISTANCE_KM,
@@ -766,6 +767,11 @@ class TestAlbumApplescript(unittest.TestCase):
         self.assertIn('set albumName to "Lisbon weekend"', script)
         self.assertIn("make new album named albumName", script)
         self.assertIn("add matches to targetAlbum", script)
+        # The lookups hide errors, so a refused permission must show before them.
+        self.assertLess(script.index("count of media items"), script.index("  try"))
+        # No photo, no album.
+        nothing = script.index("if (count of matches) is 0 then return 0")
+        self.assertLess(nothing, script.index("make new album"))
 
     def test_the_script_never_deletes_or_moves(self):
         """A curated Photos library must only ever gain membership."""
@@ -805,6 +811,102 @@ class TestAlbumApplescript(unittest.TestCase):
 
         with mock.patch("pyimgtag.applescript_writer._IS_MACOS", False):
             self.assertEqual(add_to_album("Trip", ["/photos/a.jpg"]), (False, 0))
+
+
+def test_events_of_one_name_get_their_own_photos_albums(tmp_path, capsys, monkeypatch):
+    """They shared one album, so the days of a trip could not be told apart."""
+    from pyimgtag import applescript_writer
+    from pyimgtag.main import main
+    from pyimgtag.progress_db import ProgressDB
+
+    db_path = tmp_path / "p.db"
+    first = _cluster("Lisbon", ["/a.jpg", "/b.jpg"], "2026-06-01", "2026-06-01")
+    later = _cluster("Lisbon", ["/c.jpg"], "2026-06-03", "2026-06-03")
+    with ProgressDB(db_path) as db:
+        db.reconcile_events([first])
+    asked = []
+
+    def add_to_album(name, paths, *, dry_run=False):
+        asked.append((name, paths, dry_run))
+        return True, 1
+
+    monkeypatch.setattr(applescript_writer, "add_to_album", add_to_album)
+    monkeypatch.setattr("sys.platform", "darwin")
+    command = ["events", "apply", "--photos-albums", "--db", str(db_path)]
+
+    assert main(command) == 0
+    with ProgressDB(db_path) as db:
+        db.reconcile_events([first, later])
+    capsys.readouterr()
+    assert main(command) == 0
+    # The first event keeps its album when another one of its name turns up.
+    albums = [(name, [Path(path).name for path in paths]) for name, paths, _ in asked]
+    assert albums == [
+        ("Lisbon", ["a.jpg", "b.jpg"]),
+        ("Lisbon", ["a.jpg", "b.jpg"]),
+        ("Lisbon (2026-06-03)", ["c.jpg"]),
+    ]
+    shown = capsys.readouterr().err
+    assert "2 album(s) touched, 2 photo(s) in them, 1 not found in Photos, 0 failed." in shown
+
+    assert main([*command, "--dry-run"]) == 0
+    assert all(dry_run for *_, dry_run in asked[3:])
+    assert "[dry-run] Would fill 2 album(s)" in capsys.readouterr().err
+
+
+def test_albums_whose_names_differ_only_in_case_are_told_apart(tmp_path, monkeypatch):
+    """Photos finds the album "Lisbon" when it is asked for "LISBON"."""
+    from pyimgtag import applescript_writer
+    from pyimgtag.main import main
+    from pyimgtag.progress_db import ProgressDB
+
+    db_path = tmp_path / "p.db"
+    with ProgressDB(db_path) as db:
+        db.reconcile_events(
+            [
+                _cluster(name, [f"/{day}.jpg"], day, day)
+                for name, day in (("Lisbon", "2026-06-01"), ("LISBON", "2026-06-03"))
+            ]
+        )
+    asked = []
+    monkeypatch.setattr(
+        applescript_writer,
+        "add_to_album",
+        lambda name, paths, *, dry_run=False: (asked.append(name) is None, 1),
+    )
+    monkeypatch.setattr("sys.platform", "darwin")
+    assert main(["events", "apply", "--photos-albums", "--db", str(db_path)]) == 0
+    assert asked == ["Lisbon", "LISBON (2026-06-03)"]
+
+
+def test_events_apply_fails_when_one_album_of_several_failed(tmp_path, capsys, monkeypatch):
+    """A script saw success although the photos of one event were in no album."""
+    from pyimgtag import applescript_writer
+    from pyimgtag.main import main
+    from pyimgtag.progress_db import ProgressDB
+
+    db_path = tmp_path / "p.db"
+    with ProgressDB(db_path) as db:
+        db.reconcile_events(
+            [
+                _cluster("Lisbon", ["/a.jpg"], "2026-06-01", "2026-06-01"),
+                _cluster("Berlin", ["/b.jpg"], "2026-07-01", "2026-07-01"),
+            ]
+        )
+    works = {"Lisbon", "Berlin"}
+    monkeypatch.setattr(
+        applescript_writer,
+        "add_to_album",
+        lambda name, paths, *, dry_run=False: (name in works, int(name in works)),
+    )
+    monkeypatch.setattr("sys.platform", "darwin")
+    command = ["events", "apply", "--photos-albums", "--db", str(db_path)]
+
+    assert main(command) == 0
+    works.remove("Berlin")
+    capsys.readouterr()
+    assert main(command) == 1
+    assert "1 album(s) touched, 1 photo(s) in them, 1 failed." in capsys.readouterr().err
 
 
 def test_events_list_marks_a_cut_name_with_an_ellipsis(tmp_path, capsys):

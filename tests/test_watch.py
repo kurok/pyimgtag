@@ -418,6 +418,23 @@ def test_install_service_bakes_in_a_database_chosen_by_pyimgtag_db(tmp_path, mon
     assert inst.call_args.args[0] == argv
 
 
+def test_install_service_writes_absolute_paths(tmp_path, monkeypatch):
+    """launchd starts the service in /, where a relative folder does not exist."""
+    monkeypatch.chdir(tmp_path)
+    here = Path.cwd()
+    argv = ["watch", "--input", "photos", "--db=p.db", "--tag-language", "photos"]
+    argv += ["--output-json", "~/out.json", "--cache-dir=~/cache", "--install-service"]
+    home = Path("~").expanduser()
+    with patch("pyimgtag.service_units.install_service", return_value=0) as inst:
+        assert main(argv) == 0
+    assert inst.call_args.args[0] == [
+        *("watch", "--input", str(here / "photos"), f"--db={here / 'p.db'}"),
+        # The program itself does not expand a "~" in every one of them.
+        *("--tag-language", "photos", "--output-json", str(home / "out.json")),
+        *(f"--cache-dir={home / 'cache'}", "--install-service"),
+    ]
+
+
 def test_watch_invalid_vocabulary_is_startup_error(tmp_path, capsys):
     bad = tmp_path / "bad.json"
     bad.write_text("{", encoding="utf-8")

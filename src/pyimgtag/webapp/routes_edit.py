@@ -1,7 +1,10 @@
 """Edit page: bulk-delete photos marked ``cleanup_class='delete'`` from Photos.
 
 The page hosts a single destructive action — ask Apple Photos to delete
-every photo whose progress-DB row has ``cleanup_class='delete'``. Photos
+every photo whose progress-DB row has ``cleanup_class='delete'`` and whose
+file is an original of a Photos library. Any other marked file is left out,
+with its row: pyimgtag knows only its name, and Photos can have a different
+photo of that name. Photos
 moves them to *Recently Deleted* automatically, where they sit
 recoverable for 30 days, so the action is reversible. The UI still
 demands explicit confirmation (a checkbox the user must tick) before the
@@ -17,6 +20,10 @@ Implementation notes:
   category strings (mirroring ``routes_review.open_in_photos`` after
   PR #160). The verbose ``osascript`` stderr is logged server-side and
   never returned to the browser.
+- A job deletes what the page showed and nothing else. ``GET /edit/api/marked``
+  returns a digest of the files, the start sends it back, and other marks by
+  then mean HTTP 409 with ``error="marked_changed"``. A mark that is taken away
+  while the job runs is honoured: each row is read again before its delete.
 - Ordering matters: the row is removed from ``processed_images`` only
   **after** Photos confirms the delete. A failed AppleScript call leaves
   the row alone so the user can retry without losing track.
@@ -25,6 +32,7 @@ Implementation notes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import logging
 import threading
@@ -49,6 +57,7 @@ try:
 
     class _RunBody(_BaseModel):
         confirm: bool = False
+        digest: str = ""
 
     class _PruneBody(_BaseModel):
         confirm: bool = False
@@ -60,6 +69,9 @@ except ImportError:  # pragma: no cover — exercised in minimal envs only
 
 # How many recent per-photo events to retain for the live status panel.
 _RECENT_LIMIT = 25
+
+# How many file names ``GET /edit/api/marked`` returns per list.
+_MARKED_SAMPLE = 20
 
 
 @dataclass
@@ -77,6 +89,7 @@ class _Job:
     done: int = 0
     ok: int = 0
     failed: int = 0
+    skipped: int = 0
     started_at: float | None = None
     finished_at: float | None = None
     last_error: str | None = None
@@ -110,6 +123,7 @@ def _snapshot(job: _Job) -> dict[str, Any]:
         "done": job.done,
         "ok": job.ok,
         "failed": job.failed,
+        "skipped": job.skipped,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
         "last_error": job.last_error,
@@ -117,8 +131,33 @@ def _snapshot(job: _Job) -> dict[str, Any]:
     }
 
 
-def _run_job(db: ProgressDB, job: _Job) -> None:
-    """Walk every ``cleanup_class='delete'`` row and ask Photos to delete it.
+def _marked_rows(db: ProgressDB) -> tuple[list[dict], list[dict]]:
+    """Return the rows marked ``delete``: those Photos is asked about, and the rest."""
+    from pyimgtag.applescript_writer import library_original
+
+    rows = db.get_images(
+        limit=10_000_000,  # effectively "all"
+        offset=0,
+        cleanup_class="delete",
+    )
+    targets: list[dict] = []
+    left_out: list[dict] = []
+    for row in rows:
+        (targets if library_original(row["file_path"]) else left_out).append(row)
+    return targets, left_out
+
+
+def _digest(rows: list[dict]) -> str:
+    """Name the files of *rows*, in any order, with one short text."""
+    paths = "\0".join(sorted(row["file_path"] for row in rows))
+    return hashlib.sha256(paths.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _run_job(db: ProgressDB, job: _Job, targets: list[dict], left_out: list[dict]) -> None:
+    """Ask Photos to delete the file of each row in *targets*.
+
+    Both lists come from :func:`_marked_rows`; *left_out* is only counted and
+    listed. A target that is not marked ``delete`` any more is skipped.
 
     Runs in a worker thread. On success, the row is removed from
     ``processed_images``; on any AppleScript error the row stays put so
@@ -129,27 +168,36 @@ def _run_job(db: ProgressDB, job: _Job) -> None:
     # for testing without dragging Photos.app dependencies along.
     from pyimgtag.applescript_writer import delete_from_photos
 
-    try:
-        targets = db.get_images(
-            limit=10_000_000,  # effectively "all"
-            offset=0,
-            cleanup_class="delete",
-        )
-    except Exception as exc:  # noqa: BLE001 — surface any DB error to the UI
-        logger.exception("edit job: failed to load delete targets")
-        with _JOB_LOCK:
-            job.state = "error"
-            job.last_error = "db_error"
-            job.finished_at = time.time()
-        # Re-raise so a unit test exercising the failure path sees it.
-        raise RuntimeError("failed to load delete targets") from exc
-
     with _JOB_LOCK:
-        job.total = len(targets)
+        job.total = len(targets) + len(left_out)
+        job.skipped = job.done = len(left_out)
+        # First, so that they do not push the real results out of the list.
+        for row in left_out:
+            name = row.get("file_name") or row["file_path"]
+            job.recent.append(
+                {"file_name": name, "status": "skipped", "error": "not_in_photos_library"}
+            )
 
     for row in targets:
         path = row["file_path"]
         name = row.get("file_name") or path
+        try:
+            now = db.get_image(path)
+        except Exception:  # noqa: BLE001
+            logger.exception("edit job: failed to read the DB row for %s", path)
+            with _JOB_LOCK:
+                job.failed += 1
+                job.done += 1
+                job.recent.append({"file_name": name, "status": "error", "error": "db_error"})
+            continue
+        if now is None or now["cleanup_class"] != "delete":
+            with _JOB_LOCK:
+                job.skipped += 1
+                job.done += 1
+                job.recent.append(
+                    {"file_name": name, "status": "skipped", "error": "no_longer_marked"}
+                )
+            continue
         err = delete_from_photos(path)
         if err is None:
             # Delete from DB only after Photos confirms — a failed
@@ -300,16 +348,29 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.get("/api/marked")
     async def get_marked() -> dict:
-        """Return the count of cleanup=delete rows + a small filename sample.
+        """Return how many marked photos a run deletes and how many it leaves out.
 
-        The sample (first 20 file_names by path) is rendered in the
-        confirm card so the user can scan what's about to happen before
-        ticking the checkbox.
+        Each count comes with the first photos by path. The confirm card
+        shows them, so the user can scan what's about to happen before
+        ticking the checkbox. ``digest`` names all that a run would delete.
         """
-        total = db.count_images(cleanup_class="delete")
-        rows = db.get_images(limit=20, offset=0, cleanup_class="delete")
-        sample = [r.get("file_name") or r["file_path"] for r in rows]
-        return {"count": total, "sample": sample}
+        from pyimgtag.applescript_writer import library_original
+
+        def name(row: dict) -> str:
+            return row.get("file_name") or row["file_path"]
+
+        targets, left_out = _marked_rows(db)
+        sample = []
+        for row in targets[:_MARKED_SAMPLE]:
+            library, _photo_id = library_original(row["file_path"]) or ("", "")
+            sample.append({"file_name": name(row), "library": library})
+        return {
+            "count": len(targets),
+            "digest": _digest(targets),
+            "sample": sample,
+            "left_out": len(left_out),
+            "left_out_sample": [name(row) for row in left_out[:_MARKED_SAMPLE]],
+        }
 
     @router.post("/api/run")
     async def run_job(body: _RunBody = Body(...)) -> Any:
@@ -318,7 +379,8 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
         Rejects overlapping calls with HTTP 400 and a stable
         ``error="job_already_running"`` so the JS can show a clean
         message without parsing free-form text. Missing / false
-        confirmation is rejected the same way.
+        confirmation is rejected the same way. HTTP 409 means that other
+        photos are marked now than those of ``digest``.
         """
         if not body.confirm:
             return JSONResponse(
@@ -333,6 +395,15 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
                     status_code=400,
                     content={"ok": False, "error": "job_already_running"},
                 )
+            try:
+                targets, left_out = _marked_rows(db)
+            except Exception:  # noqa: BLE001 — surface any DB error to the UI
+                logger.exception("edit job: failed to load delete targets")
+                return JSONResponse(status_code=500, content={"ok": False, "error": "db_error"})
+            if body.digest != _digest(targets):
+                return JSONResponse(
+                    status_code=409, content={"ok": False, "error": "marked_changed"}
+                )
             new_job = _Job(
                 job_id=uuid.uuid4().hex,
                 state="running",
@@ -342,13 +413,13 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
 
         def _runner() -> None:
             try:
-                _run_job(db, new_job)
-            except Exception:  # noqa: BLE001,S110 — already logged inside _run_job
-                # _run_job marks the job state on failure; nothing else to do.
-                # The verbose error has already been written via logger.exception
-                # so swallowing here only prevents an "unhandled exception in
-                # thread" stderr noise on top of the structured log entry.
-                logger.debug("edit job: worker exited with handled exception")
+                _run_job(db, new_job, targets, left_out)
+            except Exception:  # noqa: BLE001 — a job left "running" would block the next one
+                logger.exception("edit job: worker failed")
+                with _JOB_LOCK:
+                    new_job.state = "error"
+                    new_job.last_error = "internal_error"
+                    new_job.finished_at = time.time()
 
         threading.Thread(target=_runner, name="pyimgtag-edit-job", daemon=True).start()
         return {"ok": True, "job_id": new_job.job_id}

@@ -363,6 +363,9 @@ class TestRawpyImportFallback:
             importlib.import_module("pyimgtag.raw_converter")
             if saved_mod is not None:
                 sys.modules["pyimgtag.raw_converter"] = saved_mod
+                # The import also replaced the attribute of the package. Left so,
+                # a later test would patch one module and run the other one.
+                importlib.import_module("pyimgtag").raw_converter = saved_mod
 
 
 class TestExtractRawThumbnailErrorPaths:

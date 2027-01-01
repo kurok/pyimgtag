@@ -120,7 +120,8 @@ def import_photos_persons(
             messages go to stderr by default — never silenced, because
             silence-by-default is exactly the bug this guards against.
         library_path: Optional path to a ``.photoslibrary`` for the
-            osxphotos reader. ``None`` auto-detects the system library.
+            osxphotos reader. ``None`` auto-detects the system library. Only
+            that reader can open a given library, so without it the import fails.
 
     Returns:
         Tuple of ``(imported_count, skipped_count)`` where
@@ -130,7 +131,7 @@ def import_photos_persons(
 
     Raises:
         RuntimeError: If neither the AppleScript path nor photoscript is
-            available.
+            available, or *library_path* cannot be read.
     """
     emit = progress if progress is not None else _default_progress
 
@@ -149,15 +150,30 @@ def _collect_name_to_uuids(
     Prefers reading the Photos library DB via osxphotos (exact names, no
     AppleScript), then the bulk AppleScript against the running Photos app,
     then photoscript. Each path emits at least one progress line.
+
+    The last two see only the library that is open in Photos, so they never
+    stand in for *library_path*.
     """
     try:
         return _collect_via_osxphotos(emit, library_path)
     except _OsxphotosUnavailable as exc:
+        if library_path is not None:
+            raise RuntimeError(
+                f"Could not read the Photos library {library_path!r}: {exc}"
+            ) from exc
         logger.info("osxphotos path unavailable (%s); trying AppleScript", exc)
+        unread = str(exc)
 
     if is_applescript_available():
         try:
-            return _collect_via_bulk_applescript(emit)
+            found = _collect_via_bulk_applescript(emit)
+            if not found:
+                # Newer versions of Photos do not show their people to AppleScript.
+                emit(
+                    "Photos gave no names through AppleScript, and the library itself "
+                    f"was not read: {unread}"
+                )
+            return found
         except _BulkAppleScriptUnavailable as exc:
             logger.warning("Bulk AppleScript path unavailable: %s — falling back", exc)
 
@@ -194,7 +210,8 @@ def _collect_via_osxphotos(
 
     Raises:
         _OsxphotosUnavailable: osxphotos is not installed or the library
-            cannot be opened — the caller then falls back to AppleScript.
+            cannot be opened — the caller then falls back to AppleScript,
+            unless *library_path* was given.
     """
     try:
         import osxphotos
@@ -205,7 +222,7 @@ def _collect_via_osxphotos(
 
     emit("Reading the Apple Photos library database (osxphotos)…")
     try:
-        db = osxphotos.PhotosDB(library_path) if library_path else osxphotos.PhotosDB()
+        db = osxphotos.PhotosDB() if library_path is None else osxphotos.PhotosDB(library_path)
     except Exception as exc:  # noqa: BLE001 — many failure modes; degrade to AppleScript
         raise _OsxphotosUnavailable(f"could not open Photos library: {exc}") from exc
 
@@ -802,18 +819,22 @@ def _materialize_persons(
 
 
 def _list_photos(library: object) -> list:
-    """Return every photo in the library, or an empty list if the call fails.
+    """Return every photo in the library.
 
     photoscript's ``PhotosLibrary.photos()`` is the single supported way
     to enumerate the library; older versions sometimes returned a
     generator and newer ones a list. We hand back a concrete list either
-    way and surface OS errors as a warning rather than a traceback.
+    way.
+
+    Raises:
+        RuntimeError: If Photos does not answer, for example because macOS does
+            not let this program control it. An empty list would look like a
+            library without people.
     """
     try:
         return list(library.photos())  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 — bubbled from AppleScript/Photos
-        logger.error("Could not enumerate Photos library: %s", exc)
-        return []
+        raise RuntimeError(f"Could not read the Photos library: {exc}") from exc
 
 
 def _photo_person_names(photo: object) -> list[str]:

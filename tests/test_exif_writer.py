@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess  # nosec B404
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyimgtag import exiftool
 from pyimgtag.exif_writer import (
     RAW_SIDECAR_ONLY_EXTENSIONS,
     SUPPORTED_DIRECT_WRITE_EXTENSIONS,
@@ -544,6 +546,58 @@ class TestWriteXmpSidecarErrors:
                 result = write_xmp_sidecar(str(src), description="desc")
         assert result is not None
         assert "2" in result
+
+
+class TestWriteXmpSidecarTimeouts:
+    """exiftool is stopped after its time limit, in one of the two passes."""
+
+    def _write(self, tmp_path: Path, *passes):
+        """Write a sidecar; each pass makes the file and then returns or raises."""
+        source, sidecar = tmp_path / "photo.jpg", tmp_path / "photo.xmp"
+        source.touch()
+        steps = iter(passes)
+
+        def run(args, **_kwargs):
+            sidecar.touch()
+            step = next(steps)
+            if isinstance(step, Exception):
+                raise step
+            return step
+
+        with (
+            patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True),
+            patch("pyimgtag.exif_writer._run_exiftool", side_effect=run),
+        ):
+            return write_xmp_sidecar(str(source), description="desc"), sidecar
+
+    def _killed(self, args):
+        stopped = exiftool.TimedOut(args, 30)
+        new = Path(args[-1]) if "-o" in args else None
+        stopped.unfinished = exiftool._unfinished(args, new)
+        return stopped
+
+    def test_a_first_pass_that_times_out_ends_the_write(self, tmp_path):
+        sidecar = str(tmp_path / "photo.xmp")
+        killed = self._killed(["exiftool", "-o", sidecar])
+        error, _ = self._write(tmp_path, killed)  # a second pass would raise StopIteration
+        assert error.startswith("exiftool timed out after 30 seconds. ")
+        assert f"{sidecar} may be incomplete: delete it" in error
+
+    def test_a_new_sidecar_is_not_to_be_restored_from_the_temporary_file(self, tmp_path):
+        sidecar = str(tmp_path / "photo.xmp")
+        killed = self._killed(["exiftool", "-XMP:Description=desc", sidecar])
+        error, left = self._write(tmp_path, _make_completed_process(0), killed)
+        assert not left.exists()
+        assert f"{sidecar}_exiftool_tmp" in error and "delete that file" in error
+        assert "give it that name" not in error
+
+    def test_a_sidecar_that_was_there_may_be_the_temporary_file(self, tmp_path):
+        sidecar = tmp_path / "photo.xmp"
+        sidecar.write_text("of another program", encoding="utf-8")
+        killed = self._killed(["exiftool", "-XMP:Description=desc", str(sidecar)])
+        error, left = self._write(tmp_path, killed)
+        assert left.read_text(encoding="utf-8") == "of another program"
+        assert "if photo.xmp is missing, give it that name" in error
 
 
 class TestReadExistingMetadataErrors:

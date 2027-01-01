@@ -36,7 +36,21 @@ def _markers(page: Page) -> Locator:
 
 def _marked(page: Page) -> int:
     """Photos behind the markers now on the map."""
-    return sum(int(m.get_attribute("title").split()[0]) for m in _markers(page).all())
+    # Read in one step: every answer of the server replaces the markers.
+    titles = _markers(page).evaluate_all("markers => markers.map(m => m.title)")
+    return sum(int(title.split()[0]) for title in titles)
+
+
+#: The middle of every marker is between the upper and the lower edge of the map.
+_ALL_INSIDE = """() => {
+    const area = document.getElementById('map').getBoundingClientRect();
+    const markers = [...document.querySelectorAll('.leaflet-marker-icon')];
+    return markers.length > 0 && markers.every(m => {
+        const box = m.getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        return area.top <= middle && middle <= area.bottom;
+    });
+}"""
 
 
 def _cli_names(lib: S.Library, *args: str) -> set[str]:
@@ -107,16 +121,22 @@ def test_the_poles_and_the_date_line_are_on_the_map_and_the_rest_is_counted(
     # Ten photos, six with coordinates.
     expect(page.locator("#offmap")).to_have_text("4")
     zoom_out = page.get_by_role("button", name="Zoom out")
-    for _step in range(2):
-        with page.expect_response(lambda r: "/map/api/clusters" in r.url):
-            zoom_out.click()
+    # Leaflet ignores a click while the zoom of the one before is drawn, so the
+    # clicks are not counted. force: the last one may meet a disabled button.
+    with page.expect_response(lambda r: "/map/api/clusters?zoom=0&" in r.url):
+
+        def all_the_way_out() -> bool:
+            if "leaflet-disabled" in (zoom_out.get_attribute("class") or ""):
+                return True
+            zoom_out.click(force=True)
+            return False
+
+        S.wait_until(all_the_way_out, "the smallest zoom")
+    # The markers of the zoom before stay until that answer is drawn.
+    page.wait_for_function(_ALL_INSIDE)
     expect(page.locator("#meta")).to_contain_text("6 photos in view")
     assert _marked(page) == 6
     assert _cli_names(library, "--bbox=-90,-180,90,180") == _WITH_GPS
-    area = page.locator("#map").bounding_box()
-    for marker in _markers(page).all():
-        spot = marker.bounding_box()
-        assert area["y"] <= spot["y"] + spot["height"] / 2 <= area["y"] + area["height"]
 
 
 @pytest.mark.workflow("WEB-10", case="safety", kind="real")

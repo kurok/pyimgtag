@@ -166,6 +166,12 @@ def _seed_db(tmp: Path) -> Path:
             judged,
         ) in samples:
             img = tmp / name
+            if cleanup == "delete":
+                # The Edit page deletes only originals of a Photos library.
+                img = (
+                    tmp / "Test.photoslibrary/originals/A/A1B2C3D4-E5F6-7890-ABCD-000000000001.jpg"
+                )
+                img.parent.mkdir(parents=True)
             Image.new("RGB", (320, 240), color=_color_from_name(name)).save(str(img))
             db.mark_done(
                 img,

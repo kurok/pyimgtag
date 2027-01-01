@@ -754,13 +754,18 @@ class TestVersionParse:
 # ---------------------------------------------------------------------------
 
 
+_EDIT_PHOTOS = [f"A1B2C3D4-E5F6-7890-ABCD-00000000000{i}.jpg" for i in range(3)]
+
+
 def _seed_edit_db(db_path: Path, tmp_path: Path) -> tuple[str, str, str]:
     """Seed three rows: two delete-marked, one untouched. Returns the paths."""
     from PIL import Image as _PIL
 
     paths: list[str] = []
-    for i, name in enumerate(["delete_a.jpg", "delete_b.jpg", "keep.jpg"]):
-        p = tmp_path / name
+    originals = tmp_path / "Test.photoslibrary/originals/A"
+    originals.mkdir(parents=True)
+    for i, name in enumerate(_EDIT_PHOTOS):
+        p = originals / name
         _PIL.new("RGB", (8, 8), color=(i * 30, 64, 64)).save(str(p))
         paths.append(str(p))
     cleanups = ["delete", "delete", None]
@@ -823,8 +828,8 @@ class TestEditPage:
         """The seeded DB has two delete-marked rows + one keep row."""
         d = edit_client.get("/edit/api/marked").json()
         assert d["count"] == 2
-        sample_names = set(d["sample"])
-        assert sample_names == {"delete_a.jpg", "delete_b.jpg"}
+        sample_names = {photo["file_name"] for photo in d["sample"]}
+        assert sample_names == set(_EDIT_PHOTOS[:2])
 
     def test_run_rejects_missing_confirmation(self, edit_client: TestClient) -> None:
         r = edit_client.post("/edit/api/run", json={})
@@ -860,7 +865,8 @@ class TestEditPage:
             return next(side_effects)
 
         with patch("pyimgtag.applescript_writer.delete_from_photos", side_effect=_fake_delete):
-            r = edit_client.post("/edit/api/run", json={"confirm": True})
+            digest = edit_client.get("/edit/api/marked").json()["digest"]
+            r = edit_client.post("/edit/api/run", json={"confirm": True, "digest": digest})
             assert r.status_code == 200, r.text
             assert r.json()["ok"] is True
 
