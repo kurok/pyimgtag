@@ -174,6 +174,8 @@ ollama pull gemma4:e4b
 # Install
 pip install "pyimgtag[all]"   # pillow-heif, photoscript, osxphotos, rawpy, face-recognition, fastapi, uvicorn, Vision OCR, MCP server
 # face naming add-ons: [photos-db] (osxphotos), [ocr] (Vision screen OCR, macOS)
+# [all] and [face] build dlib from source. If that fails, install its parts first:
+# brew install cmake libpng jpeg-turbo && export CMAKE_PREFIX_PATH="$(brew --prefix)"
 # or from source
 git clone https://github.com/kurok/pyimgtag.git
 cd pyimgtag
@@ -191,7 +193,7 @@ pyimgtag run --photos-library ~/Pictures/Photos\ Library.photoslibrary --write-b
 pyimgtag judge --photos-library ~/Pictures/Photos\ Library.photoslibrary --min-score 8
 
 # Import named faces from Apple Photos
-pyimgtag faces import-photos  # reads system default Photos library
+pyimgtag faces import-photos  # reads system default Photos library (or --library PATH)
 ```
 
 **Note:** Apple Photos library access requires Full Disk Access permission for your terminal app — grant it in System Settings > Privacy & Security > Full Disk Access.
@@ -777,8 +779,8 @@ One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
 `--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
 keyword lists of a file, while the other two add to them. After you tag a photo
-again, repeat `faces apply` and `events apply`. Both exit 1 when every write
-failed.
+again, repeat `faces apply` and `events apply`. Both exit 1 when every keyword
+write failed.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -1000,7 +1002,8 @@ you edit or tag the photo, the next run adds a second copy.
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
 The first of several events that share a name keeps the plain album name; each
-later one gets its date or its id added.
+later one gets its date or its id added. The command exits 1 when an album
+failed, also when others worked.
 
 Events compose with the rest of the query surface:
 
@@ -1320,7 +1323,9 @@ accepts `--languages ru-RU,en-US` to steer Vision OCR for non-Latin names, and
 The `[face]` extra is required for all detection/embedding, and brings the
 model files with it (see
 [Face features: where the model files come from](#face-features-where-the-model-files-come-from)). `import-photos` additionally needs `[photos-db]` (`pip install
-'pyimgtag[photos-db]'`); `capture-names` additionally needs `[ocr]` (`pip install
+'pyimgtag[photos-db]'`). With `--library PATH` it reads that library or fails:
+it never takes the names from the one that is open in Photos instead.
+`capture-names` additionally needs `[ocr]` (`pip install
 'pyimgtag[ocr]'`, macOS only).
 
 #### `pyimgtag review` — launch the local review UI
@@ -1816,8 +1821,12 @@ hosts a single top-nav with these pages:
 - `/dedup` — duplicate/burst groups with side-by-side thumbnails, the best
   pick highlighted with reason badges, per-photo keep toggles, and a gated
   "apply plan" that moves the losers into a quarantine folder (never deletes).
-- `/edit` — bulk-delete files marked `cleanup_class='delete'` from
-  Apple Photos (macOS only; gated behind an explicit confirm).
+- `/edit` — bulk-delete photos marked `cleanup_class='delete'` from
+  Apple Photos (macOS only; gated behind an explicit confirm). It deletes only
+  originals of the Photos library that is open in Photos, and finds them by
+  their Photos id. Any other marked file, such as an exported photo, is left
+  out and stays in the database: Photos can have a different photo of the same
+  name. The page says how many are left out. Delete those files yourself.
 - `/about` — installed version, latest PyPI release, update check, wiki links.
 - `/health` — plain JSON liveness probe (`{ok, version, db}`); used by
   the pre-PR + CI smoke runners.
