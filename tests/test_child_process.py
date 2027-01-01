@@ -199,7 +199,7 @@ def test_the_error_of_a_write_names_the_file_that_was_left(
     assert "/photos/a.jpg_exiftool_tmp" in error and "if a.jpg is missing" in error
     error = exif_writer._write(["exiftool", "-o", "/photos/a.xmp", "/photos/a.jpg"])
     assert error is not None
-    assert "/photos/a.xmp may be incomplete" in error
+    assert f"{Path('/photos/a.xmp')} may be incomplete" in error
 
 
 class _Child:
