@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from pyimgtag import run_registry
+from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.scanner import scan_directory, scan_photos_library
 from pyimgtag.webapp.bootstrap import start_dashboard_for
@@ -554,8 +555,10 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
 def _handle_faces_apply(args: argparse.Namespace) -> int:
     """Write person keywords to image metadata.
 
+    A photo that is only in iCloud is skipped.
+
     Returns:
-        1 when writes were asked for and every one failed, else 0.
+        1 when a write that was asked for failed, else 0.
     """
     with ProgressDB(db_path=args.db) as db:
         persons = db.get_persons()
@@ -590,8 +593,18 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         print("No face-to-person assignments to write.", file=sys.stderr)
         return 0
 
-    written = failed = 0
+    from pyimgtag.exif_writer import SUPPORTED_DIRECT_WRITE_EXTENSIONS
+
+    writes = args.dry_run or args.write_exif or args.sidecar_only
+    written = failed = skipped = 0
     for image_path, keywords in sorted(image_keywords.items()):
+        ext = Path(image_path).suffix.lower()
+        to_sidecar = args.sidecar_only or ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
+        if writes and only_in_icloud(image_path, to_sidecar=to_sidecar):
+            skipped += 1
+            print(f"  {Path(image_path).name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
+            continue
+
         if args.dry_run:
             print(f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
             continue
@@ -608,17 +621,23 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
             written += 1
             print(f"  {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
 
+    extra = f"; {failed} failed" if failed else ""
+    if skipped:
+        extra += f"; {skipped} skipped"
     if args.dry_run:
-        print(f"\n[dry-run] Would write to {len(image_keywords)} image(s).", file=sys.stderr)
+        print(
+            f"\n[dry-run] Would write to {len(image_keywords) - skipped} image(s){extra}.",
+            file=sys.stderr,
+        )
     elif args.write_exif or args.sidecar_only:
         print(
-            f"\nWrote person keywords to {written}/{len(image_keywords)} image(s).",
+            f"\nWrote person keywords to {written}/{len(image_keywords)} image(s){extra}.",
             file=sys.stderr,
         )
     else:
         print(f"\n{len(image_keywords)} image(s) have person keywords.", file=sys.stderr)
         print("Use --write-exif or --sidecar-only to write them to files.", file=sys.stderr)
-    return 1 if failed and not written else 0
+    return 1 if failed else 0
 
 
 def _handle_faces_import_photos(args: argparse.Namespace) -> int:

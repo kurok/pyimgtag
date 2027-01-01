@@ -246,11 +246,11 @@ class Library:
                 **options,
             )
 
-    def faces(self, *flags: str) -> str:
-        return self.cli("faces", "apply", *flags)
+    def faces(self, *flags: str, code: int = 0) -> str:
+        return self.cli("faces", "apply", *flags, code=code)
 
-    def events(self, *flags: str) -> str:
-        return self.cli("events", "apply", *flags)
+    def events(self, *flags: str, code: int = 0) -> str:
+        return self.cli("events", "apply", *flags, code=code)
 
 
 @contextmanager

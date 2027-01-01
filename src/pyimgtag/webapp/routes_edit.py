@@ -229,6 +229,22 @@ def _run_job(db: ProgressDB, job: _Job, targets: list[dict], left_out: list[dict
         job.finished_at = time.time()
 
 
+# The panel and the prune job run in different threads. Two enumerations at once slow
+# each other down until both hit the time limit.
+_PHOTOS_PROBE_LOCK = threading.Lock()
+
+
+def _web_photos_probe() -> tuple[set[str], str | None]:
+    """Ask Photos for its photos, for at most ``WEB_DRIFT_PROBE_TIMEOUT_SECONDS``.
+
+    Waits first while another thread asks.
+    """
+    from pyimgtag.applescript_writer import fetch_photos_membership
+
+    with _PHOTOS_PROBE_LOCK:
+        return fetch_photos_membership(timeout=WEB_DRIFT_PROBE_TIMEOUT_SECONDS)
+
+
 def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     """Scan the DB for stale rows and delete the ones with missing files.
 
@@ -242,14 +258,23 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     Errors from the AppleScript probe are surfaced as a job-level
     ``last_error`` (categorised by :func:`_categorise_applescript_error`
     when applicable) but never abort the run: the disk-only fallback
-    still removes every row whose backing file is gone.
+    still removes the rows whose file is gone from an ordinary folder.
     """
-    from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, prune_drift, scan_drift
+    from pyimgtag.cleanup_drift import (
+        CAT_DISK_MISSING,
+        PLATFORM_UNSUPPORTED,
+        prune_drift,
+        scan_drift,
+    )
 
     try:
         # Only ``disk_missing_paths`` are pruned by the web action, so skip
-        # the expensive Photos.app AppleScript enumeration here.
+        # the expensive Photos.app AppleScript enumeration here. Only Photos can
+        # tell a deleted original of its library from one that is in iCloud, so
+        # ask when such a file is missing.
         report = scan_drift(db, fetch_membership=lambda: (set(), PLATFORM_UNSUPPORTED))
+        if report.not_confirmed_paths:
+            report = scan_drift(db, fetch_membership=_web_photos_probe)
     except Exception as exc:  # noqa: BLE001 — surface to the UI as job error
         logger.exception("drift job: scan failed")
         with _JOB_LOCK:
@@ -283,7 +308,9 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
 
     try:
         kept: list[str] = []
-        deleted = prune_drift(db, prune_paths, only_missing=True, kept=kept)
+        deleted = prune_drift(
+            db, prune_paths, still=CAT_DISK_MISSING, kept=kept, photos=report.photos
+        )
     except Exception as exc:  # noqa: BLE001 — propagate as job error
         logger.exception("drift job: prune failed")
         with _JOB_LOCK:
@@ -430,7 +457,8 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
         with _JOB_LOCK:
             return _snapshot(_JOB)
 
-    # One drift scan at a time per dashboard (a reload or second tab queues).
+    # One drift scan at a time per dashboard (a reload or second tab queues here and
+    # takes no worker thread). The prune job queues at ``_PHOTOS_PROBE_LOCK``.
     drift_scan_lock = asyncio.Lock()
 
     @router.get("/api/drift")
@@ -446,22 +474,22 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
         one at a time: parallel Photos enumerations slow each other down
         until each one hits the cap.
         """
-        from pyimgtag.applescript_writer import fetch_photos_membership
         from pyimgtag.cleanup_drift import DRIFT_SAMPLE_SIZE, scan_drift
-
-        def probe() -> tuple[set[str], str | None]:
-            return fetch_photos_membership(timeout=WEB_DRIFT_PROBE_TIMEOUT_SECONDS)
 
         # The scan walks every row and the Photos probe shells out to
         # osascript: run both off the event loop so /health and the run
         # controls stay responsive while it works.
         async with drift_scan_lock:
-            report = await asyncio.to_thread(scan_drift, db, fetch_membership=probe)
+            report = await asyncio.to_thread(scan_drift, db, fetch_membership=_web_photos_probe)
         return {
             "total": report.total,
             "disk_missing": report.disk_missing,
             "photos_missing": report.photos_missing,
+            "in_icloud": report.in_icloud,
+            # ``not_confirmed`` is the part of ``unreachable`` that is missing from
+            # a Photos library without an answer of Photos.
             "unreachable": report.unreachable,
+            "not_confirmed": len(report.not_confirmed_paths),
             "sample": report.sample(DRIFT_SAMPLE_SIZE),
             "photos_probe_error": report.photos_probe_error,
         }

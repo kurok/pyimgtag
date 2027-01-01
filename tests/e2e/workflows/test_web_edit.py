@@ -159,3 +159,20 @@ def test_a_tick_set_while_a_job_runs_is_only_for_the_list_shown_then(
     expect(shown).to_have_count(2 if marks_change else 1)
     expect(page.locator("#confirmChk")).to_be_checked(checked=not marks_change)
     expect(page.locator("#runBtn")).to_be_enabled(enabled=not marks_change)
+
+
+def test_the_drift_card_says_why_rows_are_kept(page: Page, library: S.Library, web: str) -> None:
+    """Without an answer of Photos, a photo missing from its library is not called gone."""
+    _mark_original(library, _ORIGINAL)
+    original = library.photos / "Test.photoslibrary/originals/A" / _ORIGINAL
+    # An empty folder would count as out of sight, not as a missing file.
+    original.with_name("other.heic").write_bytes(b"x")
+    original.unlink()
+    page.goto(web + "/edit")
+    expect(page.locator("#driftNotConfirmed")).to_contain_text(
+        "1 row(s) are kept: the file is missing from a Photos library"
+    )
+    expect(page.locator("#driftDiskMissing")).to_have_text("0")
+    expect(page.locator("#driftInICloud")).to_be_hidden()
+    expect(page.locator("#driftUnreachable")).to_be_hidden()
+    expect(page.locator("#pruneBtn")).to_be_disabled()

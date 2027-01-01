@@ -30,25 +30,25 @@ class JudgeDB:
     def save_judge_result(self, result: "JudgeResult") -> None:
         """Persist a judge scoring result. Replaces any existing entry for the same file."""
         s = result.scores
-        self._conn.execute(
-            """
-            INSERT OR REPLACE INTO judge_scores
-                (file_path, scored_at, weighted_score, core_score, visible_score,
-                 verdict, reason, score)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                result.file_path,
-                datetime.now(timezone.utc).isoformat(),
-                result.weighted_score,
-                result.core_score,
-                result.visible_score,
-                s.verdict,
-                s.reason,
-                s.score,
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO judge_scores
+                    (file_path, scored_at, weighted_score, core_score, visible_score,
+                     verdict, reason, score)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result.file_path,
+                    datetime.now(timezone.utc).isoformat(),
+                    result.weighted_score,
+                    result.core_score,
+                    result.visible_score,
+                    s.verdict,
+                    s.reason,
+                    s.score,
+                ),
+            )
 
     def get_judge_result(self, file_path: str) -> dict | None:
         """Return judge scores for a file, or None if not found."""

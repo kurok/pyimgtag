@@ -565,6 +565,39 @@ something. When the folder is missing, empty or cannot be read, the drive may
 just not be connected: those rows are kept and their folders are listed. If you
 really deleted such a folder, pass `--prune-unreachable`.
 
+Photos that are only in iCloud are kept too. "Optimise Mac Storage" takes
+originals out of a Photos library, and older macOS versions leave a
+`.<name>.icloud` file in iCloud Drive. So a file missing from a Photos library
+counts as gone only when all of this is true:
+
+- Photos on this Mac answers, and does not know the photo.
+- Photos knows at least one original of that library, and every original of it
+  that is in the database and on the disk. Otherwise another library is open, or
+  the answer has gaps.
+- The file is named by its Photos id, and no second library in the database fits.
+
+In every other case the row is kept and the library is listed. That is normal
+after you delete photos: those in *Recently Deleted* stay on the disk for up to
+30 days, and until then no missing photo of that library is called gone. Try
+again later. If it stays like that, Photos may never list some of the photos.
+Then pyimgtag cannot confirm this library, and only `--prune-unreachable`
+deletes the rows.
+
+Two cases are left where this is wrong, and photos that are only in iCloud look
+deleted:
+
+- An older copy of the library is open in Photos, and all originals that are
+  still on the disk are in that copy too.
+- The answer of Photos leaves photos out, and none of those is on the disk.
+  Nothing shows that the answer has gaps.
+
+So check which library is open before you prune, and compare the numbers of the
+dry run with what you expect.
+
+`--prune-unreachable` deletes the kept rows of both lists, missing folders and
+Photos libraries, so look at the dry run first. It keeps a photo that the open
+library still has, unless the library is not at the stored path any more.
+
 #### `pyimgtag query` — search tagged images
 
 ```bash
@@ -791,8 +824,14 @@ One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
 `--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
 keyword lists of a file, while the other two add to them. After you tag a photo
-again, repeat `faces apply` and `events apply`. Both exit 1 when every keyword
-write failed.
+again, repeat `faces apply` and `events apply`. Both exit 1 when a keyword write
+failed, also when others worked, and the last line says how many failed. A file
+that is missing from a Photos library, or that has an `.icloud` file in its
+place, may be only in iCloud: it is skipped and counted as skipped, not as
+failed. When the keywords go to an `.xmp` sidecar that is there, it is written
+without the photo. Any other missing file is a failure. For `faces apply` so is
+every photo of a library that is not there, as when its drive is not connected;
+`events apply --write-keywords` always skips the originals of a Photos library.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -1009,7 +1048,10 @@ the library's size to exist. Two events that share a generated name — the
 consecutive days of one trip do — get distinct folders rather than silently
 merging. You can repeat the command: it skips the links and copies it made
 before. With `--copy` it knows a copy only while the photo is unchanged. After
-you edit or tag the photo, the next run adds a second copy.
+you edit or tag the photo, the next run adds a second copy. The command exits 1
+when a link or a copy failed, also when others worked. `--copy` skips photos that
+may be only in iCloud. Photos of a library that is not there, as when its drive
+is not connected, count as failed.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
@@ -1234,7 +1276,8 @@ pyimgtag dedup undo                                # move quarantined copies bac
    An original that is only in iCloud cannot be compared, so it is not marked
    and its group stays open. Download it in Photos, then run `resolve` again.
    If you deleted that original for good, `cleanup-drift --prune` removes it
-   from the database, together with every other photo that is not on this Mac.
+   from the database while that library is open in Photos, and once no photo of
+   it is in *Recently Deleted* any more. Photos that are only in iCloud stay.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 

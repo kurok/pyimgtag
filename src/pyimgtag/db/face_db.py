@@ -61,20 +61,21 @@ class FaceDB:
             The new face row id.
         """
         blob = self._embedding_to_blob(embedding) if embedding is not None else None
-        cur = self._conn.execute(
-            """INSERT INTO faces (image_path, bbox_x, bbox_y, bbox_w, bbox_h, confidence, embedding)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (
-                image_path,
-                detection.bbox_x,
-                detection.bbox_y,
-                detection.bbox_w,
-                detection.bbox_h,
-                detection.confidence,
-                blob,
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            cur = self._conn.execute(
+                """INSERT INTO faces
+                       (image_path, bbox_x, bbox_y, bbox_w, bbox_h, confidence, embedding)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    image_path,
+                    detection.bbox_x,
+                    detection.bbox_y,
+                    detection.bbox_w,
+                    detection.bbox_h,
+                    detection.confidence,
+                    blob,
+                ),
+            )
         if cur.lastrowid is None:
             raise RuntimeError("INSERT into faces did not return a row id")
         return cur.lastrowid
@@ -124,11 +125,11 @@ class FaceDB:
 
     def mark_face_scanned(self, image_path: str) -> None:
         """Record that an image has been fully face-scanned (even if 0 faces found)."""
-        self._conn.execute(
-            "INSERT OR IGNORE INTO face_scanned_images (image_path) VALUES (?)",
-            (image_path,),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO face_scanned_images (image_path) VALUES (?)",
+                (image_path,),
+            )
 
     def is_face_scanned(self, image_path: str) -> bool:
         """Return True if the image has already been face-scanned."""
@@ -230,10 +231,10 @@ class FaceDB:
 
     def set_person_id(self, face_id: int, person_id: int) -> None:
         """Assign a face to a person cluster (and clear any ignored/trash flag)."""
-        self._conn.execute(
-            "UPDATE faces SET person_id = ?, ignored = 0 WHERE id = ?", (person_id, face_id)
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE faces SET person_id = ?, ignored = 0 WHERE id = ?", (person_id, face_id)
+            )
 
     def set_person_id_many(self, face_ids: list[int], person_id: int) -> None:
         """Assign several faces to a person in one all-or-nothing transaction."""
@@ -251,11 +252,11 @@ class FaceDB:
         trusted: bool = False,
     ) -> int:
         """Create a new person entry. Returns the person id."""
-        cur = self._conn.execute(
-            "INSERT INTO persons (label, confirmed, source, trusted) VALUES (?, ?, ?, ?)",
-            (label, 1 if confirmed else 0, source, 1 if trusted else 0),
-        )
-        self._conn.commit()
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO persons (label, confirmed, source, trusted) VALUES (?, ?, ?, ?)",
+                (label, 1 if confirmed else 0, source, 1 if trusted else 0),
+            )
         if cur.lastrowid is None:
             raise RuntimeError("INSERT into persons did not return a row id")
         return cur.lastrowid
@@ -352,10 +353,10 @@ class FaceDB:
         Confirmed persons survive ``clear_auto_persons`` re-clustering and
         their badge changes from AUTO → TRUSTED in the UI.
         """
-        self._conn.execute(
-            "UPDATE persons SET confirmed = 1, trusted = 1 WHERE id = ?", (person_id,)
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE persons SET confirmed = 1, trusted = 1 WHERE id = ?", (person_id,)
+            )
 
     def merge_persons(self, source_id: int, target_id: int) -> None:
         """Reassign all faces from source_id to target_id, then delete source_id.
@@ -568,15 +569,15 @@ class FaceDB:
 
     def ignore_face(self, face_id: int) -> None:
         """Mark a face as ignored so it is excluded from auto-clustering."""
-        self._conn.execute(
-            "UPDATE faces SET ignored = 1, person_id = NULL WHERE id = ?", (face_id,)
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE faces SET ignored = 1, person_id = NULL WHERE id = ?", (face_id,)
+            )
 
     def restore_face(self, face_id: int) -> None:
         """Remove the ignored flag from a face, returning it to the unassigned pool."""
-        self._conn.execute("UPDATE faces SET ignored = 0 WHERE id = ?", (face_id,))
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("UPDATE faces SET ignored = 0 WHERE id = ?", (face_id,))
 
     # Face rows as the UI consumes them; one column list for every query.
     _FACE_COLUMNS = "id, image_path, bbox_x, bbox_y, bbox_w, bbox_h, confidence"
@@ -649,8 +650,8 @@ class FaceDB:
 
     def unassign_face(self, face_id: int) -> None:
         """Remove the person assignment from a face."""
-        self._conn.execute("UPDATE faces SET person_id = NULL WHERE id = ?", (face_id,))
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("UPDATE faces SET person_id = NULL WHERE id = ?", (face_id,))
 
     def get_faces_for_person(
         self,

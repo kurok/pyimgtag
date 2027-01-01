@@ -142,18 +142,18 @@ class EventsDB:
         """
         if not _can_be_stored(event_id):
             return False
-        cur = self._conn.execute(
-            "UPDATE events SET name = ?, named_by = 'user' WHERE id = ?", (name, event_id)
-        )
-        self._conn.commit()
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE events SET name = ?, named_by = 'user' WHERE id = ?", (name, event_id)
+            )
         return bool(cur.rowcount)
 
     def set_event_name(self, event_id: int, name: str, named_by: str) -> None:
         """Set a generated name, recording which source produced it."""
-        self._conn.execute(
-            "UPDATE events SET name = ?, named_by = ? WHERE id = ?", (name, named_by, event_id)
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE events SET name = ?, named_by = ? WHERE id = ?", (name, named_by, event_id)
+            )
 
     def unnamed_events(self) -> list[dict]:
         """Events still carrying a fallback name, for ``events name``."""

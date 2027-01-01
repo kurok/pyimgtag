@@ -18,6 +18,7 @@ import sqlite3
 from typing import Any
 
 from pyimgtag.db.dedup_db import DedupDB
+from pyimgtag.db.image_db import TEXT_LOWER_SQL
 
 INSIGHTS_SCHEMA_VERSION = 1
 
@@ -134,14 +135,14 @@ class InsightsDB:
         if not ok_total:
             return None
         tag_rows = self._conn.execute(
-            "SELECT LOWER(value) AS tag, COUNT(*) AS cnt "
+            f"SELECT {TEXT_LOWER_SQL}(value) AS tag, COUNT(DISTINCT file_path) AS cnt "  # nosec B608
             "FROM processed_images, json_each(processed_images.tags) "
             "WHERE status = 'ok' AND tags IS NOT NULL AND json_valid(tags) "
             "GROUP BY tag ORDER BY cnt DESC, tag LIMIT ?",
             (top_n,),
         ).fetchall()
         unique_tags = self._scalar(
-            "SELECT COUNT(DISTINCT LOWER(value)) "
+            f"SELECT COUNT(DISTINCT {TEXT_LOWER_SQL}(value)) "  # nosec B608
             "FROM processed_images, json_each(processed_images.tags) "
             "WHERE status = 'ok' AND tags IS NOT NULL AND json_valid(tags)"
         )
