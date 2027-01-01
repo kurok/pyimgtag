@@ -378,7 +378,8 @@ def test_api_undo_keeps_the_record_when_another_photo_has_the_name(tmp_path):
     assert Path(small).read_bytes() == b"newcomer"
 
     Path(small).unlink()
-    assert _post(db, "undo", group_id=group_id)["restored"] == 1
+    undone = _post(db, "undo", group_id=group_id)
+    assert undone["restored"] == 1
     assert Path(small).read_bytes() == b"x" * 100
     db.close()
 
@@ -410,7 +411,8 @@ def test_api_apply_compares_the_pictures_and_not_the_records(tmp_path, monkeypat
 def test_api_undo_waits_for_the_quarantine_when_the_name_is_taken(tmp_path):
     db, small, _big = _seeded_db(tmp_path)
     group_id = db.list_dedup_groups()[0]["id"]
-    assert _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))["moved"] == 1
+    applied = _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))
+    assert applied["moved"] == 1
     (tmp_path / "q").rename(tmp_path / "away")
     Path(small).write_bytes(b"newcomer")
     _record(db, Path(small), HASH_A)
@@ -421,6 +423,7 @@ def test_api_undo_waits_for_the_quarantine_when_the_name_is_taken(tmp_path):
 
     (tmp_path / "away").rename(tmp_path / "q")
     Path(small).unlink()
-    assert _post(db, "undo", group_id=group_id)["restored"] == 1
+    undone = _post(db, "undo", group_id=group_id)
+    assert undone["restored"] == 1
     assert Path(small).read_bytes() == b"x" * 100
     db.close()

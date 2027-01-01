@@ -26,6 +26,7 @@ from tests.workflows.library_seed import (
     OBIDOS,
     Album,
     FakeModel,
+    expect,
     hashes,
     images,
     read_keywords,
@@ -34,6 +35,7 @@ from tests.workflows.library_seed import (
     serve,
     sha256,
     start_cli,
+    time_limit,
 )
 
 needs_exiftool = pytest.mark.skipif(shutil.which("exiftool") is None, reason="needs exiftool")
@@ -163,7 +165,7 @@ def test_a_mixed_library_gives_the_same_facts_everywhere(tmp_path: Path, model: 
     with open(table, encoding="utf-8", newline="") as handle:
         printed = {line["file_name"]: line for line in csv.DictReader(handle)}
     exported = tmp_path / "export.json"
-    assert album.cli("export", "--format", "json", "-o", str(exported)).returncode == 0
+    expect(album.cli("export", "--format", "json", "-o", str(exported)))
     dumped = json.loads(exported.read_text(encoding="utf-8"))
     assert sorted(listed) == sorted(printed) == sorted(stored)
     assert len(dumped) == len(stored)
@@ -246,12 +248,14 @@ def test_a_stopped_run_continues_where_it_was(
     model.hold = 3
     process = start_cli(*album.tag_args(model, "-j", jobs), home=album.home)
     try:
-        assert model.reached.wait(60), "the run never reached photo 3"
+        reached = model.reached.wait(60)
+        assert reached, "the run never reached photo 3"
         stop(process)
         if stop is _interrupt:
             assert process.stderr is not None
-            while "Interrupted." not in (line := process.stderr.readline()):
-                assert line, "the run ended without saying why"
+            with time_limit(process):
+                while "Interrupted." not in (line := process.stderr.readline()):
+                    assert line, "the run ended without saying why"
             model.release.set()  # with -j, calls in flight still finish
         _out, err = process.communicate(timeout=60)
     finally:
@@ -287,12 +291,12 @@ def test_a_stopped_run_continues_where_it_was(
     assert hashes(album.photos) == before
 
     calls = dict(model.calls)
-    assert album.tag(model).returncode == 0
+    expect(album.tag(model))
     assert model.calls == calls
 
     save_photo(album.photos / "2.jpg", 2, scale=1.5)
     model.tags[2] = ["harbour"]
-    assert album.tag(model).returncode == 0
+    expect(album.tag(model))
     assert model.calls == {**calls, 2: calls[2] + 1}
     assert json.loads(images(album.db)["2.jpg"]["tags"]) == ["harbour"]
 
@@ -375,7 +379,7 @@ def test_a_resume_keeps_the_stored_facts_the_file_does_not_have(
     album = Album(tmp_path)
     save_photo(album.photos / "plain.jpg", 1)
     save_photo(album.photos / "castle.jpg", 2, gps=OBIDOS)
-    assert album.tag(model).returncode == 0
+    expect(album.tag(model))
     connection = sqlite3.connect(album.db)
     with connection:
         connection.execute(
@@ -410,7 +414,8 @@ def test_a_photo_is_not_done_before_its_metadata_is_written(
         return None
 
     monkeypatch.setattr("pyimgtag.exif_writer.write_exif_description", stopped)
-    assert main(album.tag_args(model, "--write-exif")) == 1
+    code = main(album.tag_args(model, "--write-exif"))
+    assert code == 1
     assert list(images(album.db)) == ["1.jpg"]
 
 
@@ -483,11 +488,12 @@ def test_a_full_disk_stops_the_run_with_a_message_and_keeps_what_is_stored(
 
     with monkeypatch.context() as patched:
         patched.setattr(ProgressDB, "mark_done", full)
-        assert main(album.tag_args(model)) == 1
+        code = main(album.tag_args(model))
+    assert code == 1
     assert "Error: database or disk is full" in capsys.readouterr().err
     assert list(images(album.db)) == ["1.jpg", "2.jpg"]
 
-    assert album.tag(model).returncode == 0
+    expect(album.tag(model))
     assert model.calls == {1: 1, 2: 1, 3: 2, 4: 1, 5: 1}
 
 
@@ -508,3 +514,14 @@ def test_a_folder_that_cannot_be_read_is_named(album: Album, model: FakeModel) -
     assert f"Cannot read folder {locked}" in result.stderr
     assert len(images(album.db)) == 5
     assert sha256(locked / "6.jpg") == digest
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full, a disk without space")
+def test_a_failed_json_file_does_not_cost_the_csv_file(album: Album, model: FakeModel) -> None:
+    table = album.home / "out.csv"
+    result = album.tag(model, "--output-json", "/dev/full", "--output-csv", str(table))
+    assert result.returncode == 1
+    assert "Failed to write JSON to /dev/full" in result.stderr
+    with open(table, encoding="utf-8", newline="") as handle:
+        assert len(list(csv.DictReader(handle))) == 5

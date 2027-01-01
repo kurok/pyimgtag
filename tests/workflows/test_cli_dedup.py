@@ -28,6 +28,7 @@ from tests.e2e_support import run_cli
 from tests.workflows.library_seed import (
     Album,
     FakeModel,
+    expect,
     hashes,
     images,
     picture,
@@ -228,7 +229,7 @@ def test_list_shows_the_keepers_and_hides_resolved_groups(library: Library) -> N
     first, second = library.groups()
     assert first["reclaimable_bytes"] == small.stat().st_size
 
-    assert library.move("--group", str(first["id"])).returncode == 0
+    expect(library.move("--group", str(first["id"])))
     assert list(keepers()) == [second["id"]]
     assert list(keepers("--include-resolved")) == [first["id"], second["id"]]
     table = library.dedup("list", "--include-resolved").stdout
@@ -239,8 +240,8 @@ def test_list_shows_the_keepers_and_hides_resolved_groups(library: Library) -> N
 def test_list_changes_nothing(pair: Library) -> None:
     files, records, stored = hashes(pair.photos), pair.records(), images(pair.db)
     for args in ([], ["--include-resolved"], ["--prefer", "size"], ["--format", "json"]):
-        assert pair.dedup("list", *args).returncode == 0
-    assert pair.dedup("list", "--prefer", "beauty").returncode == 2
+        expect(pair.dedup("list", *args))
+    expect(pair.dedup("list", "--prefer", "beauty"), 2)
     assert (hashes(pair.photos), pair.records(), images(pair.db)) == (files, records, stored)
 
 
@@ -433,9 +434,9 @@ def test_resolve_goes_on_after_a_stop_without_taking_a_replaced_photo(
     assert hashes(library.photos) == before, again.stdout
     # The move of c was recorded and not done, and now c is another picture.
     (group,) = library.groups("--include-resolved")
-    assert library.dedup("undo").returncode == 1
+    expect(library.dedup("undo"), 1)
     forget = ("--group", str(group["id"]), "--forget-missing")
-    assert library.dedup("undo", *forget).returncode == 0
+    expect(library.dedup("undo", *forget))
     assert sorted(hashes(library.photos)) == ["a.jpg", "b.jpg", "c.jpg"]
 
 
@@ -482,7 +483,7 @@ def test_resolve_needs_the_dimensions_of_every_copy(pair: Library) -> None:
     connection.close()
     assert_kept(pair, "move")
     pair.scan()
-    assert pair.move().returncode == 0
+    expect(pair.move())
     assert list(hashes(pair.photos)) == ["big.jpg"]
 
 
@@ -524,7 +525,7 @@ def test_resolve_accepts_a_copy_whose_metadata_was_edited(pair: Library) -> None
         exif = image.getexif()
         exif[0x010E] = "a caption"
         image.save(pair.photos / "small.jpg", quality="keep", exif=exif)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     assert list(hashes(pair.photos)) == ["big.jpg"]
 
 
@@ -570,11 +571,11 @@ def test_the_quarantine_can_be_on_another_file_system(
     modified = (pair.photos / "small.jpg").stat().st_mtime
     pair.quarantine = other_file_system
 
-    assert pair.move().returncode == 0
+    expect(pair.move())
     assert list(hashes(pair.photos)) == ["big.jpg"]
     assert list(hashes(other_file_system).values()) == [before["small.jpg"]]
 
-    assert pair.dedup("undo").returncode == 0
+    expect(pair.dedup("undo"))
     assert hashes(pair.photos) == before
     assert (pair.photos / "small.jpg").stat().st_mtime == pytest.approx(modified, abs=1e-3)
     assert hashes(other_file_system) == {}
@@ -605,7 +606,7 @@ def test_a_disk_that_fills_up_during_the_move_loses_nothing(
     assert hashes(pair.photos) == before
     assert hashes(pair.quarantine) == {}
     assert pair.records() == records
-    assert pair.move().returncode == 0
+    expect(pair.move())
 
 
 # --- undo ------------------------------------------------------------------
@@ -618,7 +619,7 @@ def test_undo_restores_every_byte_and_the_plan(pair: Library) -> None:
     pair.scan()
     before, plan = hashes(pair.photos), pair.plan()
     times = {name: (pair.photos / name).stat().st_mtime_ns for name in before}
-    assert pair.move().returncode == 0
+    expect(pair.move())
     assert len(hashes(pair.photos)) == 2
 
     undo = pair.dedup("undo")
@@ -629,14 +630,15 @@ def test_undo_restores_every_byte_and_the_plan(pair: Library) -> None:
     assert {name: (pair.photos / name).stat().st_mtime_ns for name in before} == times
     assert hashes(pair.quarantine) == {}
     assert pair.plan() == plan
-    assert "Nothing to undo" in pair.dedup("undo").stderr
+    again = pair.dedup("undo")
+    assert "Nothing to undo" in again.stderr
 
 
 @pytest.mark.workflow("CLI-39", case="safety", kind="real")
 def test_undo_does_not_overwrite_or_forget_on_a_collision(pair: Library) -> None:
     """A camera has used the name again before the undo."""
     before = hashes(pair.photos)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     newcomer = save_photo(pair.photos / "small.jpg", 2)
     digest = sha256(newcomer)
 
@@ -648,7 +650,7 @@ def test_undo_does_not_overwrite_or_forget_on_a_collision(pair: Library) -> None
         assert list(hashes(pair.quarantine).values()) == [before["small.jpg"]]
 
     newcomer.rename(pair.photos / "new.jpg")
-    assert pair.dedup("undo").returncode == 0
+    expect(pair.dedup("undo"))
     assert hashes(pair.photos) == {**before, "new.jpg": digest}
 
 
@@ -657,7 +659,7 @@ def test_undo_does_not_overwrite_or_forget_on_a_collision(pair: Library) -> None
 def test_undo_waits_for_the_quarantine_when_the_name_is_taken(pair: Library, tagged: bool) -> None:
     """The drive is away, so the photo with the old name is the only one in sight."""
     before = hashes(pair.photos)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     away = pair.quarantine.rename(pair.home / "away")
     newcomer = save_photo(pair.photos / "small.jpg", 2)
     if tagged:
@@ -671,14 +673,14 @@ def test_undo_waits_for_the_quarantine_when_the_name_is_taken(pair: Library, tag
     assert pair.records() == records
     away.rename(pair.quarantine)
     newcomer.unlink()
-    assert pair.dedup("undo").returncode == 0
+    expect(pair.dedup("undo"))
     assert hashes(pair.photos) == before
 
 
 @pytest.mark.workflow("CLI-39", case="safety", kind="simulated")
 @HOW
 def test_a_second_resolve_waits_for_the_quarantine_too(pair: Library, how: str) -> None:
-    assert pair.remove(how).returncode == 0
+    expect(pair.remove(how))
     with sqlite3.connect(pair.db) as connection:
         connection.execute("UPDATE dedup_groups SET resolved_at = NULL")
     connection.close()
@@ -696,13 +698,13 @@ def test_a_second_resolve_waits_for_the_quarantine_too(pair: Library, how: str) 
 @pytest.mark.workflow("CLI-39", case="safety", kind="real")
 def test_undo_can_forget_a_copy_whose_name_was_taken(pair: Library) -> None:
     """The quarantine was deleted for good: only then, and only when asked."""
-    assert pair.move().returncode == 0
+    expect(pair.move())
     shutil.rmtree(pair.quarantine)
     newcomer = save_photo(pair.photos / "small.jpg", 2)
     digest = sha256(newcomer)
     (group,) = pair.groups("--include-resolved")
 
-    assert pair.dedup("undo", "--group", str(group["id"])).returncode == 1
+    expect(pair.dedup("undo", "--group", str(group["id"])), 1)
     forgotten = pair.dedup("undo", "--group", str(group["id"]), "--forget-missing")
 
     assert forgotten.returncode == 0, forgotten.stderr
@@ -714,15 +716,16 @@ def test_undo_can_forget_a_copy_whose_name_was_taken(pair: Library) -> None:
 def test_a_second_resolve_does_not_forget_a_moved_copy_on_a_collision(pair: Library) -> None:
     """The first resolve stopped half-way, so the group is still in the plan."""
     before = hashes(pair.photos)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     with sqlite3.connect(pair.db) as connection:
         connection.execute("UPDATE dedup_groups SET resolved_at = NULL")
     connection.close()
     newcomer = save_photo(pair.photos / "small.jpg", 2)
 
-    assert f"already move: {newcomer}" in pair.move().stdout
+    again = pair.move()
+    assert f"already move: {newcomer}" in again.stdout
     newcomer.unlink()
-    assert pair.dedup("undo").returncode == 0
+    expect(pair.dedup("undo"))
     assert hashes(pair.photos) == before
 
 
@@ -731,7 +734,7 @@ def test_undo_reports_a_copy_that_is_gone_and_restores_the_rest(pair: Library) -
     pair.add("tiny.jpg", 1, scale=0.5)
     pair.scan()
     before = hashes(pair.photos)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     (lost,) = pair.quarantine.rglob("tiny.jpg")
     lost.unlink()
 
@@ -747,7 +750,7 @@ def test_undo_reports_a_copy_that_is_gone_and_restores_the_rest(pair: Library) -
 def test_undo_still_works_after_the_moved_rows_were_pruned(pair: Library) -> None:
     """``cleanup-drift --prune`` sees the moved photo as missing from its folder."""
     before = hashes(pair.photos)
-    assert pair.move().returncode == 0
+    expect(pair.move())
     # Without osascript on the PATH, so the Photos app of a Mac is not asked.
     pruned = run_cli(
         *("cleanup-drift", "--prune", "--db", str(pair.db)),

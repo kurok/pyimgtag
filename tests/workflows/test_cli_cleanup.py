@@ -11,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
+from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, scan_drift
 from pyimgtag.main import main
 from tests.workflows.library_seed import (
     Album,
     FakeModel,
+    expect,
     hashes,
     images,
     rows,
@@ -70,13 +72,14 @@ def test_reprocess_resets_and_retries_only_the_errors(tmp_path: Path, model: Fak
 
     model.broken.clear()
     model.calls.clear()
-    assert album.tag(model).returncode == 0
+    expect(album.tag(model))
     assert model.calls == {2: 1, 4: 1}
     after = images(album.db)
     assert {row["status"] for row in after.values()} == {"ok"}
     assert {name: after[name] for name in good} == good
 
-    assert "Reset 5 entries" in album.cli("reprocess", "--yes").stderr
+    reset = album.cli("reprocess", "--yes")
+    assert "Reset 5 entries" in reset.stderr
     assert images(album.db) == {}
 
 
@@ -120,11 +123,11 @@ def test_cleanup_changes_nothing(tmp_path: Path, model: FakeModel) -> None:
     album = tagged(tmp_path, model)
     files, stored = hashes(album.photos), everything(album)
     for args in ([], ["--include-review"], ["--format", "json"]):
-        assert album.cli("cleanup", *args).returncode == 0
+        expect(album.cli("cleanup", *args))
     assert (hashes(album.photos), everything(album)) == (files, stored)
     missing = album.home / "typo.db"
     album.db = missing
-    assert album.cli("cleanup").returncode == 1
+    expect(album.cli("cleanup"), 1)
     assert not missing.exists()
 
 
@@ -221,7 +224,8 @@ def test_a_failed_photos_lookup_deletes_nothing(
     album = tagged(tmp_path, model)
     stored = everything(album)
     monkeypatch.setattr("pyimgtag.cleanup_drift.fetch_photos_membership", lambda: answer)
-    assert main(["cleanup-drift", "--prune-photos-missing", "--db", str(album.db)]) == 0
+    code = main(["cleanup-drift", "--prune-photos-missing", "--db", str(album.db)])
+    assert code == 0
     assert everything(album) == stored
 
 
@@ -236,3 +240,27 @@ def test_an_emptied_library_is_not_forgotten(
     result = album.cli("cleanup-drift", "--prune", env=no_photos_app)
     assert "0 deleted" in result.stdout
     assert everything(album) == stored
+
+
+@pytest.mark.workflow("CLI-07", case="safety", kind="simulated")
+def test_a_drive_that_goes_away_during_the_prune_keeps_its_rows(
+    tmp_path: Path, model: FakeModel, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """One photo is really gone; then the whole folder is, before the rows are deleted."""
+    album = tagged(tmp_path, model)
+    (album.photos / "a" / "1.jpg").unlink()
+
+    def scan_then_unplug(db, **_options):
+        report = scan_drift(db, fetch_membership=lambda: (set(), PLATFORM_UNSUPPORTED))
+        assert report.disk_missing == 1
+        _unplug(album.photos / "a")
+        return report
+
+    monkeypatch.setattr("pyimgtag.commands.cleanup_drift.scan_drift", scan_then_unplug)
+    code = main(["cleanup-drift", "--prune", "--db", str(album.db)])
+
+    shown = capsys.readouterr()
+    assert code == 0
+    assert len(images(album.db)) == 5
+    assert "0 deleted" in shown.out
+    assert "1 row(s) kept" in shown.err

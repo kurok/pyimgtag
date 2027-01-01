@@ -28,6 +28,7 @@ from tests.workflows.library_seed import (
     save_photo,
     serve,
     start_cli,
+    time_limit,
 )
 
 
@@ -43,13 +44,14 @@ class Watch:
     def until(self, pattern: str, lines: int = 400) -> str:
         """Read the log up to the next line that matches *pattern*."""
         assert self.process.stderr is not None
-        for _ in range(lines):
-            line = self.process.stderr.readline()
-            self.log.append(line)
-            if re.search(pattern, line):
-                return line
-            if not line:
-                break
+        with time_limit(self.process):
+            for _ in range(lines):
+                line = self.process.stderr.readline()
+                self.log.append(line)
+                if re.search(pattern, line):
+                    return line
+                if not line:
+                    break
         raise AssertionError(f"no line like {pattern!r} in:\n{''.join(self.log[-30:])}")
 
     def cycles(self, count: int) -> None:

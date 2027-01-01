@@ -264,6 +264,25 @@ def serve(model: FakeModel) -> Iterator[FakeModel]:
         thread.join(5)
 
 
+def expect(
+    result: subprocess.CompletedProcess[str], code: int = 0
+) -> subprocess.CompletedProcess[str]:
+    """Return *result* when its exit code is *code*; keeps the call out of an ``assert``."""
+    assert result.returncode == code, result.stdout + result.stderr
+    return result
+
+
+@contextmanager
+def time_limit(process: subprocess.Popen[str], seconds: float = 60) -> Iterator[None]:
+    """Kill *process* when the block takes too long, so that reading from it ends."""
+    timer = threading.Timer(seconds, process.kill)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
 def start_cli(
     *args: str, home: Path, env: Mapping[str, str] | None = None
 ) -> subprocess.Popen[str]:

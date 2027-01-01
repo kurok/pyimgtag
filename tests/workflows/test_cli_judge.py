@@ -136,6 +136,17 @@ def test_a_failing_model_does_not_touch_a_rating(album: Album, model: FakeModel)
     }
 
 
+@pytest.mark.workflow("CLI-31", case="safety", kind="simulated")
+def test_an_invalid_score_does_not_replace_a_rating(album: Album, model: FakeModel) -> None:
+    judge(album, model)
+    before = rows(album.db, "SELECT * FROM judge_scores ORDER BY file_path")
+    for scores in ({1: 0, 2: 11, 3: -5}, {1: 1000, 2: 0.2, 3: "12"}):
+        model.scores = dict(scores)
+        refused = judge(album, model, expect=3)
+        assert refused.stderr.count("judge failed") == 3
+        assert rows(album.db, "SELECT * FROM judge_scores ORDER BY file_path") == before
+
+
 @pytest.mark.workflow("CLI-31", case="safety", kind="real")
 def test_judge_without_a_server_or_an_output_folder_does_nothing(
     album: Album, model: FakeModel
@@ -146,6 +157,7 @@ def test_judge_without_a_server_or_an_output_folder_does_nothing(
     judge(album, model)
     before = stored(album)
     model.url = "http://127.0.0.1:9"
-    assert "ollama serve" in judge(album, model, expect=1).stderr
+    refused = judge(album, model, expect=1)
+    assert "ollama serve" in refused.stderr
     assert stored(album) == before
     assert images(album.db) == {}
