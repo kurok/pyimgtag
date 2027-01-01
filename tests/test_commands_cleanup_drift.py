@@ -691,7 +691,8 @@ class TestICloudInTheCommand:
         shown = capsys.readouterr()
         assert "0 deleted" in shown.out
         assert "note: 1 row(s) kept: the file is missing from a Photos library" in shown.err
-        assert "Photos does not know every photo that is in the library on the disk" in shown.err
+        assert "every photo of that library that is in the database and on the disk" in shown.err
+        assert "If this stays, Photos may never list some photos" in shown.err
         assert (
             "Recently Deleted stay on the disk for up to 30 days, so try again later" in shown.err
         )

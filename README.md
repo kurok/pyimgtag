@@ -579,16 +579,24 @@ counts as gone only when all of this is true:
 In every other case the row is kept and the library is listed. That is normal
 after you delete photos: those in *Recently Deleted* stay on the disk for up to
 30 days, and until then no missing photo of that library is called gone. Try
-again later.
+again later. If it stays like that, Photos may never list some of the photos.
+Then pyimgtag cannot confirm this library, and only `--prune-unreachable`
+deletes the rows.
 
-One case is left where this is wrong: an older copy of the library is open in
-Photos, and all originals that are still on the disk are in that copy too. Then
-newer photos that are only in iCloud look deleted. Check which library is open
-before you prune, and compare the numbers of the dry run with what you expect.
+Two cases are left where this is wrong, and photos that are only in iCloud look
+deleted:
+
+- An older copy of the library is open in Photos, and all originals that are
+  still on the disk are in that copy too.
+- The answer of Photos leaves photos out, and none of those is on the disk.
+  Nothing shows that the answer has gaps.
+
+So check which library is open before you prune, and compare the numbers of the
+dry run with what you expect.
 
 `--prune-unreachable` deletes the kept rows of both lists, missing folders and
-Photos libraries, so look at the dry run first. It keeps a photo that the open library still has, unless the
-library is not at the stored path any more.
+Photos libraries, so look at the dry run first. It keeps a photo that the open
+library still has, unless the library is not at the stored path any more.
 
 #### `pyimgtag query` — search tagged images
 
@@ -821,8 +829,9 @@ failed, also when others worked, and the last line says how many failed. A file
 that is missing from a Photos library, or that has an `.icloud` file in its
 place, may be only in iCloud: it is skipped and counted as skipped, not as
 failed. When the keywords go to an `.xmp` sidecar that is there, it is written
-without the photo. Any other missing file is a failure, and so is every photo of a library
-that is not there, as when its drive is not connected.
+without the photo. Any other missing file is a failure. For `faces apply` so is
+every photo of a library that is not there, as when its drive is not connected;
+`events apply --write-keywords` always skips the originals of a Photos library.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|

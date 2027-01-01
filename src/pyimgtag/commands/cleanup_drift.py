@@ -120,11 +120,13 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
         if with_gaps:
             _emit(
                 f"note: {len(with_gaps)} row(s) kept: the file is missing from a Photos library, "
-                "but may still be in iCloud. Photos does not know every photo that is in the "
-                "library on the disk, so its answer does not prove that one is gone. That is "
-                "normal after you delete photos: those in Recently Deleted stay on the disk for "
-                "up to 30 days, so try again later. It also happens when an older copy of the "
-                "library is open. Pass --prune-unreachable if the photos are really gone:"
+                "but may still be in iCloud. Photos does not know every photo of that library "
+                "that is in the database and on the disk, so its answer does not prove that one "
+                "is gone. That is normal after you delete photos: those in Recently Deleted stay "
+                "on the disk for up to 30 days, so try again later. It also happens when an "
+                "older copy of the library is open. If this stays, Photos may never list some "
+                "photos, and this library cannot be confirmed. Pass --prune-unreachable if the "
+                "photos are really gone:"
             )
             _emit_folders(set(with_gaps))
         if others:
