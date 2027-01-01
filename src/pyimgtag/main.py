@@ -819,7 +819,12 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
         "--prune",
         action="store_true",
         default=False,
-        help="Delete rows whose backing file is gone from disk (disk_missing).",
+        help=(
+            "Delete rows whose file is gone from a folder that is still in use. A file "
+            "missing from a Photos library counts only when that library is open in "
+            "Photos, Photos does not know the photo, and Photos knows every photo of "
+            "the library that is on the disk."
+        ),
     )
     drift_p.add_argument(
         "--prune-photos-missing",
