@@ -689,7 +689,10 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
                 )
                 skipped += 1
                 continue
-            if only_in_icloud(path):
+            # Route RAW/unsupported extensions to XMP sidecars so we never
+            # corrupt proprietary RAW binaries.
+            to_sidecar = Path(path).suffix.lower() not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
+            if only_in_icloud(path, to_sidecar=to_sidecar):
                 print(f"  {Path(path).name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
                 skipped += 1
                 continue
@@ -698,10 +701,7 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
                 continue
             # merge=True: the event keyword joins the tags the run already
             # wrote rather than replacing somebody's whole keyword list.
-            # Route RAW/unsupported extensions to XMP sidecars so we never
-            # corrupt proprietary RAW binaries.
-            ext = Path(path).suffix.lower()
-            if ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS:
+            if to_sidecar:
                 error = write_xmp_sidecar(
                     path, keywords=[keyword], merge=True, hierarchical=hierarchical
                 )

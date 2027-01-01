@@ -199,6 +199,23 @@ def test_events_apply_export_fails_when_the_library_is_away(tmp_path, capsys, st
     assert capsys.readouterr().err.endswith("; 0 photo(s) copied, 0 skipped, 1 failed.\n")
 
 
+def test_events_apply_keywords_writes_a_sidecar_without_its_photo(tmp_path, capsys):
+    """A RAW file in iCloud Drive: its keywords go to the .xmp file that is there."""
+    for name in (".a.nef.icloud", ".b.jpg.icloud", "a.xmp", "b.xmp"):
+        (tmp_path / name).write_text("x")
+    paths = [str(tmp_path / "a.nef"), str(tmp_path / "b.jpg")]
+    args = argparse.Namespace(write_keywords=True, dry_run=False)
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with (
+            patch.object(db, "event_paths", return_value=paths),
+            patch("pyimgtag.exif_writer.write_xmp_sidecar", return_value=None) as write,
+        ):
+            assert _apply_keywords(args, db, [{"id": 1, "name": "Trip"}]) == 0
+    assert [call.args[0] for call in write.call_args_list] == paths[:1]
+    last = capsys.readouterr().err.splitlines()[-1]
+    assert last == "wrote 1 keyword(s); 0 failed; 1 skipped."
+
+
 def test_events_apply_export_disambiguates_colliding_basenames(tmp_path):
     d1 = tmp_path / "cam1"
     d2 = tmp_path / "cam2"

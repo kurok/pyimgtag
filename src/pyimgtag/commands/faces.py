@@ -593,9 +593,14 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         print("No face-to-person assignments to write.", file=sys.stderr)
         return 0
 
+    from pyimgtag.exif_writer import SUPPORTED_DIRECT_WRITE_EXTENSIONS
+
+    writes = args.dry_run or args.write_exif or args.sidecar_only
     written = failed = skipped = 0
     for image_path, keywords in sorted(image_keywords.items()):
-        if (args.dry_run or args.write_exif or args.sidecar_only) and only_in_icloud(image_path):
+        ext = Path(image_path).suffix.lower()
+        to_sidecar = args.sidecar_only or ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
+        if writes and only_in_icloud(image_path, to_sidecar=to_sidecar):
             skipped += 1
             print(f"  {Path(image_path).name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
             continue

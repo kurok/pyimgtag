@@ -297,14 +297,15 @@ def _may_be_in_icloud(path: Path) -> bool:
 ICLOUD_SKIP_NOTE = "skipped, it may be only in iCloud (the file is not on this disk)"
 
 
-def only_in_icloud(path: str) -> bool:
+def only_in_icloud(path: str, *, to_sidecar: bool = False) -> bool:
     """True when the file is not on the disk and macOS may have taken it off.
 
     A command that writes to photos skips such a file: that is no failed write. When
     the library itself is away or empty, its drive may not be connected. Then the
-    write has failed.
+    write has failed. With *to_sidecar* the write goes to the ``.xmp`` file of the
+    photo; when that file is there, the photo is not needed and not skipped.
     """
-    if _may_be_on_disk(path):
+    if _may_be_on_disk(path) or (to_sidecar and Path(path).with_suffix(".xmp").exists()):
         return False
     package = photos_package(Path(path))
     return _has_placeholder(Path(path)) or (package is not None and _in_use(str(package)))

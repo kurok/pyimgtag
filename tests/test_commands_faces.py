@@ -856,6 +856,29 @@ class TestHandleFacesApplyMore:
         last = capsys.readouterr().err.splitlines()[-1]
         assert last == "Wrote person keywords to 0/2 image(s); 2 failed."
 
+    @pytest.mark.parametrize(
+        ("name", "flag", "written"),
+        [
+            ("a.heic", "sidecar_only", True),
+            ("a.nef", "write_exif", True),
+            ("a.heic", "write_exif", False),
+        ],
+    )
+    def test_a_sidecar_on_the_disk_is_written_without_its_photo(
+        self, tmp_path, capsys, name, flag, written
+    ):
+        """The keywords go to the .xmp file, which needs no photo."""
+        original = tmp_path / "L.photoslibrary" / "originals" / "A" / name
+        original.parent.mkdir(parents=True)
+        original.with_suffix(".xmp").write_text("x")
+        self._setup_person_with_face(tmp_path, image=str(original))
+        args = _make_args(db=str(tmp_path / "test.db"), **{flag: True})
+        with patch("pyimgtag.commands.faces._write_person_keywords", return_value=None) as write:
+            assert _handle_faces_apply(args) == 0
+        assert write.called == written
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last.startswith(f"Wrote person keywords to {int(written)}/1 image(s)")
+
     def test_dry_run_does_not_count_what_it_would_skip(self, tmp_path, capsys):
         db_path, _ = self._photos_on_and_off_the_disk(tmp_path)
         args = _make_args(db=str(db_path), write_exif=True, dry_run=True)

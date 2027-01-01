@@ -820,7 +820,8 @@ again, repeat `faces apply` and `events apply`. Both exit 1 when a keyword write
 failed, also when others worked, and the last line says how many failed. A file
 that is missing from a Photos library, or that has an `.icloud` file in its
 place, may be only in iCloud: it is skipped and counted as skipped, not as
-failed. Any other missing file is a failure, and so is every photo of a library
+failed. When the keywords go to an `.xmp` sidecar that is there, it is written
+without the photo. Any other missing file is a failure, and so is every photo of a library
 that is not there, as when its drive is not connected.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
