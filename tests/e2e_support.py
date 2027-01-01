@@ -35,6 +35,9 @@ def child_env(home: Path, extra: Mapping[str, str] | None = None) -> dict[str, s
     env["PYTHONIOENCODING"] = "utf-8"
     # The CLI otherwise asks PyPI for a newer release on every invocation.
     env["PYIMGTAG_NO_UPDATE_CHECK"] = "1"
+    # Model downloads and cloud calls fail at once: nothing listens on this port.
+    env["HTTPS_PROXY"] = env["https_proxy"] = "http://127.0.0.1:9"
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
     env.pop("PYIMGTAG_DB", None)
     if extra:
         env.update(extra)

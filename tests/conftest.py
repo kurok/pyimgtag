@@ -4,10 +4,27 @@ from __future__ import annotations
 
 import pytest
 
+from tests.home_isolation import isolate_home
 from tests.workflow_evidence import (  # noqa: F401 — pytest finds these hooks here
     pytest_collection_modifyitems,
     pytest_configure,
 )
+
+# Before anything imports pyimgtag: some of its paths are computed at import time.
+isolate_home()
+
+
+@pytest.fixture(autouse=True)
+def _no_model_downloads(monkeypatch):
+    """Refuse to fetch models. ``e2e_support.child_env`` does it for children.
+
+    Tests of the download code patch ``urlretrieve`` themselves.
+    """
+
+    def refuse(url, *_args, **_kwargs):
+        raise OSError(f"tests must not download {url}")
+
+    monkeypatch.setattr("urllib.request.urlretrieve", refuse)
 
 
 @pytest.fixture(autouse=True)

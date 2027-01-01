@@ -150,12 +150,12 @@ def test_status_totals_match_the_rows_in_text_and_json(tmp_path): ...
 To write the outcomes per row, name a file. This works with and without xdist, and two runs of one tree give the same bytes.
 
 ```zsh
-PYIMGTAG_WORKFLOW_REPORT=workflows.json HOME=$(mktemp -d) python -m pytest tests/workflows -q
+PYIMGTAG_WORKFLOW_REPORT=workflows.json python -m pytest tests/workflows -q
 ```
 
 Each row has a `summary` with the worst outcome per kind and case: `passed`, `failed`, `skipped`, `xfailed` or `missing`. Skipped tests keep their reason. If `exit_status` is not 0 or `unattributed_failures` is not empty, the run is not evidence. The Docker run saves the same data in `suite/workflows.json` and `normalized.json`.
 
-`HOME` is changed above because some tests of the default suite use the default cache directory. Do this for every local test run on a Mac with a real library.
+You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
 
 **Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test that names the row, or a document:
 
