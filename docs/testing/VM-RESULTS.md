@@ -24,14 +24,14 @@ The untagged photo picked up darktable's default one star. A full path here mean
 
 ## Docker Desktop
 
-1 January 2027, commit `215f54b`, Debian 13 on arm64, Python 3.12.16, ExifTool 13.25, FFmpeg 7.1.6 and darktable 5.0.1. The check containers had no network and read-only inputs. Two questions have separate answers here.
+1 January 2027, commit `eb0eacc`, Debian 13 on arm64, Python 3.12.16, ExifTool 13.25, FFmpeg 7.1.6 and darktable 5.0.1. The check containers had no network and read-only inputs. Two questions have separate answers here.
 
 **Does the harness work? Yes.**
 
-- Two complete runs exited with code 1 and wrote byte-identical normalized results, SHA-256 `35bcbfc7bae5feb43299e5ef7fffbd65d8f885cbaae68e0d6067160fc78d2b37`. Both reused the same dependency images. They took under a minute each.
-- All eight project checks passed. The default suite passed 3,900 tests with none failed or skipped. The focused run passed 168 of the same tests. The browser and screenshot suites were not part of this run.
+- Two complete runs exited with code 1 and wrote byte-identical normalized results, SHA-256 `a8f6f4c66b58c01320e515ee61f6a77aa64d34d5ecb270cc5031b2dcf54839d7`. Both reused the same dependency images. They took under a minute each.
+- All eight project checks passed. The default suite passed 3,964 tests with none failed or skipped. The focused run passed 168 of the same tests. The browser and screenshot suites were not part of this run.
 - A manifest with one wrong path for the first photo also exited with code 1. It listed the missing and the unexpected path, and every row after it was complete in both catalogs.
-- A build that was broken on purpose exited with code 2. An interrupted run left no container, and `--status` then exited with code 3.
+- A build that was broken on purpose exited with code 2. An interrupted run left no container, and `--status` then exited with code 3. These two checks and the one with the wrong path ran on commit `215f54b`.
 
 **Does darktable 5.0.1 show what we expect? Not for the JPEG.** This is the reason for exit code 1. It stays strict, with no exception in the manifest.
 
@@ -51,7 +51,7 @@ Neither catalog had unexpected or repeated names or files. The only extra tag wa
 | 5.0.1 on Linux | 2 of 2. It saves 4 as its default | 0 of 2 | 0 of 2 | 2 of 2 | 0 of 2 |
 | 5.8.0 on macOS, 31 December 2026 | None | None | None | All tagged cases | None |
 
-So the setting means the same in both versions, and only the default differs. The flag changed nothing else on Linux.
+So the setting means the same in both versions, and only the default differs. The flag changed nothing else on Linux. The JPEG misses the flat Óbidos tag with every value, so the run lists it five times.
 
 An earlier run on 31 December 2026 stopped at the first missing name and could not report the sidecar or the caption. The version of `read-darktable.py` that was committed afterwards could not open the tag database at all, because of a missing `f` prefix. Its FAIL said nothing about darktable.
 
