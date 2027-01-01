@@ -78,8 +78,9 @@ trap 'cleanup; rm -f "$TMP_DB"' EXIT INT TERM
 
 # The smoke tests open /edit, which asks Apple Photos about the library through
 # osascript. Leave its directories out of PATH so that a Mac's own library stays
-# untouched. Find python3 first: one of those directories may hold it.
-PYTHON="$(command -v python3)"
+# untouched. Find the real interpreter first: one of those directories may hold
+# it, and a pyenv-style shim needs tools from them to start.
+PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
 SMOKE_PATH=""
 IFS=':' read -r -a PATH_DIRS <<<"$PATH"
 for dir in "${PATH_DIRS[@]}"; do
