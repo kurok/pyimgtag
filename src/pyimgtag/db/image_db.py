@@ -66,6 +66,10 @@ class ImageDB:
     def mark_done(self, file_path: Path, result: ImageResult) -> None:
         """Record a processed image result.
 
+        The hash and dimensions of an earlier ``dedup scan`` are kept only while
+        the file has the recorded size and mtime: a changed file may be another
+        picture, and a stale hash would offer it as a duplicate.
+
         If ``file_path.stat()`` fails (permission error, vanished file), the
         stored size/mtime fall back to ``0``/``0.0``. Such a row can never match
         a real file in :meth:`is_processed`, so the file would be re-processed on
@@ -109,7 +113,18 @@ class ImageDB:
                 nearest_region = excluded.nearest_region,
                 nearest_country = excluded.nearest_country,
                 image_date = excluded.image_date,
-                phash = COALESCE(excluded.phash, processed_images.phash),
+                phash = COALESCE(excluded.phash, CASE
+                    WHEN processed_images.file_size IS excluded.file_size
+                     AND processed_images.file_mtime IS excluded.file_mtime
+                    THEN processed_images.phash END),
+                width = CASE
+                    WHEN processed_images.file_size IS excluded.file_size
+                     AND processed_images.file_mtime IS excluded.file_mtime
+                    THEN processed_images.width END,
+                height = CASE
+                    WHEN processed_images.file_size IS excluded.file_size
+                     AND processed_images.file_mtime IS excluded.file_mtime
+                    THEN processed_images.height END,
                 gps_lat = excluded.gps_lat,
                 gps_lon = excluded.gps_lon,
                 media_type = excluded.media_type,
@@ -964,8 +979,10 @@ class ImageDB:
             chunk = paths[start : start + self._DELETE_BATCH_SIZE]
             placeholders = ",".join("?" * len(chunk))
             for table, col in self._SATELLITE_DELETE_TABLES:
+                # The record of a quarantined copy stays: undo needs it.
+                keep = " AND action IS NOT 'move'" if table == "dedup_members" else ""
                 self._conn.execute(
-                    f"DELETE FROM {table} WHERE {col} IN ({placeholders})",  # nosec B608
+                    f"DELETE FROM {table} WHERE {col} IN ({placeholders}){keep}",  # nosec B608
                     chunk,
                 )
         # Prune parent events left empty and unresolved dedup groups left with <2 copies,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 from collections import deque
 from pathlib import Path
 
@@ -29,6 +30,44 @@ def compute_phash(image_path: str | Path) -> str | None:
             return str(imagehash.phash(img))
     except Exception:  # noqa: BLE001 — includes PIL.Image.DecompressionBombError, zlib.error, etc.
         return None
+
+
+def removal_problem(keeper: dict, loser: dict) -> str | None:
+    """Why removing *loser* could lose a picture, or None when it is safe.
+
+    The plan comes from hashes of an earlier scan. Since then the copy to keep
+    may have been deleted, damaged or replaced, and the loser may have become
+    another picture. So a file that no longer has the size and time recorded
+    with its hash is hashed again and must give the same hash.
+
+    Args:
+        keeper: The group member that stays, from ``DedupDB.list_groups``.
+        loser: The group member about to be moved or trashed.
+    """
+    if _is_same_file(keeper["file_path"], loser["file_path"]):
+        return f"it is the same file as {keeper['file_path']}"
+    for member in (keeper, loser):
+        path = member["file_path"]
+        try:
+            found = os.stat(path)
+        except OSError as exc:
+            return f"{path} cannot be read ({exc.strerror or exc})"
+        recorded = (member.get("file_size"), member.get("file_mtime"))
+        if member.get("phash") and (found.st_size, found.st_mtime) == recorded:
+            continue
+        if not member.get("phash") or compute_phash(path) != member["phash"]:
+            return f"{path} changed since the scan; run 'pyimgtag dedup scan' again"
+    return None
+
+
+def _is_same_file(one: str, other: str) -> bool:
+    """True for two names of one file, except hard links: each of those keeps the data."""
+    try:
+        if not os.path.samefile(one, other):
+            return False
+        return os.path.realpath(one) == os.path.realpath(other) or os.stat(one).st_nlink < 2
+    except OSError:
+        return False
 
 
 def hamming_distance(hash1: str, hash2: str) -> int:

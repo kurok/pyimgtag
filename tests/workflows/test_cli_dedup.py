@@ -1,0 +1,502 @@
+"""CLI-36 to CLI-39: ``dedup scan``, ``list``, ``resolve`` and ``undo`` on real files.
+
+Every command is the real CLI in a child process. The OS trash is used on Linux
+only, where the temporary home of the child process holds it.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import shutil
+import sqlite3
+import subprocess  # nosec B404 — types only
+import sys
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+
+import imagehash
+import pytest
+from PIL import Image
+
+from pyimgtag.main import main
+from pyimgtag.models import ImageResult, JudgeResult, JudgeScores
+from pyimgtag.progress_db import ProgressDB
+from tests.e2e_support import run_cli
+from tests.workflows.library_seed import hashes, images, rows, save_photo, sha256
+
+Result = subprocess.CompletedProcess[str]
+
+
+class Library:
+    """A folder of photos, its database and the ``dedup`` command for both."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.photos = home / "photos"
+        self.quarantine = home / "quarantine"
+        self.db = home / "progress.db"
+
+    def add(self, name: str, number: int, **options: object) -> Path:
+        path = save_photo(self.photos / name, number, **options)  # type: ignore[arg-type]
+        self.record(path)
+        return path
+
+    def record(self, path: Path) -> None:
+        """Store *path* the way a finished ``run`` does."""
+        with ProgressDB(self.db) as db:
+            db.mark_done(
+                path, ImageResult(file_path=str(path), file_name=path.name, tags=["castle"])
+            )
+
+    def dedup(self, *args: str, env: dict[str, str] | None = None) -> Result:
+        return run_cli("dedup", *args, "--db", str(self.db), home=self.home, env=env)
+
+    def scan(self, *args: str) -> Result:
+        result = self.dedup("scan", *args)
+        assert result.returncode == 0, result.stderr
+        return result
+
+    def groups(self, *args: str) -> list[dict]:
+        result = self.dedup("list", "--format", "json", *args)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)["groups"]
+
+    def plan(self) -> list[set[str]]:
+        """The file names of every unresolved group."""
+        return [{Path(m["file_path"]).name for m in g["members"]} for g in self.groups()]
+
+    def move(self, *args: str) -> Result:
+        return self.dedup("resolve", "--move-to", str(self.quarantine), *args)
+
+    def records(self) -> list[dict]:
+        """Everything the database knows about groups and what was done to them."""
+        return [
+            *rows(self.db, "SELECT * FROM dedup_groups ORDER BY id"),
+            *rows(self.db, "SELECT * FROM dedup_members ORDER BY group_id, file_path"),
+        ]
+
+
+@pytest.fixture
+def library(tmp_path: Path) -> Library:
+    return Library(tmp_path)
+
+
+@pytest.fixture
+def pair(library: Library) -> Library:
+    """``big.jpg`` and its smaller copy, scanned: big is the one to keep."""
+    library.add("big.jpg", 1, scale=2)
+    library.add("small.jpg", 1)
+    library.scan()
+    return library
+
+
+# --- scan ------------------------------------------------------------------
+
+
+@pytest.mark.workflow("CLI-36", case="success", kind="real")
+def test_scan_groups_duplicates_within_the_threshold(library: Library) -> None:
+    library.add("castle.jpg", 1, scale=2)
+    library.add("copies/castle.jpg", 1)
+    library.add("copies/castle.png", 1)
+    library.add("beach.jpg", 2)
+    near = library.add("burst-1.jpg", 3)
+    other = library.photos / "burst-2.jpg"
+    with Image.open(near) as image:
+        # A second frame of the scene: the left part of the view has changed.
+        image.paste("white", (0, 40, 45, 110))
+        image.save(other, quality=90)
+    library.record(other)
+    with Image.open(near) as one, Image.open(other) as two:
+        distance = imagehash.phash(one) - imagehash.phash(two)
+    assert 5 < distance <= 16, "the fixture needs a near miss of the default threshold"
+
+    default = library.scan()
+    assert "Hashed 6 image(s)" in default.stdout
+    (group,) = library.groups()
+    assert group["kind"] == "duplicate"
+    assert {Path(m["file_path"]).relative_to(library.photos).as_posix() for m in group["members"]}
+    assert [len(names) for names in library.plan()] == [2]  # castle.jpg twice, castle.png
+    assert len(group["members"]) == 3
+
+    library.scan("--threshold", str(distance - 1))
+    assert len(library.groups()) == 1
+    library.scan("--threshold", str(distance))
+    assert {g["kind"]: g["count"] for g in library.groups()} == {"duplicate": 3, "burst": 2}
+
+
+@pytest.mark.workflow("CLI-36", case="safety", kind="real")
+@pytest.mark.parametrize("tagged_again", [False, True])
+def test_scan_hashes_a_replaced_photo_again(pair: Library, tagged_again: bool) -> None:
+    """A stale hash would offer a unique photo for deletion."""
+    replaced = save_photo(pair.photos / "small.jpg", 2, scale=1.5)
+    if tagged_again:
+        pair.record(replaced)
+    before = hashes(pair.photos)
+
+    pair.scan()
+
+    assert pair.plan() == []
+    pair.scan("--rehash")
+    assert pair.plan() == []
+    assert hashes(pair.photos) == before
+
+
+@pytest.mark.workflow("CLI-36", case="safety", kind="real")
+def test_scan_leaves_out_what_it_cannot_compare(library: Library) -> None:
+    library.add("castle.jpg", 1)
+    library.add("beach.jpg", 2)
+    library.add("gone.jpg", 1).unlink()
+    (library.photos / "broken.jpg").write_bytes(b"\xff\xd8 not a picture")
+    library.record(library.photos / "broken.jpg")
+    before = hashes(library.photos)
+
+    result = library.scan()
+
+    assert "Skipped 1 row(s) whose file is missing from disk." in result.stdout
+    assert "Skipped 1 row(s) that could not be decoded." in result.stdout
+    assert library.plan() == []
+    assert hashes(library.photos) == before
+
+
+# --- list ------------------------------------------------------------------
+
+
+@pytest.mark.workflow("CLI-37", case="success", kind="real")
+def test_list_shows_the_keepers_and_hides_resolved_groups(library: Library) -> None:
+    library.add("a-small.jpg", 1)
+    library.add("a-big.jpg", 1, scale=2)
+    library.add("b-plain.jpg", 2, scale=2)
+    rated = library.add("b-rated.jpg", 2)
+    with ProgressDB(library.db) as db:
+        db.save_judge_result(
+            JudgeResult(
+                file_path=str(rated),
+                file_name=rated.name,
+                scores=JudgeScores(score=9),
+                weighted_score=9,
+                core_score=9,
+                visible_score=9,
+            )
+        )
+    library.scan()
+
+    def keepers(*args: str) -> dict[int, str]:
+        return {g["id"]: Path(g["best_path"]).name for g in library.groups(*args)}
+
+    assert list(keepers().values()) == ["a-big.jpg", "b-rated.jpg"]
+    by_size = keepers("--prefer", "resolution")
+    assert list(by_size.values()) == ["a-big.jpg", "b-plain.jpg"]
+    small = library.photos / "a-small.jpg"
+    first, second = library.groups()
+    assert first["reclaimable_bytes"] == small.stat().st_size
+
+    assert library.move("--group", str(first["id"])).returncode == 0
+    assert list(keepers()) == [second["id"]]
+    assert list(keepers("--include-resolved")) == [first["id"], second["id"]]
+    table = library.dedup("list", "--include-resolved").stdout
+    assert f"{library.photos / 'a-big.jpg'} (resolved)" in table
+
+
+@pytest.mark.workflow("CLI-37", case="safety", kind="real")
+def test_list_changes_nothing(pair: Library) -> None:
+    files, records, stored = hashes(pair.photos), pair.records(), images(pair.db)
+    for args in ([], ["--include-resolved"], ["--prefer", "size"], ["--format", "json"]):
+        assert pair.dedup("list", *args).returncode == 0
+    assert pair.dedup("list", "--prefer", "beauty").returncode == 2
+    assert (hashes(pair.photos), pair.records(), images(pair.db)) == (files, records, stored)
+
+
+# --- resolve ---------------------------------------------------------------
+
+
+@pytest.mark.workflow("CLI-38", case="success", kind="real")
+def test_resolve_previews_and_then_moves_the_copy(pair: Library) -> None:
+    files, records = hashes(pair.photos), pair.records()
+    for args in (
+        [],
+        ["--move-to", str(pair.quarantine), "--dry-run"],
+        ["--delete", "--yes", "--dry-run"],
+    ):
+        preview = pair.dedup("resolve", *args)
+        assert preview.returncode == 0, preview.stderr
+        assert f"[plan]   keep {pair.photos / 'big.jpg'}" in preview.stdout
+        assert "Nothing was changed." in preview.stdout
+    assert (hashes(pair.photos), pair.records()) == (files, records)
+    assert not pair.quarantine.exists()
+
+    moved = pair.move()
+
+    assert moved.returncode == 0, moved.stderr
+    assert hashes(pair.photos) == {"big.jpg": files["big.jpg"]}
+    assert list(hashes(pair.quarantine).values()) == [files["small.jpg"]]
+    assert pair.plan() == []
+
+
+@pytest.mark.workflow("CLI-38", case="success", kind="real")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="elsewhere the trash belongs to the person who runs the tests",
+)
+def test_resolve_delete_uses_the_os_trash(pair: Library) -> None:
+    pytest.importorskip("send2trash", reason="needs the [dedup] extra")
+    digest = sha256(pair.photos / "small.jpg")
+
+    result = pair.dedup("resolve", "--delete", "--yes", env={"XDG_DATA_HOME": str(pair.home / "x")})
+
+    assert result.returncode == 0, result.stderr
+    assert list(hashes(pair.photos)) == ["big.jpg"]
+    trashed = hashes(pair.home / "x" / "Trash" / "files")
+    assert trashed == {"small.jpg": digest}
+    undo = pair.dedup("undo")
+    assert "must be restored from there manually" in undo.stderr
+    assert list(hashes(pair.photos)) == ["big.jpg"]
+
+
+BROKEN_TRASH = [
+    pytest.param(None, 2, "--delete requires --yes", id="not-confirmed"),
+    pytest.param("raise ImportError('no')", 1, "pyimgtag[dedup]", id="not-installed"),
+    pytest.param(
+        "def send2trash(path):\n    raise PermissionError('trash is full')",
+        1,
+        "trash failed: trash is full",
+        id="refuses",
+    ),
+]
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
+@pytest.mark.parametrize(("module", "code", "message"), BROKEN_TRASH)
+def test_resolve_delete_refuses_without_confirmation_or_trash(
+    pair: Library, module: str | None, code: int, message: str
+) -> None:
+    files, records = hashes(pair.photos), pair.records()
+    args, env = ["--delete"], None
+    if module is not None:
+        stub = pair.home / "stub"
+        stub.mkdir()
+        (stub / "send2trash.py").write_text(module, encoding="utf-8")
+        source = Path(__file__).resolve().parents[2] / "src"
+        args, env = ["--delete", "--yes"], {"PYTHONPATH": f"{stub}{os.pathsep}{source}"}
+
+    result = pair.dedup("resolve", *args, env=env)
+
+    assert result.returncode == code
+    assert message in result.stderr
+    assert (hashes(pair.photos), pair.records()) == (files, records)
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
+@pytest.mark.parametrize("damage", ["deleted", "truncated", "replaced"])
+def test_resolve_never_removes_the_last_good_copy(pair: Library, damage: str) -> None:
+    """The copy to keep was fine when it was scanned, and is not any more."""
+    keeper, good = pair.photos / "big.jpg", pair.photos / "small.jpg"
+    digest = sha256(good)
+    if damage == "deleted":
+        keeper.unlink()
+    elif damage == "truncated":
+        keeper.write_bytes(keeper.read_bytes()[:2000])
+    else:
+        save_photo(keeper, 2, scale=2)
+
+    result = pair.move()
+
+    assert sha256(good) == digest, result.stdout + result.stderr
+    assert result.returncode == 1
+    assert hashes(pair.quarantine) == {}
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
+def test_resolve_keeps_a_photo_that_was_replaced_after_the_scan(pair: Library) -> None:
+    unique = save_photo(pair.photos / "small.jpg", 2)
+    digest = sha256(unique)
+
+    result = pair.move()
+
+    assert result.returncode == 1
+    assert "changed since the scan" in result.stderr
+    assert sha256(unique) == digest
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
+def test_resolve_accepts_a_copy_whose_metadata_was_edited(pair: Library) -> None:
+    """Another size and date, but the same picture: still a duplicate."""
+    with Image.open(pair.photos / "small.jpg") as image:
+        exif = image.getexif()
+        exif[0x010E] = "a caption"
+        image.save(pair.photos / "small.jpg", quality="keep", exif=exif)
+    assert pair.move().returncode == 0
+    assert list(hashes(pair.photos)) == ["big.jpg"]
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
+def test_a_link_is_not_a_copy(library: Library) -> None:
+    """Keeping the link and removing its target would leave no picture at all."""
+    real = library.add("real.jpg", 1)
+    alias = library.photos / "alias.jpg"
+    try:
+        alias.symlink_to(real)
+    except OSError as exc:
+        pytest.skip(f"this system cannot create symbolic links here: {exc}")
+    library.record(alias)
+    digest = sha256(real)
+    library.scan()
+    assert library.plan() == []
+
+    # A plan made before the scan knew about links.
+    with ProgressDB(library.db) as db:
+        db.replace_unresolved_dedup_groups([("duplicate", [str(alias), str(real)])], 5)
+    result = library.move()
+
+    assert sha256(alias) == sha256(real) == digest, result.stdout
+    assert hashes(library.quarantine) == {}
+
+
+@pytest.fixture
+def other_file_system(tmp_path: Path) -> Iterator[Path]:
+    shared = Path("/dev/shm")  # nosec B108 — a second file system, used through mkdtemp
+    if not os.access(shared, os.W_OK) or shared.stat().st_dev == tmp_path.stat().st_dev:
+        pytest.skip("needs a second writable file system at /dev/shm")
+    folder = Path(tempfile.mkdtemp(prefix="pyimgtag-", dir=shared))
+    yield folder
+    shutil.rmtree(folder)
+
+
+@pytest.mark.workflow("CLI-38", case="success", kind="real")
+@pytest.mark.workflow("CLI-39", case="success", kind="real")
+def test_the_quarantine_can_be_on_another_file_system(
+    pair: Library, other_file_system: Path
+) -> None:
+    before = hashes(pair.photos)
+    modified = (pair.photos / "small.jpg").stat().st_mtime
+    pair.quarantine = other_file_system
+
+    assert pair.move().returncode == 0
+    assert list(hashes(pair.photos)) == ["big.jpg"]
+    assert list(hashes(other_file_system).values()) == [before["small.jpg"]]
+
+    assert pair.dedup("undo").returncode == 0
+    assert hashes(pair.photos) == before
+    assert (pair.photos / "small.jpg").stat().st_mtime == pytest.approx(modified, abs=1e-3)
+    assert hashes(other_file_system) == {}
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="simulated")
+def test_a_disk_that_fills_up_during_the_move_loses_nothing(
+    pair: Library, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The other file system and the full disk are simulated in this process."""
+    before, records = hashes(pair.photos), pair.records()
+
+    def rename(_source: object, target: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link", str(target))
+
+    def copy_half(source: str | Path, target: str | Path) -> None:
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data[: len(data) // 2])
+        raise OSError(errno.ENOSPC, "No space left on device", str(target))
+
+    with monkeypatch.context() as patched:
+        patched.setattr("pyimgtag.dedup_groups.os.rename", rename)
+        patched.setattr("pyimgtag.dedup_groups.shutil.copy2", copy_half)
+        code = main(["dedup", "resolve", "--move-to", str(pair.quarantine), "--db", str(pair.db)])
+
+    assert code == 1
+    assert "No space left on device" in capsys.readouterr().err
+    assert hashes(pair.photos) == before
+    assert hashes(pair.quarantine) == {}
+    assert pair.records() == records
+    assert pair.move().returncode == 0
+
+
+# --- undo ------------------------------------------------------------------
+
+
+@pytest.mark.workflow("CLI-39", case="success", kind="real")
+def test_undo_restores_every_byte_and_the_plan(pair: Library) -> None:
+    pair.add("beach.jpg", 2)
+    pair.add("more/beach.jpg", 2)
+    pair.scan()
+    before, plan = hashes(pair.photos), pair.plan()
+    times = {name: (pair.photos / name).stat().st_mtime_ns for name in before}
+    assert pair.move().returncode == 0
+    assert len(hashes(pair.photos)) == 2
+
+    undo = pair.dedup("undo")
+
+    assert undo.returncode == 0, undo.stderr
+    assert "Restored 2 file(s)" in undo.stdout
+    assert hashes(pair.photos) == before
+    assert {name: (pair.photos / name).stat().st_mtime_ns for name in before} == times
+    assert hashes(pair.quarantine) == {}
+    assert pair.plan() == plan
+    assert "Nothing to undo" in pair.dedup("undo").stderr
+
+
+@pytest.mark.workflow("CLI-39", case="safety", kind="real")
+def test_undo_does_not_overwrite_or_forget_on_a_collision(pair: Library) -> None:
+    """A camera has used the name again before the undo."""
+    before = hashes(pair.photos)
+    assert pair.move().returncode == 0
+    newcomer = save_photo(pair.photos / "small.jpg", 2)
+    digest = sha256(newcomer)
+
+    for _ in range(2):  # the record stays, so it can be tried again
+        undo = pair.dedup("undo")
+        assert undo.returncode == 1
+        assert f"{newcomer} is in use by another file" in undo.stderr
+        assert sha256(newcomer) == digest
+        assert list(hashes(pair.quarantine).values()) == [before["small.jpg"]]
+
+    newcomer.rename(pair.photos / "new.jpg")
+    assert pair.dedup("undo").returncode == 0
+    assert hashes(pair.photos) == {**before, "new.jpg": digest}
+
+
+@pytest.mark.workflow("CLI-39", case="safety", kind="real")
+def test_a_second_resolve_does_not_forget_a_moved_copy_on_a_collision(pair: Library) -> None:
+    """The first resolve stopped half-way, so the group is still in the plan."""
+    before = hashes(pair.photos)
+    assert pair.move().returncode == 0
+    with sqlite3.connect(pair.db) as connection:
+        connection.execute("UPDATE dedup_groups SET resolved_at = NULL")
+    connection.close()
+    newcomer = save_photo(pair.photos / "small.jpg", 2)
+
+    assert f"already move: {newcomer}" in pair.move().stdout
+    newcomer.unlink()
+    assert pair.dedup("undo").returncode == 0
+    assert hashes(pair.photos) == before
+
+
+@pytest.mark.workflow("CLI-39", case="safety", kind="real")
+def test_undo_reports_a_copy_that_is_gone_and_restores_the_rest(pair: Library) -> None:
+    pair.add("tiny.jpg", 1, scale=0.5)
+    pair.scan()
+    before = hashes(pair.photos)
+    assert pair.move().returncode == 0
+    (lost,) = pair.quarantine.rglob("tiny.jpg")
+    lost.unlink()
+
+    undo = pair.dedup("undo")
+
+    assert undo.returncode == 1
+    assert "lost: neither" in undo.stderr
+    assert "Restored 1 file(s)" in undo.stdout
+    assert hashes(pair.photos) == {k: v for k, v in before.items() if k != "tiny.jpg"}
+
+
+@pytest.mark.workflow("CLI-39", case="safety", kind="real")
+def test_undo_still_works_after_the_moved_rows_were_pruned(pair: Library) -> None:
+    """``cleanup-drift --prune`` sees the moved photo as missing from its folder."""
+    before = hashes(pair.photos)
+    assert pair.move().returncode == 0
+    with ProgressDB(pair.db) as db:
+        assert db.delete_image_rows([str(pair.photos / "small.jpg")]) == 1
+
+    undo = pair.dedup("undo")
+
+    assert "Restored 1 file(s)" in undo.stdout
+    assert hashes(pair.photos) == before

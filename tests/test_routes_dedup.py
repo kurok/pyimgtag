@@ -328,3 +328,42 @@ def test_api_apply_skips_copies_an_earlier_run_moved_and_refuses_a_moved_keeper(
     assert Path(big).exists()
     assert db.get_dedup_group(group_id)["resolved_at"] is not None
     db.close()
+
+
+def _post(db: ProgressDB, action: str, **body: object) -> dict:
+    return _client(db).post(f"/dedup/api/{action}", json=body).json()
+
+
+def test_api_apply_leaves_the_copy_when_the_kept_one_is_gone_or_changed(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    body = {"group_ids": [group_id], "keep": {str(group_id): big}, "move_to": str(tmp_path / "q")}
+
+    Path(big).write_bytes(b"another picture")
+    changed = _post(db, "apply", **body)
+    assert changed["ok"] is False and changed["moved"] == 0
+    assert "changed since the scan" in changed["errors"][0]
+
+    Path(big).unlink()
+    gone = _post(db, "apply", **body)
+    assert gone["ok"] is False and gone["moved"] == 0
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()
+
+
+def test_api_undo_keeps_the_record_when_another_photo_has_the_name(tmp_path):
+    db, small, _big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    applied = _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))
+    assert applied["moved"] == 1
+    Path(small).write_bytes(b"newcomer")
+
+    refused = _post(db, "undo", group_id=group_id)
+    assert refused["ok"] is False
+    assert "another file has this name now" in refused["errors"][0]
+    assert Path(small).read_bytes() == b"newcomer"
+
+    Path(small).unlink()
+    assert _post(db, "undo", group_id=group_id)["restored"] == 1
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()

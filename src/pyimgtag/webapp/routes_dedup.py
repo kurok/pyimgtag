@@ -25,11 +25,13 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
+from pyimgtag.dedup import removal_problem
 from pyimgtag.dedup_groups import (
     CRITERIA,
     action_never_completed,
     free_destination,
     in_place,
+    is_leftover_of,
     is_photos_library_path,
     parse_prefer,
     quarantine_destination,
@@ -107,6 +109,7 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
     tagged = 0
     errors: list[str] = []
     acted = False
+    kept = next(m for m in group["members"] if m["file_path"] == keep_path)
     if group.get("keep_path") != keep_path:
         # Pin the keeper before acting, so a re-run keeps the same copy.
         db.set_dedup_keep_path(group["id"], keep_path)
@@ -133,6 +136,10 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             errors.append(
                 f"{Path(path).name}: quarantine folder must differ from the photo's directory"
             )
+            continue
+        problem = removal_problem(kept, member)
+        if problem:
+            errors.append(f"{Path(path).name}: left in place, {problem}")
             continue
         # Record before moving, so no file reaches the quarantine unrecorded.
         db.record_dedup_action(group["id"], path, ACTION_MOVE, str(dest))
@@ -165,7 +172,12 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
         source = Path(member["moved_to"])
         target = Path(member["file_path"])
         if target.exists():
-            continue  # the original is in place; never overwrite it
+            # Never overwrite what is there: the original, or a newer photo.
+            if source.exists() and not is_leftover_of(source, target):
+                errors.append(
+                    f"{target.name}: another file has this name now; the copy stays at {source}"
+                )
+            continue
         if not source.exists() and not source.parent.is_dir():
             # Unplugged or unmounted quarantine: keep the record for later.
             errors.append(
@@ -296,8 +308,8 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
                         continue
                     if not in_place(members[keep_path]):
                         errors.append(
-                            f"group {group_id}: the copy to keep was already moved; "
-                            "undo the group first"
+                            f"group {group_id}: the copy to keep was already moved or is gone; "
+                            "undo the group or scan again first"
                         )
                         continue
                     stored = raw.get("keep_path")

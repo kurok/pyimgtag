@@ -770,7 +770,7 @@ def test_an_interrupted_cross_device_copy_never_replaces_the_original(tmp_path, 
 
     def _partial_copy_then_ctrl_c(src, dst, **kwargs):
         Path(dst).parent.mkdir(parents=True, exist_ok=True)
-        Path(dst).write_bytes(b"trunc")  # what an interrupted copy2 leaves
+        Path(dst).write_bytes(Path(src).read_bytes()[:5])  # what an interrupted copy2 leaves
         raise KeyboardInterrupt
 
     from pyimgtag.commands import dedup as dedup_mod

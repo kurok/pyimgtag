@@ -21,15 +21,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
+from pyimgtag.dedup import removal_problem
 from pyimgtag.dedup_groups import (
     DEFAULT_THRESHOLD,
     action_never_completed,
     free_destination,
+    is_leftover_of,
     is_photos_library_path,
     parse_prefer,
     pick_keeper,
@@ -82,6 +85,16 @@ def _measure(path: Path) -> tuple[str | None, int | None, int | None]:
         return None, None, None
 
 
+def _without_links(records: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Drop symbolic links to a photo that is listed itself: they are not a copy of it."""
+    known = {path for path, _ in records}
+    return [
+        (path, phash)
+        for path, phash in records
+        if not (os.path.islink(path) and os.path.realpath(path) in known)
+    ]
+
+
 def _resolve_prefer(args: argparse.Namespace) -> tuple[str, ...]:
     return parse_prefer(getattr(args, "prefer", None))
 
@@ -117,12 +130,13 @@ def _handle_scan(args: argparse.Namespace) -> int:
                 continue
             phash, width, height = _measure(path)
             if phash is None:
+                db.set_phash(raw_path, None)  # a hash it had is not true any more
                 failed += 1
                 continue
             db.set_phash(raw_path, phash, width, height)
             hashed += 1
 
-        records = db.all_phashes()
+        records = _without_links(db.all_phashes())
         groups = group_by_phash(records, threshold)
         db.replace_unresolved_dedup_groups([(g.kind, list(g.paths)) for g in groups], threshold)
         stored = db.list_dedup_groups()
@@ -287,8 +301,8 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
             _say(f"{prefix}group {group['id']} ({group['kind']}, {group['count']} copies)")
             if keeper is None:
                 _say(
-                    f"{prefix}  skipped: every copy was already moved or trashed by an "
-                    "earlier run (see 'pyimgtag dedup undo')",
+                    f"{prefix}  skipped: no copy is in its place any more; they were moved or "
+                    "trashed by an earlier run (see 'pyimgtag dedup undo') or deleted",
                     file=sys.stderr,
                 )
                 errors += 1
@@ -298,6 +312,7 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                 # Pin the keeper before acting, so a re-run keeps the same copy.
                 db.set_dedup_keep_path(group["id"], keeper)
             group_acted = False
+            kept = next(m for m in group["members"] if m["file_path"] == keeper)
             for member in group["members"]:
                 path = member["file_path"]
                 if path == keeper:
@@ -328,6 +343,11 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                             continue
                         db.record_dedup_action(group["id"], path, ACTION_TAG)
                         group_acted = True
+                    continue
+                problem = removal_problem(kept, member) if acting else None
+                if problem and (args.delete or args.move_to):
+                    _say(f"  left in place: {path}\n       {problem}", file=sys.stderr)
+                    errors += 1
                     continue
                 if args.delete:
                     _say(f"{prefix}  trash {path}")
@@ -430,9 +450,17 @@ def _handle_undo(args: argparse.Namespace) -> int:
                 target = Path(member["file_path"])
                 if target.exists():
                     # The original is in place (an earlier undo put it back, or
-                    # the move never finished). Never overwrite it; a leftover
-                    # quarantine copy is reported, not used.
-                    if source.exists():
+                    # the move never finished), or another photo has its name
+                    # now. Never overwrite either.
+                    if source.exists() and not is_leftover_of(source, target):
+                        _say(
+                            f"not restored: {target} is in use by another file. The copy "
+                            f"stays at {source}; rename one of them and run undo again",
+                            file=sys.stderr,
+                        )
+                        errors += 1
+                        group_failed = True
+                    elif source.exists():
                         _say(f"kept the original; leftover copy in quarantine: {source}")
                     continue
                 if not source.exists() and not source.parent.is_dir():
