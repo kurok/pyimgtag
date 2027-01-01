@@ -1043,6 +1043,19 @@ class TestBuildDeleteApplescript:
         # The 30 days in Recently Deleted are the way back.
         assert "empty" not in script.lower()
 
+    def test_two_menu_items_that_fit_stop_the_delete(self):
+        """Every menu is read: the first item that fits may not be the right one."""
+        script = _aw._build_delete_applescript(_UUID_STEM)
+        handler = script[script.index("on deleteMenuItem()") : script.index("end deleteMenuItem")]
+        loop, after = handler.rsplit("end repeat", 1)
+        assert "set end of found to menu item n of menu 1 of m" in loop
+        assert "return" not in loop
+        # A menu that cannot be read could hide a second one.
+        assert 'on error\n                error "Not deleted:' in loop
+        assert after.index('if (count of found) is not 1 then error "Not deleted:') < after.index(
+            "return item 1 of found"
+        )
+
     def test_the_selection_is_checked_last_before_the_press(self):
         script = _aw._build_delete_applescript(_UUID_STEM)
         main = script[script.index('tell application "Photos"\n    activate') :]
@@ -1077,6 +1090,8 @@ class TestLibraryOriginal:
         [
             ("/Users/me/Pictures/Photos Library.photoslibrary", f"originals/A/{_UUID_FILE}"),
             ("/Volumes/USB/Old.PhotosLibrary", f"Originals/A/{_UUID_STEM.lower()}.heic"),
+            # The inner one of two packages has the file.
+            ("/p/Out.photoslibrary/originals/A/In.photoslibrary", f"originals/A/{_UUID_FILE}"),
         ],
     )
     def test_an_original_has_a_library_and_an_id(self, library, file, monkeypatch):

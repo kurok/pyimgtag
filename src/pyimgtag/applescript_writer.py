@@ -106,9 +106,10 @@ def library_original(file_path: str) -> tuple[str, str] | None:
     parts = path.parts
     if ".." in parts or not _looks_like_uuid(path.stem):
         return None
-    for index, part in enumerate(parts[:-2]):
+    # From the file upwards: of a package inside a package, the inner one has it.
+    for index in range(len(parts) - 3, -1, -1):
         below = parts[index + 1].lower()
-        if part.lower().endswith(".photoslibrary") and below == "originals":
+        if parts[index].lower().endswith(".photoslibrary") and below == "originals":
             return str(PurePath(*parts[: index + 1])), path.stem
     return None
 
@@ -811,8 +812,9 @@ on isSelected(itemId)
 end isSelected
 
 -- Image > Delete Photo, found by its shortcut: the Delete key (51) with Command
--- only (0). Its name depends on the language.
+-- only (0). Its name depends on the language. Only one item may fit, in all menus.
 on deleteMenuItem()
+    set found to {}
     tell application "System Events" to tell process "Photos"
         repeat with m in menu bar items of menu bar 1
             try
@@ -822,13 +824,16 @@ on deleteMenuItem()
                 end tell
                 repeat with n from 1 to count of itemKeys
                     if item n of itemKeys is 51 and item n of itemModifiers is 0 then
-                        return menu item n of menu 1 of m
+                        set end of found to menu item n of menu 1 of m
                     end if
                 end repeat
+            on error
+                error "Not deleted: pyimgtag cannot read the menus of Photos"
             end try
         end repeat
     end tell
-    error "Not deleted: Photos has no menu item to delete a photo"
+    if (count of found) is not 1 then error "Not deleted: not one menu item of Photos fits"
+    return item 1 of found
 end deleteMenuItem
 
 -- The Info panel is a window of its own, in front of the main one.
