@@ -160,7 +160,7 @@ document.querySelectorAll('.filter-card input').forEach(el => {
 });
 
 // The page of results on screen: its filters, where it starts, how long it is and
-// its last file.
+// its last row (path and sort key).
 let shown = {filters: '', offset: 0, size: 0, last: null};
 let latest = 0;  // number of the newest search; answers to older ones are dropped
 
@@ -232,7 +232,7 @@ async function libraryIsEmpty() {
   }
 }
 
-// after: the last file on screen, when the page that follows it is asked for.
+// after: the last row on screen, when what follows it is asked for.
 // changed: say that the results are not what they were on the page before.
 // replace: the address is corrected, not added to the history.
 async function search(offset = 0, {after = null, changed = false, replace = false} = {}) {
@@ -260,13 +260,23 @@ async function search(offset = 0, {after = null, changed = false, replace = fals
   let rows;
   let hasNext = false;
   let moved = false;
+  let resumeAt = 0;
   try {
     rows = await fetchRows();
     // Rows that left or joined the list would be skipped or shown again: the file
     // that was last on screen must still stand right before this page.
     if (after !== null) {
       const before = await fetchRow(offset - 1);
-      moved = !before.length || before[0].file_path !== after;
+      moved = !before.length || before[0].file_path !== after.path;
+    }
+    // It does not: go on with what follows that file in the sort order. With
+    // nothing after it, the page on screen is loaded again.
+    if (moved) {
+      const cursor = new URLSearchParams(filters);
+      cursor.set('after_path', after.path);
+      if (after.key !== null) cursor.set('after_key', after.key);
+      const position = await apiFetch('__API_BASE__/api/position?' + cursor.toString());
+      resumeAt = position.offset < position.total ? position.offset : shown.offset;
     }
     // A full page may have more behind it: ask for the one row after it.
     if (!moved && size > 0 && rows.length === size) {
@@ -281,13 +291,14 @@ async function search(offset = 0, {after = null, changed = false, replace = fals
     return;
   }
   if (turn !== latest) return;
-  if (moved) return search(shown.offset, {changed: true, replace});
+  if (moved) return search(resumeAt, {changed: true, replace});
   // The photos of this page are gone meanwhile. Going back page by page could take
   // a request for each, so start again at the first one.
   if (!rows.length && offset > 0) return search(0, {changed: true, replace});
   const libraryEmpty = !rows.length && await libraryIsEmpty();
   if (turn !== latest) return;
-  shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
+  const end = rows[rows.length - 1];
+  shown = {filters, offset, size, last: end ? {path: end.file_path, key: end.sort_key} : null};
   let text;
   if (offset > 0 || hasNext) {
     text = rows.length === 1
@@ -577,7 +588,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         ImportError: If fastapi is not installed.
     """
     try:
-        from fastapi import APIRouter, HTTPException, Query
+        from fastapi import APIRouter, Depends, HTTPException, Query
         from fastapi.responses import HTMLResponse
     except ImportError as exc:
         raise ImportError(
@@ -601,8 +612,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
     async def index() -> str:
         return render_query_html(api_base)
 
-    @router.get("/api/images")
-    async def query_images(
+    def asked(
         tag: str | None = None,
         has_text: str | None = None,
         cleanup: str | None = None,
@@ -610,17 +620,15 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         city: str | None = None,
         country: str | None = None,
         status: str | None = None,
-        limit: int | None = Query(default=100, ge=0, le=10_000),
-        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
         min_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         max_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         judged: str | None = None,
-        sort: str = "path_asc",
         bbox: str | None = None,
         year: str | None = None,
         month: str | None = None,
         day: str | None = None,
-    ) -> list[dict]:
+    ) -> dict[str, Any]:
+        """The filters of a request, as ``ProgressDB.query_images`` takes them."""
         box = _parsed(parse_bbox, bbox)
         # Most specific date wins so ?month=…&day=… cannot contradict itself.
         date_prefix = (
@@ -636,22 +644,42 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
             judged_bool = True
         elif judged == "false":
             judged_bool = False
-        return db.query_images(
-            tag=tag or None,
-            has_text=has_text_bool,
-            cleanup_class=cleanup or None,
-            scene_category=scene_category or None,
-            city=city or None,
-            country=country or None,
-            status=status or None,
-            limit=limit,
-            offset=offset,
-            min_judge_score=min_judge_score,
-            max_judge_score=max_judge_score,
-            judged=judged_bool,
-            sort=sort,
-            bbox=box,
-            date_prefix=date_prefix,
-        )
+        return {
+            "tag": tag or None,
+            "has_text": has_text_bool,
+            "cleanup_class": cleanup or None,
+            "scene_category": scene_category or None,
+            "city": city or None,
+            "country": country or None,
+            "status": status or None,
+            "min_judge_score": min_judge_score,
+            "max_judge_score": max_judge_score,
+            "judged": judged_bool,
+            "bbox": box,
+            "date_prefix": date_prefix,
+        }
+
+    @router.get("/api/images")
+    async def query_images(
+        filters: dict[str, Any] = Depends(asked),
+        limit: int | None = Query(default=100, ge=0, le=10_000),
+        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
+        sort: str = "path_asc",
+    ) -> list[dict]:
+        return db.query_images(**filters, limit=limit, offset=offset, sort=sort, with_sort_key=True)
+
+    @router.get("/api/position")
+    async def query_position(
+        after_path: str,
+        after_key: str | None = None,
+        sort: str = "path_asc",
+        filters: dict[str, Any] = Depends(asked),
+    ) -> dict[str, int]:
+        """Where a row read earlier stands in the results, also when it has left them."""
+        key: str | float | None = after_key
+        if after_key is not None and sort.startswith("judge_"):
+            key = _parsed(float, after_key)
+        before, total = db.query_position(after_path, key, sort, **filters)
+        return {"offset": before, "total": total}
 
     return router

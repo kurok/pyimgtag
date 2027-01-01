@@ -383,6 +383,38 @@ def test_next_does_not_skip_results_that_have_left_the_list(page: Page, tmp_path
         expect(_files(page)).to_have_text(_names(21, 30))
 
 
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("sort", ["path_asc", "judge_desc"])
+def test_next_shows_the_first_unseen_photo_when_more_than_a_page_left(
+    page: Page, tmp_path: Path, sort: str
+) -> None:
+    lib = _many(tmp_path, trips=60)
+    lib.execute("UPDATE processed_images SET cleanup_class = 'review'")
+    # Equal scores, so that the path decides the order.
+    lib.execute(
+        "INSERT INTO judge_scores "
+        "(file_path, scored_at, weighted_score, core_score, visible_score) "
+        "SELECT file_path, '2024-01-01', 7.35, 7, 7 FROM processed_images"
+    )
+    with S.serve(lib) as base:
+        page.goto(f"{base}/query?cleanup=review&sort={sort}&limit=10")
+        _expect_page(page, 1, 10)
+        for start in (11, 21):
+            _button(page, "Next").click()
+            _expect_page(page, start, start + 9)
+        # Everything seen so far is decided: three pages of it.
+        keep = "UPDATE processed_images SET cleanup_class = 'keep' WHERE file_path <= ?"
+        lib.execute(keep, lib.path("p030.jpg"))
+
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(31, 40))
+        _expect_address(page, 0)
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(41, 50))
+        _expect_address(page, 10)
+
+
 @pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
 def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_path: Path) -> None:
     lib = _many(tmp_path, trips=25)
@@ -404,10 +436,13 @@ def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_pat
         page.unroute("**/query/api/images?*")
 
         page.get_by_role("button", name="Retry").click()
-        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        # What follows the last photo that was on screen, not that photo again.
+        expect(page.locator("#count")).to_have_text("The results changed. Results 12\u201321")
+        expect(_files(page)).to_have_text(_names(11, 20))
+        _button(page, "Previous").click()
+        expect(_files(page)).to_have_text(_names(1, 10))
+        _button(page, "Previous").click()
         expect(_files(page)).to_have_text(_names(0, 9))
-        _button(page, "Next").click()
-        expect(_files(page)).to_have_text(_names(10, 19))
 
 
 @pytest.mark.workflow("WEB-05", case="safety", kind="real")
@@ -429,7 +464,8 @@ def test_an_emptied_page_is_left_in_a_few_requests(page: Page, tmp_path: Path, b
         expect(_files(page)).to_have_text(_names(1, 1))
         page.wait_for_load_state("networkidle")
         # However far the page was from the first: Next asks for the page and the row
-        # before it, then for the page it was on, then for the first one.
+        # before it, then (after asking where the last photo stands) for the page it
+        # was on, then for the first one.
         assert len(requests) <= 4, requests
 
 

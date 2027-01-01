@@ -1881,7 +1881,8 @@ hosts a single top-nav with these pages:
   **Previous** and **Next** page through the rest. The address holds the filters
   and the offset, so reload, Back, Forward and a shared link show the same page
   of the library as it is then. When results have left or joined the list,
-  **Next** loads the current page again and says so.
+  **Next** goes on with what follows the last result on screen in the sort
+  order, and says that the results changed.
 - `/search` — semantic natural-language photo search over the CLIP index.
 - `/events` — browse, rename, and inspect detected events and trips.
 - `/judge` — judge-score grid with rating filter / sort / pager.
