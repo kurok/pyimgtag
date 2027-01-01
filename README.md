@@ -1214,6 +1214,8 @@ pyimgtag dedup undo                                # move quarantined copies bac
    `.photoslibrary` bundle is recorded with the `tag` action instead; with
    `--write-back` on macOS the keyword `pyimgtag:duplicate` is added to the
    photo so you can collect them in a smart album and delete them from Photos.
+   An original that is only in iCloud cannot be compared, so it is not marked
+   and its group stays open. Download it in Photos, then run `resolve` again.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 

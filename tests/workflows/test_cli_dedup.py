@@ -490,6 +490,28 @@ def test_resolve_does_not_tag_a_replaced_photos_original(library: Library) -> No
 
 
 @pytest.mark.workflow("CLI-38", case="safety", kind="real")
+def test_a_photos_original_in_icloud_keeps_its_group_open(pair: Library) -> None:
+    """It went away after the scan. The other copy is moved all the same."""
+    original = pair.add("Test.photoslibrary/originals/small.jpg", 1)
+    pair.scan()
+    offloaded = original.rename(pair.home / "offloaded.jpg")
+
+    first = pair.move()
+    again = pair.move()
+
+    for result in (first, again):
+        assert result.returncode == 1, result.stdout
+        assert "may be only in iCloud. Download the original in Photos" in result.stderr
+    assert list(hashes(pair.photos)) == ["big.jpg"]
+    assert len(pair.groups()) == 1
+    offloaded.rename(original)
+    downloaded = pair.move()
+    assert downloaded.returncode == 0, downloaded.stderr
+    assert pair.groups() == []
+    assert sorted(r["action"] for r in pair.records() if r.get("action")) == ["move", "tag"]
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
 def test_resolve_needs_the_dimensions_of_every_copy(pair: Library) -> None:
     with sqlite3.connect(pair.db) as connection:
         connection.execute(

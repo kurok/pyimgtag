@@ -111,6 +111,7 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
     tagged = 0
     errors: list[str] = []
     acted = False
+    untagged = False
     kept = next(m for m in group["members"] if m["file_path"] == keep_path)
     check = RemovalCheck(group, kept)
     if group.get("keep_path") != keep_path:
@@ -127,11 +128,16 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
                 acted = True  # done by an earlier run that stopped part-way
                 continue
             db.clear_dedup_action(group["id"], path)
+        in_photos = is_photos_library_path(path)
+        if in_photos and member.get("action") == ACTION_TAG and not in_place(member):
+            acted = True
+            continue
         problem = check.problem(member)
         if problem:
             errors.append(f"{Path(path).name}: left in place, {problem}")
+            untagged = untagged or in_photos
             continue
-        if is_photos_library_path(path):
+        if in_photos:
             db.record_dedup_action(group["id"], path, ACTION_TAG)
             tagged += 1
             acted = True
@@ -155,7 +161,7 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             continue
         moved += 1
         acted = True
-    if acted:
+    if acted and not untagged:
         db.mark_dedup_resolved(group["id"], keep_path)
     elif not any(
         m.get("action") for m in (db.get_dedup_group(group["id"]) or {}).get("members", [])

@@ -447,3 +447,28 @@ def test_api_apply_does_not_tag_a_replaced_photos_original(tmp_path, monkeypatch
     assert "left in place" in result["errors"][0]
     assert not any(m["action"] for m in db.get_dedup_group(group["id"])["members"])
     db.close()
+
+
+def test_api_apply_keeps_a_group_open_while_its_photos_original_is_away(tmp_path):
+    db = ProgressDB(db_path=tmp_path / "progress.db")
+    kept, copy = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    original = tmp_path / "Photos.photoslibrary/originals/a.jpg"
+    original.parent.mkdir(parents=True)
+    for path, size in ((kept, 900), (copy, 200), (original, 100)):
+        path.write_bytes(b"x" * size)
+    members = [_record(db, path, HASH_A) for path in (kept, copy, original)]
+    db.replace_unresolved_dedup_groups([("duplicate", members)], 5)
+    (group,) = db.list_dedup_groups()
+    original.rename(tmp_path / "offloaded")
+    body = {"group_ids": [group["id"]], "move_to": str(tmp_path / "q")}
+
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+
+    assert (result["moved"], result["tagged"]) == (1, 0)
+    assert "only in iCloud" in result["errors"][0]
+    assert len(db.list_dedup_groups()) == 1
+    (tmp_path / "offloaded").rename(original)
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+    assert (result["tagged"], result["errors"]) == (1, [])
+    assert db.list_dedup_groups() == []
+    db.close()

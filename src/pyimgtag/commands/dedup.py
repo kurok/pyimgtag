@@ -320,6 +320,7 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                 # Pin the keeper before acting, so a re-run keeps the same copy.
                 db.set_dedup_keep_path(group["id"], keeper)
             group_acted = False
+            untagged = False
             kept = next(m for m in group["members"] if m["file_path"] == keeper)
             check = RemovalCheck(group, kept) if acting else None
             for member in group["members"]:
@@ -345,11 +346,16 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                     group_acted = True
                     continue
                 in_photos = is_photos_library_path(path)
+                if in_photos and done == ACTION_TAG and not os.path.exists(path):
+                    _say(f"{prefix}  already {done}: {path}")
+                    group_acted = True
+                    continue
                 if check is not None and (in_photos or args.delete or args.move_to):
                     problem = check.problem(member)
                     if problem:
                         _say(f"  left in place: {path}\n       {problem}", file=sys.stderr)
                         errors += 1
+                        untagged = untagged or in_photos
                         continue
                 if in_photos:
                     _say(f"{prefix}  tag  {path}  (Apple Photos original — never touched on disk)")
@@ -358,6 +364,7 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                         if err:
                             _say(f"       write-back failed: {err}", file=sys.stderr)
                             errors += 1
+                            untagged = True
                             continue
                         db.record_dedup_action(group["id"], path, ACTION_TAG)
                         group_acted = True
@@ -395,8 +402,9 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                 _say(f"{prefix}  keep-for-now {path}  (no action flag given)")
             # Only a loop that ran to the end resolves the group. One that was
             # interrupted leaves it unresolved, so the copies it did not reach
-            # stay listed and plannable, while undo still sees what was moved.
-            if acting and group_acted:
+            # stay listed and plannable, while undo still sees what was moved. So
+            # does one with a Photos original that could not be tagged yet.
+            if acting and group_acted and not untagged:
                 db.mark_dedup_resolved(group["id"], keeper)
                 acted_groups += 1
             elif acting and not _has_actions(db, group["id"]):

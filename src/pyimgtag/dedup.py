@@ -101,12 +101,21 @@ class RemovalCheck:
         """Why removing *loser* could lose a picture, or None when it is safe."""
         if _is_same_file(self._keeper["file_path"], loser["file_path"]):
             return f"it is the same file as {self._keeper['file_path']}"
+        from pyimgtag.dedup_groups import is_photos_library_path
+
         hashes = []
         advice = _SCAN
         for member in (self._keeper, loser):
             path = member["file_path"]
             try:
                 found = os.stat(path)
+            except FileNotFoundError:
+                if is_photos_library_path(path):
+                    return (
+                        f"{path} is not on this Mac and may be only in iCloud. Download the "
+                        "original in Photos, then resolve again"
+                    )
+                return f"{path} does not exist"
             except OSError as exc:
                 return f"{path} cannot be read ({exc.strerror or exc})"
             phash, width, height = self._measure(path, (found.st_size, found.st_mtime_ns))
