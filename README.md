@@ -1666,8 +1666,10 @@ package` matrix and CodeQL).
 
 The progress database carries a schema version. When a newer pyimgtag opens an
 older database, it first copies the file to `<db>.bak-v<old version>` (for
-example `progress.db.bak-v15`), then applies the pending migrations. Only the
-most recent backup is kept, and a new or already-current database gets none.
+example `progress.db.bak-v15`), then applies the pending migrations. The
+upgrade is stored in one step: if it is stopped, the database keeps its old
+schema and data, and the next start does it again. Only the most recent backup
+is kept, and a new or already-current database gets none.
 Set `PYIMGTAG_NO_MIGRATION_BACKUP=1` to skip the copy.
 
 An older pyimgtag refuses a database written by a newer one rather than

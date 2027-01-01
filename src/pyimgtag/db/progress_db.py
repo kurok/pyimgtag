@@ -695,11 +695,13 @@ class ProgressDB:
             self._backup_before_migrating(current)
         # Data fixes call the geocoder's own naming rule (v18).
         self._conn.create_function(_NATIVE_NAME_SQL, 2, _native_name_sql, deterministic=True)
-        for target_ver in pending_versions:
-            stmts = [sql for ver, sql in self._MIGRATIONS if ver == target_ver]
-            self._conn.execute(f"SAVEPOINT migrate_v{int(target_ver)}")  # nosec B608
-            try:
-                for sql in stmts:
+        # One transaction for all versions. An upgrade that stops part way leaves
+        # the old schema and data, so the next attempt backs up the same database
+        # again, not a half migrated one that would replace the only way back.
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            for target_ver in pending_versions:
+                for sql in (sql for ver, sql in self._MIGRATIONS if ver == target_ver):
                     optional = _optional_column(sql)
                     if optional is not None and not self._has_column(*optional):
                         continue  # a data fix for a column this table never had
@@ -711,11 +713,10 @@ class ProgressDB:
                         if "duplicate column name" not in str(exc).lower():
                             raise
                 self._conn.execute(f"PRAGMA user_version = {int(target_ver)}")  # nosec B608
-                self._conn.execute(f"RELEASE migrate_v{int(target_ver)}")  # nosec B608
-            except Exception:  # noqa: BLE001 — roll back savepoint on any failure, then re-raise
-                self._conn.execute(f"ROLLBACK TO migrate_v{int(target_ver)}")  # nosec B608
-                raise
-        self._conn.commit()
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
 
     def _has_column(self, table: str, column: str) -> bool:
         rows = self._conn.execute(f"PRAGMA table_info({table})").fetchall()  # nosec B608
