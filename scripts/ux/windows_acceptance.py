@@ -318,9 +318,10 @@ class Checks:
                 text = out.read_bytes().decode("utf-8")
                 expect(done.returncode == 0 and all(name in text for name in NAMES), text)
                 pages.append(page)
+        code_pages = pages or "not on this system"
         return (
-            f"piped and redirected output is UTF-8 (ANSI code page "
-            f"{locale.getpreferredencoding(False)}; cmd code pages {pages or 'not on this system'}). "
+            "piped and redirected output is UTF-8 "
+            f"(ANSI code page {locale.getpreferredencoding(False)}; cmd code pages {code_pages}). "
             "A visible console window is not looked at"
         )
 

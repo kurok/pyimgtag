@@ -201,8 +201,8 @@ def _windows_recipe(argv: Sequence[str]) -> str:
     )
     if len(command) > _SCHTASKS_LIMIT:
         text += (
-            f"\nschtasks takes at most {_SCHTASKS_LIMIT} characters after /TR, and this command has "
-            f"{len(command)}. Put it in a .cmd file and give that file to /TR.\n"
+            f"\nschtasks takes at most {_SCHTASKS_LIMIT} characters after /TR, and this command "
+            f"has {len(command)}. Put it in a .cmd file and give that file to /TR.\n"
         )
     return text
 
