@@ -117,9 +117,10 @@ def test_scan_groups_duplicates_within_the_threshold(library: Library) -> None:
     assert "Hashed 6 image(s)" in default.stdout
     (group,) = library.groups()
     assert group["kind"] == "duplicate"
-    assert {Path(m["file_path"]).relative_to(library.photos).as_posix() for m in group["members"]}
-    assert [len(names) for names in library.plan()] == [2]  # castle.jpg twice, castle.png
-    assert len(group["members"]) == 3
+    members = {
+        Path(m["file_path"]).relative_to(library.photos).as_posix() for m in group["members"]
+    }
+    assert members == {"castle.jpg", "copies/castle.jpg", "copies/castle.png"}
 
     library.scan("--threshold", str(distance - 1))
     assert len(library.groups()) == 1
