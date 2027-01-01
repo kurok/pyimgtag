@@ -30,6 +30,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
                                            box-shadow:0 0 0 3px rgba(0,113,227,.15)}
     .field input[type=number]{width:80px}
     #count{padding:14px 32px 0;font-size:13px;color:var(--muted)}
+    .pager{display:flex;gap:8px;padding:8px 32px 0}
+    .pager[hidden]{display:none}
+    .pager .btn:disabled{opacity:.4;cursor:not-allowed}
     #results{padding:12px 32px 32px;overflow-x:auto}
     .cleanup-del{background:rgba(255,59,48,.1);color:var(--danger);padding:2px 7px;
                  border-radius:5px;font-size:11px;font-weight:600}
@@ -138,7 +141,13 @@ __NAV__
   </div>
 </div>
 <div id="hover-thumb"></div>
-<div id="count"></div>
+<div id="count" role="status"></div>
+<nav id="pager" class="pager" aria-label="Result pages" hidden>
+  <button type="button" id="prevPage" class="btn btn-secondary btn-sm"
+          onclick="search(Math.max(0, shown.offset - shown.size))">Previous</button>
+  <button type="button" id="nextPage" class="btn btn-secondary btn-sm"
+          onclick="search(shown.offset + shown.size)">Next</button>
+</nav>
 <div id="results"></div>
 <script>
 // Enter in any text filter runs the search, like the button. Selects are
@@ -150,6 +159,22 @@ document.querySelectorAll('.filter-card input').forEach(el => {
   });
 });
 
+// The page of results on screen: its filters, where it starts and how long it is.
+let shown = {filters: '', offset: 0, size: 0};
+let latest = 0;  // number of the newest search; answers to older ones are dropped
+
+function showPager(hasPrevious, hasNext) {
+  const prev = document.getElementById('prevPage');
+  const next = document.getElementById('nextPage');
+  const focused = document.activeElement;
+  document.getElementById('pager').hidden = !(hasPrevious || hasNext);
+  prev.disabled = !hasPrevious;
+  next.disabled = !hasNext;
+  // A button that goes off would lose the keyboard's place.
+  if (focused === next && !hasNext && hasPrevious) prev.focus();
+  else if (focused === prev && !hasPrevious && hasNext) next.focus();
+}
+
 // Zero matches and nothing to match are different answers.
 async function libraryIsEmpty() {
   try {
@@ -159,7 +184,8 @@ async function libraryIsEmpty() {
   }
 }
 
-async function search() {
+async function search(offset = 0) {
+  const turn = ++latest;
   const params = new URLSearchParams();
   const add = (id, key) => {
     const v = document.getElementById(id).value.trim();
@@ -182,22 +208,50 @@ async function search() {
   add('f_sort', 'sort');
   add('f_limit', 'limit');
 
+  // Another filter, sort or limit starts again at the first page.
+  const filters = params.toString();
+  if (filters !== shown.filters) offset = 0;
+  const size = params.has('limit') ? Number(params.get('limit')) : 100;
+  params.set('offset', offset);
+
   const count = document.getElementById('count');
   const wrap = document.getElementById('results');
   count.textContent = 'Searching\u2026';
+  const fetchRows = () => apiFetch('__API_BASE__/api/images?' + params.toString());
   let rows;
+  let hasNext = false;
   try {
-    rows = await apiFetch('__API_BASE__/api/images?' + params.toString());
+    rows = await fetchRows();
+    // A full page may have more behind it: ask for the one row after it.
+    if (size > 0 && rows.length === size) {
+      params.set('limit', 1);
+      params.set('offset', offset + size);
+      hasNext = (await fetchRows()).length > 0;
+    }
   } catch (err) {
+    if (turn !== latest) return;
     // e.g. a 400 for year=abc: show the server's reason, never "undefined results".
     count.textContent = 'Search failed';
-    showLoadError(wrap, err.message, retryFor(err, search));
+    showLoadError(wrap, err.message, retryFor(err, () => search(offset)));
     return;
   }
-  count.textContent = rows.length === 1 ? '1 result' : rows.length + ' results';
+  const libraryEmpty = !rows.length && await libraryIsEmpty();
+  if (turn !== latest) return;
+  // The photos of this page are gone meanwhile: go back to the one before.
+  if (!rows.length && offset > 0) return search(Math.max(0, offset - size));
+  shown = {filters, offset, size};
+  if (offset > 0 || hasNext) {
+    count.textContent = rows.length === 1
+      ? 'Result ' + (offset + 1)
+      : 'Results ' + (offset + 1) + '\u2013' + (offset + rows.length);
+  } else {
+    count.textContent = rows.length === 1 ? '1 result' : rows.length + ' results';
+  }
+  showPager(offset > 0, hasNext);
+  hideHoverThumb();
   wrap.innerHTML = '';
   if (!rows.length) {
-    if (await libraryIsEmpty()) {
+    if (libraryEmpty) {
       renderEmpty(wrap, 'No photos in the library yet', 'Tag a folder of photos first:',
                   'pyimgtag run --input-dir <folder>');
     } else {

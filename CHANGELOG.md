@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`faces review --limit N --offset N`** shows one page of the persons. The order is the same from page to page, the face counts stay those of the whole library, and the table says which persons are shown. Without the options all persons are listed, as before.
 - **`query --offset N`**, and an `offset` parameter for `GET /query/api/images`, to read the results page by page with `--limit`. The response of the API is still a list.
+- **Previous and Next on the `/query` page.** *Limit* is the page size now, and the page says which results it shows. A changed filter, sort or limit starts again at the first page.
 
 ### Fixed
 - **`faces apply`, `faces capture-names` and `faces ui` created an empty database for a mistyped `--db`** and reported that there was nothing to do. They now stop with `no database at ...`, as `faces cluster` does. `faces scan` and `faces import-photos` still create the file.
