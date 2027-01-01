@@ -478,3 +478,44 @@ def test_an_event_that_fails_to_open_says_so_and_can_be_retried(
     # Closing returns the keyboard to the cover that was asked for.
     page.keyboard.press("Escape")
     expect(_event(page, _TRIP).locator(".ev-cover")).to_be_focused()
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+@pytest.mark.parametrize("answer", ["arrives", "fails"])
+def test_a_late_event_does_not_replace_the_one_opened_after_it(
+    page: Page, events_web: str, answer: str
+) -> None:
+    held: list[Route] = []
+
+    def hold_the_first(route: Route) -> None:
+        if held:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.goto(events_web + "/events")
+    page.route("**/events/api/events/*", hold_the_first)
+    # Counts the events the page has finished with.
+    page.evaluate(
+        "const real = openDetail; window.done = 0;"
+        "openDetail = (...args) => real(...args).finally(() => window.done++);"
+        # Not the new function: Playwright would call it.
+        "null;"
+    )
+    names = page.locator(".ev-name").all_inner_texts()
+    covers = page.locator(".ev-cover")
+    with page.expect_request("**/events/api/events/*"):
+        covers.nth(0).click()
+    covers.nth(1).click()
+    title = page.locator("#detail-title")
+    expect(title).to_have_text(names[1])
+
+    if answer == "arrives":
+        held[0].continue_()
+    else:
+        held[0].abort("connectionfailed")
+    page.wait_for_function("window.done === 2")
+    expect(title).to_have_text(names[1])
+    expect(page.get_by_role("alert")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(covers.nth(1)).to_be_focused()

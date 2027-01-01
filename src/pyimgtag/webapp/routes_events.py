@@ -219,18 +219,22 @@ function closeDetail() {
   opener = null;
 }
 
+let asked = 0;  // number of the latest event asked for; answers to older ones are dropped
 async function openDetail(ev, cover) {
+  const turn = ++asked;
   const errors = document.getElementById('open-error');
   let detail;
   try {
     detail = await apiFetch(API + '/api/events/' + ev.id);
   } catch (err) {
+    if (turn !== asked) return;
     const name = cover.closest('.ev').querySelector('.ev-name').dataset.original;
     showLoadError(errors, 'Could not open "' + name + '": ' + err.message,
                   retryFor(err, () => openDetail(ev, cover)));
     errors.scrollIntoView({block: 'nearest'});
     return;
   }
+  if (turn !== asked) return;
   errors.replaceChildren();
   document.getElementById('detail-title').textContent = detail.name;
   const grid = document.getElementById('detail-grid');

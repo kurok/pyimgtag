@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Previous and Next on the `/query` page.** *Limit* is the page size now, and the page says which results it shows. A changed filter, sort or limit starts again at the first page. When results have left or joined the list, **Next** loads the current page again and says so, so that no photo is skipped.
 
 ### Fixed
-- **`faces apply`, `faces capture-names` and `faces ui` created an empty database for a mistyped `--db`** and reported that there was nothing to do. They now stop with `no database at ...`, as `faces cluster` does. `faces scan` and `faces import-photos` still create the file.
-- **The `/insights` and `/events` pages hid a failed load.** Insights stayed on *Loading…*, and Events said *No events yet*, also for a library that has events. Both show the reason and a **Retry** button now, and so does an event that cannot be opened.
+- **`faces apply`, `faces capture-names` and `faces ui` created an empty database for a mistyped `--db`** and reported that there was nothing to do. They now stop with `no database at ...`, as `faces cluster` does, and `capture-names` stops before it captures the screen. `faces scan` and `faces import-photos` still create the file.
+- **The `/insights` and `/events` pages hid a failed load.** Insights stayed on *Loading…*, and Events said *No events yet*, also for a library that has events. Both show the reason and a **Retry** button now, and so does an event that cannot be opened. A late answer no longer replaces the event that was opened after it.
 
 ## [0.31.0] - 2027-01-01
 
