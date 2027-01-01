@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **`faces apply` and `events apply --write-keywords` exit 1 when any write failed** (#535). Before, they exited 0 as long as one write worked. The last line says how many failed. A file that is missing because it may be only in iCloud is skipped and counted as skipped, so it does not make the command fail. An `.xmp` sidecar that is there is still written. Any other missing file does, and for `faces apply` also a whole library that is away, as on a drive that is not connected. `run` keeps its documented exit codes: it exits 4 only when every write failed, and the summary counts the others.
+- **`faces apply` and `events apply --write-keywords` exit 1 when any write failed** (#535). Before, they exited 0 as long as one write worked. The last line says how many failed. A file that is missing because it may be only in iCloud is skipped and counted as skipped, so it does not make the command fail. Its `.xmp` sidecar is still written when the keywords go there and it exists. Any other missing file is a failure; for `faces apply` so is every photo of a library that is away, as on a drive that is not connected. `run` keeps its documented exit codes: it exits 4 only when every write failed, and the summary counts the others.
 - **`events apply --export-dir` exits 1 when a link or a copy failed** (#535). Before, it counted them as skipped and exited 0. `--copy` skips photos that may be only in iCloud, but fails when their whole library is away.
 
 ### Fixed
