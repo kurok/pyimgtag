@@ -182,7 +182,8 @@ def test_selections_that_do_not_exist_are_rejected(
     page.locator("#m-person-sel").select_option(str(library.persons["auto"]))
     # Another tab deletes the person while this dialog is open.
     gone = library.persons["auto"]
-    assert requests.delete(f"{web}/faces/api/persons/{gone}", timeout=30).ok
+    deleted = requests.delete(f"{web}/faces/api/persons/{gone}", timeout=30)
+    assert deleted.ok
     before = library.manifest()
     _dialog(page).get_by_role("button", name="Assign").click()
     expect(page.locator("#modal-sub")).to_contain_text("Error:")
@@ -195,7 +196,8 @@ def test_selections_that_do_not_exist_are_rejected(
         (assign, {"face_ids": [library.faces["loose1"]], "person_id": 999_999}, 404),
         (f"{web}/faces/api/persons/{alice}/merge/999999", {}, 404),
     ):
-        assert requests.post(url, json=body, timeout=30).status_code == status, url
+        answer = requests.post(url, json=body, timeout=30)
+        assert answer.status_code == status, url
     assert library.manifest() == before
     page.goto(f"{web}/faces/persons/999999")
     expect(page.locator("#status")).to_have_text("1 person(s)")
@@ -296,8 +298,10 @@ def test_faces_ui_changes_nothing_on_cancel_or_an_invalid_selection(
     _open_unassigned(page)
     expect(page.get_by_role("button", name="New person from selected")).to_be_disabled()
     merge = f"{faces_ui}/faces/api/persons/{library.persons['auto']}/merge/999999"
-    assert requests.post(merge, timeout=30).status_code == 404
+    merged = requests.post(merge, timeout=30)
+    assert merged.status_code == 404
     empty = {"face_ids": [], "label": "Nobody"}
     assign = f"{faces_ui}/faces/api/faces/assign-batch"
-    assert requests.post(assign, json=empty, timeout=30).status_code == 400
+    assigned = requests.post(assign, json=empty, timeout=30)
+    assert assigned.status_code == 400
     assert library.manifest() == before

@@ -52,7 +52,8 @@ def _quarantined(lib: S.Library) -> None:
     S.add_duplicates(lib)
     with S.serve(lib) as base:
         body = {"group_ids": [_dedup_group(lib)], "move_to": str(lib.root / "quarantine")}
-        assert requests.post(f"{base}/dedup/api/apply", json=body, timeout=30).json()["ok"]
+        applied = requests.post(f"{base}/dedup/api/apply", json=body, timeout=30)
+        assert applied.json()["ok"]
 
 
 def _dismissed(lib: S.Library) -> None:

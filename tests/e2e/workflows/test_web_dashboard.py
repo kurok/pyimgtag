@@ -77,7 +77,8 @@ def test_a_run_is_watched_paused_resumed_and_started_again(page: Page, tmp_path:
             expect(_counter(page, "processed")).to_have_text("2")
 
             model.answer(_PHOTOS - 2)
-            assert child.process.wait(60) == 0, child.output()
+            code = child.process.wait(60)
+            assert code == 0, child.output()
 
         # The run is over and took its dashboard with it ...
         expect(page.locator("#error")).to_contain_text("Status unavailable")
@@ -88,7 +89,8 @@ def test_a_run_is_watched_paused_resumed_and_started_again(page: Page, tmp_path:
             expect(page.locator("#current")).to_contain_text("second0.jpg")
             expect(page.locator("#error")).to_be_empty()
             model.answer(_PHOTOS)
-            assert child.process.wait(60) == 0, child.output()
+            code = child.process.wait(60)
+            assert code == 0, child.output()
 
 
 @pytest.mark.workflow("WEB-01", case="success", kind="simulated")
@@ -112,7 +114,8 @@ def test_stop_asks_first_then_ends_the_run_after_the_current_photo(
         expect(page.locator("#stopBtn")).to_be_disabled()
 
         model.answer()
-        assert child.process.wait(60) == 1, child.output()
+        code = child.process.wait(60)
+        assert code == 1, child.output()
         assert "Interrupted." in child.output()
         assert len(model.asked) == 1, "a photo was started after the stop"
 
@@ -131,7 +134,8 @@ def test_a_refused_action_is_shown_and_the_page_recovers(page: Page, tmp_path: P
             page.route(status, lambda route: route.abort("connectionfailed"))
             expect(page.locator("#error")).to_contain_text("Status unavailable")
             model.answer(_PHOTOS)
-            assert child.process.wait(60) == 0, child.output()
+            code = child.process.wait(60)
+            assert code == 0, child.output()
 
         idle = S.empty_library(tmp_path / "idle")
         with S.cli_server(idle, "review", port=port):

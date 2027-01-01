@@ -22,9 +22,8 @@ def test_a_library_changed_through_the_dashboard_is_restored(page: Page, tmp_pat
             assert lib.manifest() == seeded, f"the {run} run did not start from the seed"
             headers = {"Origin": base}
             edit = {"file_path": lib.path("beach.jpg"), "tags": ["changed"]}
-            assert page.request.patch(
-                base + "/review/api/images/tags", data=edit, headers=headers
-            ).ok
+            saved = page.request.patch(base + "/review/api/images/tags", data=edit, headers=headers)
+            assert saved.ok
             move = {"group_ids": [1], "move_to": str(lib.root / "quarantine")}
             moved = page.request.post(base + "/dedup/api/apply", data=move, headers=headers)
             assert moved.json()["moved"] == 2
