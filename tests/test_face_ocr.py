@@ -85,6 +85,42 @@ class TestPairFacesWithNames:
         texts = [_text("  Spacey  ", cx=0.2, cy=0.42)]
         assert pair_faces_with_names(faces, texts) == [(0, "Spacey")]
 
+    def test_an_unnamed_face_does_not_take_the_name_of_the_next_tile(self):
+        # Measured on a page in the layout of Photos 12: the name is at the left
+        # edge of its tile, over the picture. The first tile has no name.
+        faces = [(0.231, 0.578, 0.101, 0.170), (0.445, 0.576, 0.084, 0.142)]
+        name = OcrText(text="Zoë Ångström", x=0.395, y=0.761, w=0.079, h=0.024)
+        assert pair_faces_with_names(faces, [name]) == [(1, "Zoë Ångström")]
+        # Also when the face that the name belongs to was not found, or is a pet.
+        assert pair_faces_with_names(faces[:1], [name]) == []
+
+    @pytest.mark.parametrize("columns", [2, 4, 10])
+    @pytest.mark.parametrize("face_share", [0.4, 0.5, 0.65])
+    @pytest.mark.parametrize("over_picture", [True, False])
+    def test_only_the_face_of_the_same_tile_gets_the_name(self, columns, face_share, over_picture):
+        # Square tiles in two rows; every tile but one is without a name.
+        tile = 0.95 / columns
+        row = 1.05 if over_picture else 1.25
+        faces = [
+            (
+                (c * 1.05 + 0.5 - face_share / 2) * tile,
+                (r * row + 0.5 - face_share / 2) * tile,
+                face_share * tile,
+                face_share * tile,
+            )
+            for r in range(2)
+            for c in range(columns)
+        ]
+        for index in range(len(faces)):
+            left, top = (index % columns) * 1.05 * tile, (index // columns) * row * tile
+            for width in (0.15, 0.8):  # a short name and a long one
+                x = left + (0.05 if over_picture else 0.5 - width / 2) * tile
+                y = top + (0.9 if over_picture else 1.1) * tile
+                name = OcrText("Name", x=x, y=y - 0.03 * tile, w=width * tile, h=0.06 * tile)
+                assert pair_faces_with_names(faces, [name]) == [(index, "Name")]
+                others = [face for i, face in enumerate(faces) if i != index]
+                assert pair_faces_with_names(others, [name]) == []
+
 
 class TestRecognizeText:
     def test_missing_file_raises(self, tmp_path):

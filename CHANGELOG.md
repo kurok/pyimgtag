@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`faces capture-names` could give a person the name of the next tile** (#540). When a face on the People page had no name, it took the name of the tile to its right, also when that tile showed a pet or a face that was not found. With `--apply` the whole group of photos got the wrong name. A name now belongs to the face of its own tile only, at every zoom level, whether Photos prints it under the picture or over it as Photos 12 does.
+
 ## [0.32.0] - 2027-01-01
 
 **Before you update:** scripts that use `faces apply` or `events apply` can see exit code 1 where it was 0, see *Changed*. The database does not change. If rows of photos that are only in iCloud were removed by `cleanup-drift --prune`, `run` the library again after the photos are back on the disk.

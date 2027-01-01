@@ -5,7 +5,7 @@ This is the "screen OCR" path: instead of reading the Photos library DB
 (``match-references``), it takes a *screenshot* of the People album — a grid of
 face thumbnails each captioned with a name — and turns it into the same
 ``{name: [embedding]}`` reference map those paths produce. The face under each
-tile is detected and embedded; the caption beneath it is read with macOS'
+tile is detected and embedded; the caption of the tile is read with macOS'
 Vision OCR; the two are paired by position. The resulting references are fed to
 the existing :func:`pyimgtag.face.naming.match_clusters_to_references` matcher.
 
@@ -38,13 +38,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Default vertical/horizontal tolerances for pairing a caption to its tile, as a
-# fraction of image height/width. The People grid puts the name directly under
-# the thumbnail, so the label's center is a short hop below the face and roughly
-# in the same column. Generous enough for varied zoom levels, tight enough that
-# a neighbouring tile's name does not get stolen.
-_MAX_VERTICAL_GAP = 0.18
-_MAX_HORIZONTAL_OFFSET = 0.12
+# Where the name of a face may be, in widths and heights of the face box. The
+# People grid has square tiles with the face in the middle, and Photos prints the
+# name under the tile, or since Photos 12 over the picture at its lower left. The
+# face takes up about 0.4 to 0.65 of its tile, so these limits hold at every zoom
+# level and end before the next tile: a name given to the face beside it would
+# put a wrong name on a whole cluster.
+_MAX_NAME_BELOW = 1.6  # from the bottom of the face down to the middle of the name
+_MAX_NAME_ABOVE = 0.5  # the same upwards, for a picture that is cropped tightly
+_MAX_NAME_START_LEFT = 1.6  # from the middle of the face to the start of the name
+_MAX_NAME_START_RIGHT = 0.25
 
 _OCR_INSTALL_HINT = (
     "Screen OCR needs macOS and the [ocr] extra. Install with: pip install 'pyimgtag[ocr]'"
@@ -169,23 +172,18 @@ def _resized_dims(width: int, height: int, max_dim: int) -> tuple[float, float]:
 def pair_faces_with_names(
     faces: list[tuple[float, float, float, float]],
     texts: list[OcrText],
-    *,
-    max_vertical_gap: float = _MAX_VERTICAL_GAP,
-    max_horizontal_offset: float = _MAX_HORIZONTAL_OFFSET,
 ) -> list[tuple[int, str]]:
-    """Pair each face with the caption directly beneath its tile (pure geometry).
+    """Pair each face with the caption of its own tile (pure geometry).
+
+    The caption is under the tile or over the lower part of the picture.
 
     Args:
         faces: Normalized top-left ``(x, y, w, h)`` boxes, one per detected face.
         texts: Recognized text runs (normalized top-left).
-        max_vertical_gap: Max distance (fraction of height) from a face's bottom
-            edge down to a caption's center for them to be considered a pair.
-        max_horizontal_offset: How far (fraction of width) a caption's center may
-            sit outside the face's horizontal extent and still belong to it.
 
     Returns:
         ``(face_index, name)`` pairs, sorted by ``face_index``. Faces with no
-        caption beneath them (unnamed tiles) are omitted, and each caption is
+        caption of their own (unnamed tiles) are omitted, and each caption is
         consumed by at most one face (the nearest), so two tiles never share a
         name.
     """
@@ -198,18 +196,14 @@ def pair_faces_with_names(
         for ti, t in enumerate(texts):
             if not t.text.strip():
                 continue
-            v_gap = t.center_y - box.bottom
-            if v_gap < -box.h * 0.5 or v_gap > max_vertical_gap:
-                # Caption must be below the tile (a little overlap tolerated), not
-                # above it and not in the next row down.
+            below = (t.center_y - box.bottom) / box.h
+            start = (t.x - box.center_x) / box.w
+            if not -_MAX_NAME_ABOVE <= below <= _MAX_NAME_BELOW:
                 continue
-            left = box.x - max_horizontal_offset
-            right = box.x + box.w + max_horizontal_offset
-            if not (left <= t.center_x <= right):
+            if not -_MAX_NAME_START_LEFT <= start <= _MAX_NAME_START_RIGHT:
                 continue
-            h_dist = abs(t.center_x - box.center_x)
             # Vertical proximity dominates; horizontal breaks ties.
-            score = max(v_gap, 0.0) + h_dist * 0.25
+            score = max(below, 0.0) + abs(t.center_x - box.center_x) / box.w * 0.25
             candidates.append((score, box.index, ti))
 
     candidates.sort(key=lambda c: c[0])
