@@ -253,12 +253,11 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
   }
   if (turn !== latest) return;
   if (moved) return search(shown.offset, {changed: true});
+  // The photos of this page are gone meanwhile. Going back page by page could take
+  // a request for each, so start again at the first one.
+  if (!rows.length && offset > 0) return search(0, {changed: true});
   const libraryEmpty = !rows.length && await libraryIsEmpty();
   if (turn !== latest) return;
-  // The photos of this page are gone meanwhile: go back to the one before.
-  if (!rows.length && offset > 0) {
-    return search(Math.max(0, offset - size), {changed: true});
-  }
   shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
   let text;
   if (offset > 0 || hasNext) {

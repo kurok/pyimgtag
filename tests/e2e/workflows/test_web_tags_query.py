@@ -406,3 +406,26 @@ def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_pat
         expect(_files(page)).to_have_text(_names(0, 9))
         _button(page, "Next").click()
         expect(_files(page)).to_have_text(_names(10, 19))
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("button", ["Previous", "Next"])
+def test_an_emptied_page_is_left_in_a_few_requests(page: Page, tmp_path: Path, button: str) -> None:
+    lib = _many(tmp_path, trips=40)
+    requests: list[str] = []
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=2")
+        _expect_page(page, 1, 2)
+        for start in range(3, 20, 2):
+            _button(page, "Next").click()
+            _expect_page(page, start, start + 1)
+        lib.execute("DELETE FROM processed_images WHERE file_path > ?", lib.path("p001.jpg"))
+
+        page.on("request", lambda r: requests.append(r.url) if "/api/images" in r.url else None)
+        _button(page, button).click()
+        expect(page.locator("#count")).to_have_text("The results changed. 1 result")
+        expect(_files(page)).to_have_text(_names(1, 1))
+        page.wait_for_load_state("networkidle")
+        # However far the page was from the first: Next asks for the page and the row
+        # before it, then for the page it was on, then for the first one.
+        assert len(requests) <= 4, requests
