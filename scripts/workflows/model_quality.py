@@ -14,9 +14,10 @@ scikit-image and matplotlib, and for the ``faces`` step the sdist:
     python model_quality.py search --work /work --model-dir /models
     python model_quality.py faces  --work /work --sdist-dir /sdist
     python model_quality.py tags   --work /work --ollama-url http://127.0.0.1:11434
-    python model_quality.py names  --work /work2 --source-db /work/tags.db
+    python model_quality.py rescore --work /work2 --source-db /work/tags.db
 
-``tags`` also does what ``names`` does, on the library it has just tagged.
+``tags`` tags the images, scores the answers and has the events named.
+``rescore`` does the last two again for a library that is already tagged.
 
 Each step prints aggregate numbers as JSON and writes them to
 ``<work>/<step>.json``. The database and the per-image answers stay in
@@ -267,53 +268,75 @@ def line_with(text: str, needle: str) -> str:
     return next((line.strip() for line in text.splitlines() if needle in line), "")
 
 
-def names_step(work: Path, source_db: Path, url: str, model: str) -> dict:
-    cli = Cli(work, "names.db")
-    shutil.copy(source_db, cli.db)
-    return naming_check(cli, work, url, model)
+def labels() -> dict[str, tuple[set[str], set[str]]]:
+    """name -> (tags it must have, tags that are also right)."""
+    return {name: (set(entry[2].split()), set(entry[3].split())) for name, entry in OBJECTS.items()}
 
 
-def tags_step(work: Path, url: str, model: str) -> dict:
-    photos = work / "tagged"
-    build_objects(photos)
-    labels = {name: (set(must.split()), set(also.split())) for name, (_, _, must, also) in
-              OBJECTS.items()}  # fmt: skip
-    vocabulary = work / "vocabulary.json"
-    known = sorted(set().union(*(must | also for must, also in labels.values())))
-    vocabulary.write_text(json.dumps({"tags": known, "strict": True}), "utf-8")
-    cli = Cli(work, "tags.db")
-    common = ("--input-dir", str(photos), "--ollama-url", url, "--model", model)
-    started = time.monotonic()
-    options = ("--no-web", "--no-recursive", "--timeout", "1200")
-    cli("run", *common, "--vocabulary", str(vocabulary), *options)
-    seconds = time.monotonic() - started
+def vocabulary_words() -> list[str]:
+    return sorted(set().union(*(must | also for must, also in labels().values())))
+
+
+def score_tags(cli: Cli, work: Path) -> dict:
+    """Compare the stored tags with the labels."""
     rows = json.loads(cli("query", "--format", "json", "--limit", "100").stdout)
     answers = {Path(row["file_path"]).stem: set(row["tags_list"]) for row in rows}
-    hit = said = right = wanted = 0
-    for name, (must, also) in labels.items():
+    hit = said = right = wanted = complete = 0
+    for name, (must, also) in labels().items():
         got = answers.get(name, set())
         hit += len(got & must)
         wanted += len(must)
         right += len(got & (must | also))
         said += len(got)
+        complete += must <= got
     (work / "tag-answers.json").write_text(
         json.dumps({name: sorted(tags) for name, tags in answers.items()}, indent=2), "utf-8"
     )
     return {
-        "model": model,
-        "images": len(labels),
-        "answered": sum(row["processing_status"] == "ok" for row in rows),
-        "vocabulary_size": len(known),
+        "images": len(labels()),
+        "answered": sum(row["status"] == "ok" for row in rows),
+        "vocabulary_size": len(vocabulary_words()),
         "tags_given": said,
+        "tags_right": right,
         "precision": round(right / said, 3) if said else None,
-        "recall": round(hit / wanted, 3),
         "required_tags": wanted,
-        "images_with_every_required_tag": sum(
-            must <= answers.get(name, set()) for name, (must, _) in labels.items()
-        ),
-        "seconds_per_image": round(seconds / len(labels), 1),
+        "required_found": hit,
+        "recall": round(hit / wanted, 3),
+        "images_with_every_required_tag": complete,
+    }
+
+
+def tags_step(work: Path, url: str, model: str) -> dict:
+    photos = work / "tagged"
+    build_objects(photos)
+    vocabulary = work / "vocabulary.json"
+    vocabulary.write_text(json.dumps({"tags": vocabulary_words(), "strict": True}), "utf-8")
+    cli = Cli(work, "tags.db")
+    common = ("--input-dir", str(photos), "--ollama-url", url, "--model", model)
+    options = ("--no-web", "--no-recursive", "--timeout", "1200")
+    started = time.monotonic()
+    cli("run", *common, "--vocabulary", str(vocabulary), *options)
+    seconds = time.monotonic() - started
+    return {
+        "model": model,
+        **score_tags(cli, work),
+        "seconds_per_image": round(seconds / len(labels()), 1),
         "naming": naming_check(cli, work, url, model),
     }
+
+
+def rescore_step(work: Path, source_db: Path, url: str, model: str) -> dict:
+    """Score and name again what a ``tags`` run tagged, without tagging."""
+    cli = Cli(work, "rescore.db")
+    shutil.copy(source_db, cli.db)
+    connection = sqlite3.connect(cli.db)
+    try:
+        with connection:  # the events of the earlier run, so that naming starts afresh
+            connection.execute("DELETE FROM event_members")
+            connection.execute("DELETE FROM events")
+    finally:
+        connection.close()
+    return {"model": model, **score_tags(cli, work), "naming": naming_check(cli, work, url, model)}
 
 
 @contextmanager
@@ -538,11 +561,11 @@ def faces_step(work: Path, sdist_dir: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("step", choices=("search", "faces", "tags", "names"))
+    parser.add_argument("step", choices=("search", "faces", "tags", "rescore"))
     parser.add_argument("--work", type=Path, required=True, help="empty or new directory")
     parser.add_argument("--model-dir", type=Path, help="CLIP ONNX files (search)")
     parser.add_argument("--sdist-dir", type=Path, help="face_recognition sdist (faces)")
-    parser.add_argument("--source-db", type=Path, help="database of a tags run (names)")
+    parser.add_argument("--source-db", type=Path, help="database of a tags run (rescore)")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--model", default="gemma4:e4b")
     args = parser.parse_args()
@@ -554,8 +577,8 @@ def main() -> None:
         result = search_step(work, args.model_dir)
     elif args.step == "faces":
         result = faces_step(work, args.sdist_dir)
-    elif args.step == "names":
-        result = names_step(work, args.source_db, args.ollama_url, args.model)
+    elif args.step == "rescore":
+        result = rescore_step(work, args.source_db, args.ollama_url, args.model)
     else:
         result = tags_step(work, args.ollama_url, args.model)
     text = json.dumps(result, indent=2)
