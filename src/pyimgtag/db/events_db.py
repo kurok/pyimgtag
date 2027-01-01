@@ -22,6 +22,11 @@ from datetime import datetime, timezone
 _OVERLAP_THRESHOLD = 0.5
 
 
+def _can_be_stored(event_id: int) -> bool:
+    """Whether SQLite can hold *event_id*; a larger number names no event."""
+    return -(2**63) <= event_id < 2**63
+
+
 class EventsDB:
     """Event/trip queries over a shared SQLite connection.
 
@@ -75,6 +80,8 @@ class EventsDB:
 
     def get_event(self, event_id: int) -> dict | None:
         """One event with its members, or None when the id is unknown."""
+        if not _can_be_stored(event_id):
+            return None
         row = self._conn.execute(
             "SELECT id, name, named_by, started_at, ended_at, place, trip_id"
             " FROM events WHERE id = ?",
@@ -133,6 +140,8 @@ class EventsDB:
         ``named_by`` becomes ``'user'``, which is what stops ``events name``
         from overwriting it on the next run.
         """
+        if not _can_be_stored(event_id):
+            return False
         cur = self._conn.execute(
             "UPDATE events SET name = ?, named_by = 'user' WHERE id = ?", (name, event_id)
         )

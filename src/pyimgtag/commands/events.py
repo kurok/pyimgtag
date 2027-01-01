@@ -219,12 +219,12 @@ def _list(args: argparse.Namespace, db: ProgressDB) -> int:
         return 0
 
     events = db.list_events(limit=args.limit)
+    if args.format == "json":
+        print(_json.dumps(events, indent=2))  # "[]" when there are none
     if not events:
         print("No events yet. Run 'pyimgtag events detect'.", file=sys.stderr)
         return 0
-
     if args.format == "json":
-        print(_json.dumps(events, indent=2))
         return 0
 
     # Generated names repeat (every day of a trip reads "Lisbon — June 2024").
@@ -451,10 +451,14 @@ def _naming_client(args: argparse.Namespace) -> Any:
 
 
 def _rename(args: argparse.Namespace, db: ProgressDB) -> int:
-    if not db.rename_event(args.event_id, args.name):
+    name = args.name.strip()
+    if not name:
+        print("Error: the new name is empty.", file=sys.stderr)
+        return 2
+    if not db.rename_event(args.event_id, name):
         print(f"Error: no event with id {args.event_id}.", file=sys.stderr)
         return 1
-    print(f"Event {args.event_id} renamed to {args.name!r}.", file=sys.stderr)
+    print(f"Event {args.event_id} renamed to {name!r}.", file=sys.stderr)
     return 0
 
 
