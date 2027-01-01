@@ -1,12 +1,11 @@
 """Pre-flight check for the face_recognition runtime dependency.
 
-The ``face_recognition`` PyPI wheel does **not** declare its data-files
-dependency ``face_recognition_models`` because that package was never
-published to PyPI — it only exists as a git URL. When the models package
-is missing, ``face_recognition`` swallows the ``ImportError`` and prints
-its own stderr message *before* raising, so the user sees no Python
-traceback. This module catches that case earlier and surfaces a clear,
-actionable error.
+``face_recognition`` depends on the data-files package
+``face_recognition_models``, so pip normally installs both. When the models
+package is missing or cannot be imported, ``face_recognition`` swallows the
+``ImportError`` and prints its own stderr message *before* raising, so the
+user sees no Python traceback. This module downloads the model files in that
+case, or surfaces a clear, actionable error.
 
 It is imported lazily by :mod:`pyimgtag.face.detection` and
 :mod:`pyimgtag.face.embedding` to keep ``face_recognition`` itself out of
