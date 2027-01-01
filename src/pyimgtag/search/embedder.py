@@ -155,7 +155,7 @@ class ClipOnnxEmbedder:
         from PIL import Image as PILImage
 
         from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic
-        from pyimgtag.raw_converter import convert_raw_with_rawpy, extract_raw_thumbnail, is_raw
+        from pyimgtag.raw_converter import is_raw, raw_to_jpeg
 
         with contextlib.suppress(ImportError):
             import pillow_heif
@@ -173,9 +173,8 @@ class ClipOnnxEmbedder:
                 temp_jpeg = convert_heic_to_jpeg(path)
                 open_path = temp_jpeg
         elif is_raw(path):
-            temp_jpeg = extract_raw_thumbnail(path) or convert_raw_with_rawpy(path)
-            if temp_jpeg is not None:
-                open_path = temp_jpeg
+            temp_jpeg = raw_to_jpeg(path)
+            open_path = temp_jpeg
         try:
             with PILImage.open(open_path) as image:
                 pixels = self._preprocess(image)

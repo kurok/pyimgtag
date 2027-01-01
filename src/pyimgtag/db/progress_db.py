@@ -596,6 +596,14 @@ class ProgressDB:
         """Delegate to :meth:`SearchDB.get_embedding`."""
         return self._search.get_embedding(file_path)
 
+    def embedded_paths(self) -> list[str]:
+        """Delegate to :meth:`SearchDB.embedded_paths`."""
+        return self._search.embedded_paths()
+
+    def delete_embeddings(self, paths: list[str]) -> int:
+        """Delegate to :meth:`SearchDB.delete_embeddings`."""
+        return self._search.delete_embeddings(paths)
+
     def clear_embeddings(self, model: str | None = None) -> int:
         """Delegate to :meth:`SearchDB.clear_embeddings`."""
         return self._search.clear_embeddings(model)

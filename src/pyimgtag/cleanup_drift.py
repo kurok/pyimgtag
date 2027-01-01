@@ -162,6 +162,33 @@ def _classify(
     return CAT_PHOTOS_MISSING
 
 
+def _may_be_in_icloud(path: Path) -> bool:
+    """True when macOS may have taken this file off the disk to save space.
+
+    A Photos library does that to its originals with "Optimise Mac Storage", and
+    iCloud Drive leaves a ``.<name>.icloud`` file in the place of the original.
+    """
+    if any(parent.suffix.lower() == ".photoslibrary" for parent in path.parents):
+        return True
+    return os.path.lexists(path.parent / f".{path.name}.icloud")
+
+
+def gone_below(root: Path, paths: Iterable[str]) -> list[str]:
+    """The *paths* below *root* whose file is gone, by the rules of :func:`_classify`.
+
+    A file of a missing, empty or unreadable folder is not reported: its drive may
+    not be connected. A file that may only be in iCloud is not reported either.
+    """
+    in_use = functools.cache(_in_use)
+    return [
+        path
+        for path in paths
+        if Path(path).is_relative_to(root)
+        and _classify(path, None, _folder_in_use=in_use) == CAT_DISK_MISSING
+        and not _may_be_in_icloud(Path(path))
+    ]
+
+
 def scan_drift(
     db: ProgressDB,
     *,

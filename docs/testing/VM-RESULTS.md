@@ -246,3 +246,30 @@ The installed agent tagged a photo that was there and a new one, each once. laun
 ### Without the optional parts
 
 With no extra installed and no ExifTool, `run` worked. `run --write-exif`, `faces scan`, `faces capture-names` and `review` exited with an error that names what is missing, and changed no photo.
+## Dashboard with a real model
+
+1 January 2027, on a macOS host: Python 3.12, headless Chromium, and `gemma4:e4b` (ID `dc35e8d9c606`) in an Ollama container on CPU. `tests/e2e/workflows/test_web_dashboard_real_model.py` passed both of its tests in under three minutes. A run of four synthetic pictures was paused, resumed, stopped and started again, with the expected counters and database rows. A refused action was shown after another run. It runs only when `PYIMGTAG_E2E_OLLAMA_URL` names a server.
+
+## Conditional targets
+
+These checks need something that the other runs do not have, see [#541](https://github.com/kurok/pyimgtag/issues/541). The state is that of 1 January 2027.
+
+| Target | State | Prerequisite | Affected workflow | Next step |
+|---|---|---|---|---|
+| Adobe Bridge | Blocked | A licensed copy that runs offline in a disposable guest | Keywords, File Info and raw XMP of the embedded JPEG and of both sidecar names | With a licence, repeat the three inputs and look at the assigned checkboxes, File Info and the XMP |
+| Adobe Lightroom Classic | Blocked | A licensed copy | Import of the JPEG and of a camera RAW file with its XMP: seven paths including Óbidos, caption, four stars, reread | With a licence, import both into a fresh catalog and save a screenshot without personal data for [#357](https://github.com/kurok/pyimgtag/issues/357) |
+| Camera RAW files | Not run | NEF, CR3 or ARW copies whose licence allows this use | Decoding, preview, sidecar name, source hash, round trip | Put the files in one folder and run `tests/local/test_raw_samples.py` as its docstring says |
+| Windows | [Passed on a hosted runner](#windows-on-a-hosted-runner) | A hosted runner: a manual workflow run | Installation from a wheel, non-ASCII names, console output, XP keywords, `watch`, the scheduled task recipe | Look at a visible console window and at a start at logon on a real Windows machine |
+| Face identification | Blocked | A public set of labelled faces with a stated licence | How often two people get one name | Score `faces cluster` and `match-references` on that set |
+
+The RAW test was tried with two synthetic Bayer files named `.nef`, one with and one without an embedded JPEG, and passed for both. That shows that the test works, not that a camera file does.
+
+The Windows checks also run in Linux, where those that need Windows are skipped. That says nothing about Windows.
+
+### Windows on a hosted runner
+
+1 January 2027, a GitHub `windows-latest` runner, Python 3.12.10 and 3.14.11, commit `54a949b`, with a stand-in model. All 11 checks passed in both, and none was skipped. A wheel built on the runner was installed. Files with Cyrillic, accented and Japanese names were tagged and found. Redirected output was UTF-8 under the code pages 437, 850 and 1252. Windows Explorer showed the XP keywords of a copy that had EXIF only. `watch` tagged, refused a second one, stopped from the dashboard and started again after a kill. The printed `Register-ScheduledTask` line created the task in Windows PowerShell 5.1 and in PowerShell 7, with a space in the path of Python and a space, `&` and `’` in the path of the photos. The task held the whole command, and `schtasks /Run` started it and it tagged a photo, once for each shell.
+
+Not covered: what a visible console window shows, a start of the task at logon, and a path with `%` in a stored task.
+
+An earlier run at commit `4730572` checked the `schtasks` recipe of that time in Windows PowerShell 5.1 only and passed. PowerShell 7 split that line at the space of a path, which the test suite showed. So the recipe changed, and the script now uses both shells.

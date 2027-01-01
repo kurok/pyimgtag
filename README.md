@@ -634,7 +634,19 @@ pip install 'pyimgtag[search]'
 pyimgtag index --input-dir ~/Pictures/exported
 pyimgtag index --photos-library ~/Pictures/Photos.photoslibrary
 pyimgtag index --input-dir ~/Pictures --rebuild       # re-embed everything
+```
 
+A run with `--input-dir` also drops the files that were deleted from that folder
+since the last run. It keeps the files of a folder that is missing, empty or
+unreadable, because a drive that is not connected looks like that. It also
+keeps the originals of a Photos library and files with an `.icloud` placeholder:
+macOS may have moved them to iCloud to save space.
+
+The files of a folder that you removed as a whole stay in the index. Only
+`--rebuild` removes them, and it discards the whole index: afterwards you have to
+index every folder again, each with its drive connected.
+
+```bash
 # Search it
 pyimgtag search "foggy morning on a red bridge"
 pyimgtag search "kids jumping into a pool" --top 25 --format paths
@@ -1055,7 +1067,7 @@ pyimgtag watch --input-dir ~/Pictures/exported --interval 600 --install-service
 # Linux — writes ~/.config/systemd/user/pyimgtag-watch.service and `systemctl --user enable --now`s it
 pyimgtag watch --input-dir ~/Pictures/exported --interval 600 --install-service
 
-# Windows — prints a Task Scheduler (schtasks) recipe; no automation in this version
+# Windows — prints a Register-ScheduledTask line for an elevated PowerShell; no automation
 pyimgtag watch --input-dir C:\Photos --install-service
 
 # Remove exactly what install created (unit file + unload/disable), nothing else
