@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **An interrupted database upgrade replaced its backup** (#540). When an upgrade was stopped part way, by a kill, a crash or a full disk, the next start backed up the half upgraded database and removed the copy of the old one. The upgrade is now stored in one step.
+- **`mcp` without its extra** (#540) ended with `Error: No module named 'anyio'`. It now says to install `pyimgtag[mcp]`.
 - **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays and which copies are in the Trash.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
