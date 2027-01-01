@@ -196,6 +196,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         )
 
     if not hits:
+        if args.format == "json":
+            print("[]")  # an empty answer is still a JSON document
         print("No images matched.", file=sys.stderr)
         from pyimgtag.commands.query import suggest_places
 
