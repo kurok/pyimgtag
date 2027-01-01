@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -254,3 +255,51 @@ class TestInjectShim:
 
         assert len(called) == 4
         assert sys.modules["face_recognition_models"] is not None
+
+
+class TestShimForFaceRecognition14:
+    """face_recognition 1.4 does not call the shim: it looks for the files on disk.
+
+    It asks ``importlib.util.find_spec`` for the package and reads
+    ``<first search location>/models/<file>``.
+    """
+
+    NAMES = (
+        "dlib_face_recognition_resnet_model_v1.dat",
+        "shape_predictor_68_face_landmarks.dat",
+        "shape_predictor_5_face_landmarks.dat",
+        "mmod_human_face_detector.dat",
+    )
+
+    def _models_dir(self) -> Path:
+        spec = importlib.util.find_spec("face_recognition_models")
+        assert spec is not None and spec.submodule_search_locations
+        return Path(list(spec.submodule_search_locations)[0]) / "models"
+
+    @pytest.mark.parametrize("folder", ["face_models", "models"])
+    def test_the_files_are_found_where_it_looks(self, tmp_path, missing_frm, folder):
+        cache = tmp_path / folder
+        cache.mkdir()
+        for name in self.NAMES:
+            (cache / name).write_bytes(name.encode())
+
+        inject_shim(cache)
+
+        found = self._models_dir()
+        assert {name: (found / name).read_bytes() for name in self.NAMES} == {
+            name: name.encode() for name in self.NAMES
+        }
+
+    def test_a_replaced_file_is_picked_up_without_hard_links(self, tmp_path, missing_frm):
+        cache = tmp_path / "face_models"
+        cache.mkdir()
+        for name in self.NAMES:
+            (cache / name).write_bytes(b"first")
+
+        with patch("os.link", side_effect=OSError("not supported")):
+            inject_shim(cache)
+            (cache / self.NAMES[0]).write_bytes(b"second, and longer")
+            sys.modules["face_recognition_models"] = None  # a new process
+            inject_shim(cache)
+
+        assert (self._models_dir() / self.NAMES[0]).read_bytes() == b"second, and longer"

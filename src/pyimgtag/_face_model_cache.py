@@ -16,7 +16,9 @@ before ``face_recognition`` is imported for the first time.
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -129,12 +131,46 @@ def ensure_models_cached(cache_dir: Path | None = None) -> dict[str, Path]:
     return paths
 
 
+def _package_root(paths: dict[str, Path]) -> Path:
+    """A directory whose ``models`` subdirectory holds the model files.
+
+    face_recognition 1.4 does not ask the module for the paths. It finds the
+    package and reads ``models/<file>`` below it. When the files are not in a
+    directory of that name, they are linked (or else copied) into
+    ``package/models`` beside them.
+    """
+    directory = next(iter(paths.values())).parent
+    if directory.name == "models":
+        return directory.parent
+    root = directory / "package"
+    models = root / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    for name, source in paths.items():
+        target = models / name
+        wanted = source.stat()
+        if target.exists():
+            held = target.stat()
+            # A link is the same file; a copy made by copy2 keeps size and time.
+            if (held.st_size, held.st_mtime_ns) == (wanted.st_size, wanted.st_mtime_ns):
+                continue
+        staging = models / f".{name}.{os.getpid()}.tmp"
+        staging.unlink(missing_ok=True)
+        try:
+            os.link(source, staging)
+        except OSError:  # no hard links on this file system
+            shutil.copy2(source, staging)
+        staging.replace(target)
+    return root
+
+
 def inject_shim(cache_dir: Path | None = None) -> None:
     """Inject a ``face_recognition_models`` shim backed by cached model files.
 
     If the real package is already importable and functional, this is a no-op.
-    Otherwise model files are downloaded (once) and a lightweight shim that
-    implements the four location functions is installed into ``sys.modules``.
+    Otherwise model files are downloaded (once) and a lightweight shim is
+    installed into ``sys.modules``. It serves both ways face_recognition finds
+    its models: the four location functions (1.3) and a package directory with
+    a ``models`` subdirectory (1.4).
     """
     try:
         import face_recognition_models as _frm
@@ -159,4 +195,8 @@ def inject_shim(cache_dir: Path | None = None) -> None:
     shim.cnn_face_detector_model_location = lambda: str(  # type: ignore[attr-defined]
         paths["mmod_human_face_detector.dat"]
     )
+    spec = importlib.machinery.ModuleSpec("face_recognition_models", None, is_package=True)
+    spec.submodule_search_locations = [str(_package_root(paths))]
+    shim.__spec__ = spec
+    shim.__path__ = spec.submodule_search_locations
     sys.modules["face_recognition_models"] = shim
