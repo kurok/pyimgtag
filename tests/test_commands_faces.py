@@ -789,12 +789,12 @@ class TestHandleFacesApplyMore:
             assert rc == 1, flags
             assert "Wrote person keywords to 0/2" in capsys.readouterr().err
 
-    def test_one_failed_write_of_two_returns_0(self, tmp_path, capsys):
+    def test_one_failed_write_of_two_returns_1(self, tmp_path, capsys):
         rc = self._apply_to_two_photos(tmp_path, ["read-only", None], write_exif=True)
-        assert rc == 0
+        assert rc == 1
         err = capsys.readouterr().err
         assert "FAILED - read-only" in err
-        assert "Wrote person keywords to 1/2" in err
+        assert err.splitlines()[-1] == "Wrote person keywords to 1/2 image(s); 1 failed."
 
     def test_dry_run_summary_message(self, tmp_path, capsys):
         db_path = self._setup_person_with_face(tmp_path)

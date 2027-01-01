@@ -95,6 +95,31 @@ def test_events_apply_keywords_routes_raw_to_sidecar_and_skips_photos_library(tm
     mock_direct.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("errors", "dry_run", "code", "last_line"),
+    [
+        ([None, None], False, 0, "wrote 2 keyword(s); 0 failed; 1 skipped."),
+        (["read-only", None], False, 1, "wrote 1 keyword(s); 1 failed; 1 skipped."),
+        (["read-only", "read-only"], False, 1, "wrote 0 keyword(s); 2 failed; 1 skipped."),
+        ([], True, 0, "would write 2 keyword(s); 0 failed; 1 skipped."),
+    ],
+)
+def test_events_apply_keywords_fails_when_any_write_failed(
+    tmp_path, capsys, errors, dry_run, code, last_line
+):
+    """A photo of Apple Photos is skipped on purpose, and is no failure."""
+    original = tmp_path / "Photos.photoslibrary" / "originals" / "c.jpg"
+    paths = [str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg"), str(original)]
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with (
+            patch.object(db, "event_paths", return_value=paths),
+            patch("pyimgtag.exif_writer.write_exif_description", side_effect=errors),
+        ):
+            args = argparse.Namespace(dry_run=dry_run, hierarchical_keywords=False)
+            assert _apply_keywords(args, db, [{"id": 1, "name": "Lisbon"}]) == code
+    assert capsys.readouterr().err.splitlines()[-1] == last_line
+
+
 def test_events_apply_export_disambiguates_colliding_basenames(tmp_path):
     d1 = tmp_path / "cam1"
     d2 = tmp_path / "cam2"

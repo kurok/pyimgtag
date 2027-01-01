@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`faces apply` and `events apply --write-keywords` exit 1 when any write failed** (#535). Before, they exited 0 as long as one write worked. The last line says how many failed. Skipped photos do not count as failures. `run` keeps its documented exit codes: it exits 4 only when every write failed, and the summary counts the others.
+
 ### Fixed
 - **`cleanup-drift --prune` and the Edit page forgot photos that are only in iCloud** (#535). "Optimise Mac Storage" takes originals out of a Photos library, and their rows were deleted with all tags, scores and faces. A file missing from a Photos library now counts as gone only when that library is open in Photos and Photos does not know the photo. Photos that it knows are kept, and so are files with an `.icloud` placeholder. When Photos gives no answer, or has another library open, the row is kept and reported; `--prune-unreachable` deletes it. `GET /edit/api/drift` has two new counts, `in_icloud` and `not_confirmed`; the second is a part of `unreachable`.
 - **`tags rename` changed the other tags of a photo to lower case** (#535), on the command line and on the Tags page. They stay as they are now.

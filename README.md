@@ -802,8 +802,9 @@ One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
 `--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
 keyword lists of a file, while the other two add to them. After you tag a photo
-again, repeat `faces apply` and `events apply`. Both exit 1 when every keyword
-write failed.
+again, repeat `faces apply` and `events apply`. Both exit 1 when a keyword write
+failed, also when others worked, and the last line says how many failed. Photos
+that they skip on purpose do not count.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|

@@ -555,7 +555,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     """Write person keywords to image metadata.
 
     Returns:
-        1 when writes were asked for and every one failed, else 0.
+        1 when a write that was asked for failed, else 0.
     """
     with ProgressDB(db_path=args.db) as db:
         persons = db.get_persons()
@@ -611,14 +611,15 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(f"\n[dry-run] Would write to {len(image_keywords)} image(s).", file=sys.stderr)
     elif args.write_exif or args.sidecar_only:
+        extra = f"; {failed} failed" if failed else ""
         print(
-            f"\nWrote person keywords to {written}/{len(image_keywords)} image(s).",
+            f"\nWrote person keywords to {written}/{len(image_keywords)} image(s){extra}.",
             file=sys.stderr,
         )
     else:
         print(f"\n{len(image_keywords)} image(s) have person keywords.", file=sys.stderr)
         print("Use --write-exif or --sidecar-only to write them to files.", file=sys.stderr)
-    return 1 if failed and not written else 0
+    return 1 if failed else 0
 
 
 def _handle_faces_import_photos(args: argparse.Namespace) -> int:

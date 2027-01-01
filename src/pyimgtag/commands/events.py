@@ -703,4 +703,4 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
     prefix = "would write" if args.dry_run else "wrote"
     extra = f"; {skipped} skipped" if skipped else ""
     print(f"{prefix} {written} keyword(s); {failed} failed{extra}.", file=sys.stderr)
-    return 1 if failed and not written else 0
+    return 1 if failed else 0
