@@ -42,6 +42,8 @@ For an untracked test file, run `git add -N FILE` in the checkout first. Or copy
 | `qa/Photos.dockerfile` and `qa/darktable.sh` | Linux darktable CLI imports of the generated fixtures, one new catalog per setting |
 | `qa/read-darktable.py` | Compares a catalog with the manifest, file by file |
 | `qa/expected.json` | The expected names, paths, rating and caption, typed by hand |
+| `run-controls.py` | Imports all control photos into darktable and digiKam, see [below](#import-all-controls-into-darktable-and-digikam) |
+| `qa/Digikam.dockerfile`, `qa/digikam.sh` and `qa/read-digikam.py` | digiKam in Docker, and the comparison of its catalog |
 | `logs/` | One directory per run |
 | `share/control/` | Generated six-subject baseline and synthetic IPTC comparison files |
 | `share/updated/` | Fixture from the newest run. Empty if that run produced none |
@@ -139,6 +141,18 @@ python3 run-linux.py --expected "$PWD/wrong.json"; echo "exit $?"
 The first file then lists `Tags|injected` as missing and `Tags|castle` as unexpected, and the second file still matches. If you change the fixture on purpose, edit `qa/expected.json` by hand. `tests/test_interop_reader.py` fails until the writer and the manifest agree.
 
 Guest logs of `Start.command` include `tart.log`, `resize.log`, `guest-version.txt` and `guest-disk.txt` when available. A missing guest-agent response may mean the guest lacks the Tart agent. Check the VM window as well.
+
+### Import all controls into darktable and digiKam
+
+After a `Linux.command` run in the same directory:
+
+```zsh
+python3 run-controls.py
+```
+
+It makes the control photos with `Prepare-controls.py` and imports them into two new darktable catalogs (default and caption import) and three new digiKam catalogs. The first run builds the digiKam image, which takes a few minutes. The exit codes are those [above](#exit-codes). Every tagged control must show the seven flat names in darktable, so the run ends with exit code 1 today. [The results](VM-RESULTS.md#all-seven-controls) say which differences are known.
+
+Each run has its own directory below `reader-logs/` with `report.json`, `normalized.json`, the catalogs as text and JSON, and a screenshot of digiKam. digiKam runs under Xvfb. `qa/digikam.sh` adds the photo folder to its new database, because digiKam offers that only in a dialog. The three copies of the bare JPEG have a catalog each, because digiKam gives byte-identical photos the same tags.
 
 ## Link a test to the checklist
 

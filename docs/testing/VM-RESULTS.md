@@ -1,8 +1,45 @@
 # pyimgtag 357 · local import results
 
-macOS: 31 December 2026, in the Tart guest `pyimgtag-357` running macOS 27.2 (26B123). Linux: 1 January 2027, in Docker Desktop on arm64.
+[All seven controls](#all-seven-controls) in darktable and digiKam: 1 January 2027. Earlier macOS check: 31 December 2026, in the Tart guest `pyimgtag-357` running macOS 27.2 (26B123). Linux: 1 January 2027, in Docker Desktop on arm64.
 
 **The seven paths and four-star rating survive both macOS imports.** The JPEG still lacks a separate flat Óbidos tag in darktable. Adding just that keyword to the JPEG's IPTC list fixed the discrepancy in a test copy. The standard `photo.xmp` pairing already works with the current writer.
+
+## All seven controls
+
+1 January 2027, on the output of the current writer. Linux is darktable 5.0.1 and digiKam 8.6.0 in Docker on arm64. macOS is darktable 5.8.0 in a clone of the Tart guest (macOS 27.2), with the network denied to the application. Every catalog was new, and all input hashes matched after each import.
+
+**darktable gives the same answer on both systems.** Flat names out of 7, separate Óbidos, and the nested Óbidos path:
+
+| Input | Paths | Flat names | Separate Óbidos | Óbidos path | Stars |
+|---|---:|---:|---|---|---:|
+| Current embedded JPEG | 7 | 6 | **No** | Yes | 4 |
+| Bare JPEG + `photo.xmp` | 7 | 7 | Yes | Yes | 4 |
+| Óbidos added to IPTC | 7 | 7 | Yes | Yes | 4 |
+| No IPTC block | 7 | 0 | No | Yes | 4 |
+| Bare JPEG + `photo.jpg.xmp` | 7 | 0 | No | Yes | 4 |
+| Previous six-subject JPEG | 7 | 6 | No | Yes | 4 |
+| Bare JPEG alone | 0 | 0 | No | No | 1, darktable's default |
+
+**Caption.** With `description_flag=4`, all six tagged inputs have the exact caption on both systems. Without a setting, 5.0.1 imports it too, and 5.8.0 imports none. On macOS the values 1, 2 and 8 import none either. The setting changes nothing else.
+
+**digiKam 8.6.0 matches for every input.** All six tagged inputs have seven paths, four stars and the caption. The bare JPEG has nothing. IPTC makes no difference here. `photo.jpg.xmp` was read with compatible filenames off, and the other inputs with them on. Selecting Óbidos shows both fixture photos. See also [editing in digiKam](../interop-verification.md#edit-in-digikam-and-read-again) and [the standalone tag XML](../interop-verification.md#the-standalone-tag-xml).
+
+[`run-controls.py`](LOCAL-TESTING.md#import-all-controls-into-darktable-and-digikam) repeats the Linux part. The macOS part used `darktable-cli` and the same `read-darktable.py` in the guest. Its `darktable.app` is the copy from the earlier check. `codesign` reports it as ad-hoc signed with one missing resource link (`Contents/share`), so the signature does not prove where it comes from. The graphical application was not opened again.
+
+## Formats and writers
+
+The tests in `tests/workflows/test_metadata_*.py` run the real CLI and read the files with ExifTool. They pass in Docker with ExifTool 13.25 and FFmpeg 7.1.6. They also pass in a macOS 27.2 guest with ExifTool 13.55 and FFmpeg 9.0.2. Some FFmpeg versions cannot read the HEIC file. The comparison of its picture is then skipped.
+
+| Input | Real or synthetic | Result |
+|---|---|---|
+| JPEG, PNG, TIFF, HEIC | Real files with synthetic pictures | Written in the file. Dates, other metadata and decoded pixels are unchanged. ExifTool stores no IPTC in HEIC |
+| DNG | A TIFF with DNG tags, not a camera file | Same |
+| WebP | Real file, synthetic picture | Sidecar. The photo is unchanged, byte for byte |
+| 14 proprietary RAW extensions | **Text files with a RAW extension** | Sidecar, source unchanged. This proves the routing only. Real camera files are still to be tested, see [#541](https://github.com/kurok/pyimgtag/issues/541) |
+| MP4, MOV, M4V | Real H.264 clips of a test pattern | Sidecar, clip unchanged |
+| Live Photo | A JPEG or HEIC with a MOV of the same name, not from an iPhone | The still is written once. The clip is left out |
+| Damaged, empty and renamed files | Synthetic | Reported, unchanged, and no sidecar |
+| No FFmpeg | Not run on Windows | Clips are left out with a warning. Photos are written |
 
 ## macOS darktable 5.8.0
 
@@ -57,7 +94,7 @@ An earlier run on 31 December 2026 stopped at the first missing name and could n
 
 ## Adobe and other readers
 
-The guest verified the copied Adobe Bridge 2027 app signature and opened both thumbnails. Four stars appeared on the embedded JPEG. Bridge then required online subscription verification and returned error 10000. The app was closed without connecting to Adobe, signing in or starting a trial. Keyword assignments and sidecar handling in this guest remain unverified. No Lightroom Classic or updated digiKam import was run here. An optional Spotlight diagnostic terminated with an exception, so it supplies no keyword evidence.
+The guest verified the copied Adobe Bridge 2027 app signature and opened both thumbnails. Four stars appeared on the embedded JPEG. Bridge then required online subscription verification and returned error 10000. The app was closed without connecting to Adobe, signing in or starting a trial. Keyword assignments and sidecar handling in this guest remain unverified. No Lightroom Classic import was run here. An optional Spotlight diagnostic terminated with an exception, so it supplies no keyword evidence.
 
 ## Evidence and repeatability
 
