@@ -430,3 +430,92 @@ def test_a_late_answer_does_not_undo_a_newer_rename(
     else:
         expect(alerts).to_contain_text("Second name")
     assert _stored(events)[1] == kept
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+@pytest.mark.parametrize("failure", ["server error", "no server"])
+def test_events_that_fail_to_load_are_not_shown_as_none(
+    page: Page, events_web: str, failure: str
+) -> None:
+    def fail(route: Route) -> None:
+        if failure == "no server":
+            route.abort("connectionfailed")
+        else:
+            route.fulfill(status=500, json={"detail": "database is locked"})
+
+    reason = "Cannot reach" if failure == "no server" else "database is locked"
+    page.route("**/events/api/events", fail)
+    page.goto(events_web + "/events")
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text(reason)
+    expect(page.locator("#cards")).not_to_contain_text("No events yet")
+
+    page.unroute("**/events/api/events")
+    alert.get_by_role("button", name="Retry").click()
+    expect(_event(page, _TRIP)).to_be_visible()
+    expect(alert).to_have_count(0)
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+def test_an_event_that_fails_to_open_says_so_and_can_be_retried(
+    page: Page, events_web: str
+) -> None:
+    def fail(route: Route) -> None:
+        route.fulfill(status=500, json={"detail": "database is locked"})
+
+    page.goto(events_web + "/events")
+    page.route("**/events/api/events/*", fail)
+    _event(page, _TRIP).locator(".ev-cover").click()
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text(f'Could not open "{_TRIP}": database is locked')
+    expect(page.get_by_role("dialog")).to_be_hidden()
+
+    page.unroute("**/events/api/events/*")
+    alert.get_by_role("button", name="Retry").press("Enter")
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("#detail-grid img")).to_have_count(3)
+    expect(alert).to_have_count(0)
+    # Closing returns the keyboard to the cover that was asked for.
+    page.keyboard.press("Escape")
+    expect(_event(page, _TRIP).locator(".ev-cover")).to_be_focused()
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+@pytest.mark.parametrize("answer", ["arrives", "fails"])
+def test_a_late_event_does_not_replace_the_one_opened_after_it(
+    page: Page, events_web: str, answer: str
+) -> None:
+    held: list[Route] = []
+
+    def hold_the_first(route: Route) -> None:
+        if held:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.goto(events_web + "/events")
+    page.route("**/events/api/events/*", hold_the_first)
+    # Counts the events the page has finished with.
+    page.evaluate(
+        "const real = openDetail; window.done = 0;"
+        "openDetail = (...args) => real(...args).finally(() => window.done++);"
+        # Not the new function: Playwright would call it.
+        "null;"
+    )
+    names = page.locator(".ev-name").all_inner_texts()
+    covers = page.locator(".ev-cover")
+    with page.expect_request("**/events/api/events/*"):
+        covers.nth(0).click()
+    covers.nth(1).click()
+    title = page.locator("#detail-title")
+    expect(title).to_have_text(names[1])
+
+    if answer == "arrives":
+        held[0].continue_()
+    else:
+        held[0].abort("connectionfailed")
+    page.wait_for_function("window.done === 2")
+    expect(title).to_have_text(names[1])
+    expect(page.get_by_role("alert")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(covers.nth(1)).to_be_focused()

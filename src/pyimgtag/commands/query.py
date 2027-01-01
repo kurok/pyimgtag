@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import Any
 
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.text_fit import elide_path, pad, shorten
@@ -93,7 +94,8 @@ def cmd_query(args: argparse.Namespace) -> int:
         elif args.no_text:
             has_text = False
 
-        results = db.query_images(
+        offset = getattr(args, "offset", 0)
+        filters: dict[str, Any] = dict(
             # Roll-up switches from substring to exact-set matching.
             tag=None if tags_any is not None else args.tag,
             has_text=has_text,
@@ -102,7 +104,6 @@ def cmd_query(args: argparse.Namespace) -> int:
             city=args.city,
             country=args.country,
             status=args.status,
-            limit=args.limit,
             tags_any=tags_any,
             bbox=getattr(args, "bbox", None),
             # --year and --month are mutually exclusive, so at most one of
@@ -112,6 +113,9 @@ def cmd_query(args: argparse.Namespace) -> int:
             # In SQL, so --limit counts this event's photos.
             event_id=event_id,
         )
+        results = db.query_images(**filters, limit=args.limit, offset=offset)
+        # An empty page of a match is not a failed search.
+        past_the_end = not results and offset > 0 and bool(db.query_images(**filters, limit=1))
 
     if tags_any is not None:
         print(f"Matching tags: {', '.join(tags_any)}", file=sys.stderr)
@@ -120,8 +124,11 @@ def cmd_query(args: argparse.Namespace) -> int:
     if not results:
         if fmt == "json":
             print("[]")  # an empty answer is still a JSON document
-        print("No images matched the given filters.", file=sys.stderr)
-        suggest_places(args)
+        if past_the_end:
+            print(f"No images at offset {offset}: the filters match fewer.", file=sys.stderr)
+        else:
+            print("No images matched the given filters.", file=sys.stderr)
+            suggest_places(args)
         return 0
 
     if fmt == "paths":

@@ -641,7 +641,13 @@ pyimgtag query --month 2024-03 --bbox 39.30,-9.30,39.42,-9.10 --tag beach
 # Output as JSON or just paths (e.g. for shell pipelines)
 pyimgtag query --tag beach --format json
 pyimgtag query --tag beach --format paths --limit 50
+pyimgtag query --tag beach --format paths --limit 50 --offset 50  # the next 50
 ```
+
+Without `--offset` the results start at the first match. They are ordered by
+path. `GET /query/api/images` takes the same `offset` with `limit`. Pages read
+one after another neither repeat nor skip a result only while the library does
+not change between the calls.
 
 | Filter | Value | Notes |
 |---|---|---|
@@ -1323,6 +1329,7 @@ pyimgtag faces cluster --eps 0.5 --min-samples 2
 
 # 3. Inspect the clusters from the CLI (--format json: [{"person_id", "label", "confirmed", "face_count"}, ...])
 pyimgtag faces review
+pyimgtag faces review --limit 50 --offset 50  # persons 51-100, for a long list
 
 # 4. Name the auto clusters — pick whichever fits your library (see table below):
 pyimgtag faces import-photos                  # read names from the Photos DB (osxphotos)
@@ -1870,7 +1877,9 @@ hosts a single top-nav with these pages:
 - `/faces` — manage person clusters, rename, merge, delete.
 - `/tags` — list, rename, merge, delete tags across the DB.
 - `/query` — full-text/tag/scene/judge filters (plus `bbox` / `year` /
-  `month` / `day`) with hover thumbnails.
+  `month` / `day`) with hover thumbnails. *Limit* sets the page size, and
+  **Previous** and **Next** page through the rest. When results have left or
+  joined the list, **Next** loads the current page again and says so.
 - `/search` — semantic natural-language photo search over the CLIP index.
 - `/events` — browse, rename, and inspect detected events and trips.
 - `/judge` — judge-score grid with rating filter / sort / pager.

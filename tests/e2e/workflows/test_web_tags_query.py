@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
+from pyimgtag.models import ImageResult
+from pyimgtag.progress_db import ProgressDB
 from tests.e2e.workflows import support as S
 from tests.e2e_support import run_cli
 
@@ -136,7 +139,7 @@ def test_composed_filters_match_the_command_line(page: Page, library: S.Library,
 
     _search(page, sort="shot_desc", limit="1")
     expect(_files(page)).to_have_text(["south.jpg"])
-    expect(page.locator("#count")).to_have_text("1 result")
+    expect(page.locator("#count")).to_have_text("Result 1")
     assert len(_cli_names(library, "--tag", "pole", "--year", "2022", "--limit", "1")) == 1
 
     page.goto(web + "/query")
@@ -176,3 +179,275 @@ def test_a_value_that_cannot_be_read_is_explained(page: Page, web: str) -> None:
     expect(page.locator("#count")).to_have_text("Search failed")
     expect(page.get_by_role("alert")).to_contain_text("year")
     expect(page.locator("#f_year")).to_have_value("abc")
+
+
+def _many(tmp_path: Path, trips: int, others: int = 0) -> S.Library:
+    """*trips* photos tagged ``trip`` as ``p001.jpg`` on, then *others* tagged ``home``."""
+    lib = S.empty_library(tmp_path / "many")
+    with ProgressDB(lib.db) as db:
+        for number in range(1, trips + others + 1):
+            path = lib.photos / f"p{number:03}.jpg"
+            path.write_bytes(b"x")  # the table reads only the database
+            tag = "trip" if number <= trips else "home"
+            db.mark_done(path, ImageResult(file_path=str(path), file_name=path.name, tags=[tag]))
+    return lib
+
+
+def _names(start: int, stop: int) -> list[str]:
+    return [f"p{number:03}.jpg" for number in range(start, stop + 1)]
+
+
+def _cli_page(lib: S.Library, *args: str) -> list[str]:
+    output = _cli(lib, "query", "--format", "paths", *args)
+    return [Path(line).name for line in output.splitlines() if line]
+
+
+def _button(page: Page, name: str) -> Locator:
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def _expect_page(page: Page, start: int, stop: int) -> None:
+    expect(page.locator("#count")).to_have_text(f"Results {start}\u2013{stop}")
+    expect(_files(page)).to_have_text(_names(start, stop))
+
+
+@pytest.mark.workflow("WEB-05", case="success", kind="real")
+def test_paging_by_keyboard_matches_the_command_line(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=23, others=4)
+    previous, following = _button(page, "Previous"), _button(page, "Next")
+    filters = ("--tag", "trip", "--limit", "10")
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip", limit="10")
+        _expect_page(page, 1, 10)
+        expect(previous).to_be_disabled()
+        assert _names(1, 10) == _cli_page(lib, *filters)
+
+        following.focus()
+        page.keyboard.press("Enter")
+        _expect_page(page, 11, 20)
+        expect(following).to_be_focused()
+        assert _names(11, 20) == _cli_page(lib, *filters, "--offset", "10")
+
+        page.keyboard.press("Enter")
+        _expect_page(page, 21, 23)
+        expect(following).to_be_disabled()
+        expect(previous).to_be_focused()  # the place is not lost at the end
+        assert _names(21, 23) == _cli_page(lib, *filters, "--offset", "20")
+
+        page.keyboard.press("Space")
+        _expect_page(page, 11, 20)
+        expect(page.locator("#f_tag")).to_have_value("trip")
+        previous.click()
+        _expect_page(page, 1, 10)
+        expect(following).to_be_focused()
+        assert _names(1, 23) == _cli_page(lib, "--tag", "trip")
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_the_last_page_of_an_exact_multiple_has_no_next(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=20)
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, limit="10")
+        _button(page, "Next").click()
+        _expect_page(page, 11, 20)
+        expect(_button(page, "Next")).to_be_disabled()
+
+        # One page holds everything: there is nothing to page through.
+        for limit in ("20", "10000"):
+            _search(page, limit=limit)
+            expect(page.locator("#count")).to_have_text("20 results")
+            expect(_button(page, "Next")).to_be_hidden()
+            expect(_button(page, "Previous")).to_be_hidden()
+
+        # Photos that go away meanwhile do not leave an empty page.
+        _search(page, limit="10")
+        expect(_button(page, "Next")).to_be_enabled()
+        library_rows = "DELETE FROM processed_images WHERE file_path > ?"
+        lib.execute(library_rows, lib.path("p007.jpg"))
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("The results changed. 7 results")
+        expect(_files(page)).to_have_text(_names(1, 7))
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_the_largest_limit_still_finds_the_next_page(page: Page, tmp_path: Path) -> None:
+    lib = S.empty_library(tmp_path / "huge")
+    with sqlite3.connect(lib.db) as con:
+        con.executemany(
+            "INSERT INTO processed_images (file_path, status) VALUES (?, 'ok')",
+            [(f"/photos/p{number:05}.jpg",) for number in range(1, 10_002)],
+        )
+    con.close()
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, limit="10000")
+        expect(page.locator("#count")).to_have_text("Results 1\u201310000", timeout=60_000)
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("Result 10001", timeout=60_000)
+        expect(_files(page)).to_have_text(["p10001.jpg"])
+        expect(_button(page, "Next")).to_be_disabled()
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_a_new_filter_sort_or_limit_starts_at_the_first_page(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=25, others=5)
+    following = _button(page, "Next")
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+
+        def second_page() -> None:
+            _search(page, tag="trip", sort="path_asc", limit="10")
+            following.click()
+            _expect_page(page, 11, 20)
+
+        # Through Search, and through a pager button that is pressed instead of it.
+        second_page()
+        _search(page, limit="5")
+        _expect_page(page, 1, 5)
+        second_page()
+        page.locator("#f_sort").select_option("path_desc")
+        following.click()
+        expect(_files(page)).to_have_text(_names(16, 25)[::-1])
+        expect(page.locator("#count")).to_have_text("Results 1\u201310")
+        second_page()
+        page.locator("#f_tag").fill("home")
+        _button(page, "Previous").click()
+        expect(_files(page)).to_have_text(_names(26, 30))
+        expect(page.locator("#count")).to_have_text("5 results")
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
+def test_a_late_page_does_not_replace_a_newer_one(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=25, others=5)
+    held: list[Route] = []
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip", limit="10")
+        _expect_page(page, 1, 10)
+        page.route("**/query/api/images?*offset=10*", held.append)
+        with page.expect_request("**/query/api/images?*offset=10*"):
+            _button(page, "Next").click()
+        _search(page, tag="home")
+        expect(_files(page)).to_have_text(_names(26, 30))
+
+        with page.expect_response("**/query/api/images?*offset=10*"):
+            held[0].continue_()
+        # The held page is a full one, so the script also asks for the row after it.
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("#count")).to_have_text("5 results")
+        expect(_files(page)).to_have_text(_names(26, 30))
+        expect(_button(page, "Next")).to_be_hidden()
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
+def test_a_page_that_fails_to_load_can_be_asked_for_again(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=25)
+
+    def drop(route: Route) -> None:
+        route.abort("connectionfailed")
+
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, limit="10")
+        _button(page, "Next").click()
+        _expect_page(page, 11, 20)
+        page.route("**/query/api/images?*", drop)
+        _button(page, "Next").click()
+        expect(page.get_by_role("alert")).to_contain_text("Cannot reach the pyimgtag server")
+        expect(page.locator("#count")).to_have_text("Search failed")
+        page.unroute("**/query/api/images?*")
+        page.get_by_role("button", name="Retry").click()
+        _expect_page(page, 21, 25)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_next_does_not_skip_results_that_have_left_the_list(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=30)
+    lib.execute("UPDATE processed_images SET cleanup_class = 'review'")
+    with S.serve(lib) as base:
+        page.goto(base + "/query?cleanup=review&limit=10")
+        _expect_page(page, 1, 10)
+        # The ten on screen are decided, as on the review page.
+        keep = "UPDATE processed_images SET cleanup_class = 'keep' WHERE file_path <= ?"
+        lib.execute(keep, lib.path("p010.jpg"))
+
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(11, 20))
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("Results 11\u201320")
+        expect(_files(page)).to_have_text(_names(21, 30))
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
+def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=25)
+
+    def drop(route: Route) -> None:
+        route.abort("connectionfailed")
+
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=10")
+        _expect_page(page, 1, 10)
+        # The check is made again when a failed Next is retried.
+        page.route("**/query/api/images?*", drop)
+        _button(page, "Next").click()
+        expect(page.get_by_role("alert")).to_be_visible()
+        with ProgressDB(lib.db) as db:
+            path = lib.photos / "p000.jpg"
+            path.write_bytes(b"x")
+            db.mark_done(path, ImageResult(file_path=str(path), file_name=path.name))
+        page.unroute("**/query/api/images?*")
+
+        page.get_by_role("button", name="Retry").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(0, 9))
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(10, 19))
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("button", ["Previous", "Next"])
+def test_an_emptied_page_is_left_in_a_few_requests(page: Page, tmp_path: Path, button: str) -> None:
+    lib = _many(tmp_path, trips=40)
+    requests: list[str] = []
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=2")
+        _expect_page(page, 1, 2)
+        for start in range(3, 20, 2):
+            _button(page, "Next").click()
+            _expect_page(page, start, start + 1)
+        lib.execute("DELETE FROM processed_images WHERE file_path > ?", lib.path("p001.jpg"))
+
+        page.on("request", lambda r: requests.append(r.url) if "/api/images" in r.url else None)
+        _button(page, button).click()
+        expect(page.locator("#count")).to_have_text("The results changed. 1 result")
+        expect(_files(page)).to_have_text(_names(1, 1))
+        page.wait_for_load_state("networkidle")
+        # However far the page was from the first: Next asks for the page and the row
+        # before it, then for the page it was on, then for the first one.
+        assert len(requests) <= 4, requests
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("button", ["Previous", "Next"])
+def test_the_keyboard_keeps_its_place_when_the_pager_goes_away(
+    page: Page, tmp_path: Path, button: str
+) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=5")
+        _button(page, "Next").click()
+        _expect_page(page, 6, 10)
+        # Everything now fits on one page.
+        page.locator("#f_limit").fill("100")
+        _button(page, button).focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#count")).to_have_text("15 results")
+        expect(page.get_by_role("navigation", name="Result pages")).to_be_hidden()
+        expect(page.locator("#count")).to_be_focused()
+        # The next Tab goes on into the results, not back to the top of the page.
+        page.keyboard.press("Tab")
+        expect(_files(page).first).to_be_focused()

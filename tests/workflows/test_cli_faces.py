@@ -318,17 +318,92 @@ def test_review_of_an_empty_and_of_a_large_library(tmp_path: Path) -> None:
     nothing_json = cli(tmp_path, empty, "faces", "review", "--format", "json")
     everything = cli(tmp_path, large, "faces", "review", "--format", "json")
     missing = cli(tmp_path, tmp_path / "typo.db", "faces", "review")
+    page_of_nothing = cli(tmp_path, empty, "faces", "review", "--limit", "10", "--offset", "10")
 
     assert (nothing.returncode, nothing_json.returncode) == (0, 0)
     assert "No faces detected yet." in nothing.stderr
+    assert "No faces detected yet." in page_of_nothing.stderr
     assert json.loads(nothing_json.stdout) == []
-    # The command has no pages: a long list must be complete.
+    # Without --limit or --offset a long list is complete.
     assert [p["label"] for p in json.loads(everything.stdout)] == [
         f"Person {number + 1}" for number in range(250)
     ]
     assert missing.returncode == 1
     assert "no database at" in missing.stderr
     assert not (tmp_path / "typo.db").exists()
+
+
+@pytest.mark.workflow("CLI-11", case="safety", kind="real")
+def test_review_pages_through_persons_in_a_stable_order(tmp_path: Path) -> None:
+    db = tmp_path / "paged.db"
+    labels = [f"Person {number:02}" for number in range(25, 0, -1)]  # not alphabetical
+    with ProgressDB(db) as progress:
+        for number, label in enumerate(labels):
+            person = progress.create_person(label, confirmed=number % 3 == 0)
+            progress.set_person_id(add_face(progress, f"{number}.jpg", identity(0)), person)
+        add_face(progress, "loose.jpg", identity(1))
+    before = snapshot(db)
+
+    def review(*args: str):
+        result = cli(tmp_path, db, "faces", "review", *args)
+        assert result.returncode == 0, result.stderr
+        return result
+
+    def listed(*args: str) -> list[dict]:
+        return json.loads(review("--format", "json", *args).stdout)
+
+    everyone = listed()
+    assert [p["label"] for p in everyone] == labels
+    pages = [listed("--limit", "10", "--offset", str(start)) for start in (0, 10, 20)]
+    assert [len(page) for page in pages] == [10, 10, 5]
+    assert pages[0] + pages[1] + pages[2] == everyone
+    assert listed("--limit", "3") == everyone[:3]
+    assert listed("--offset", "23") == everyone[23:]
+    assert listed("--offset", "25") == listed("--offset", str(10**30)) == []
+
+    # The totals are those of the library on every page.
+    totals = "Faces: 26 total, 25 assigned, 1 unassigned"
+    full = review().stderr.splitlines()
+    assert full[:3] == [totals, "", "Persons (25):"]
+    second = review("--limit", "10", "--offset", "10").stderr.splitlines()
+    assert second[:3] == [totals, "", "Persons 11-20 of 25:"]
+    assert second[3:13] == full[13:23]
+    assert review("--limit", "1").stderr.splitlines()[2] == "Persons 1-1 of 25:"
+    past = review("--offset", "25").stderr
+    assert past.splitlines()[:3] == [totals, "", "Persons: none at offset 25 (25 in total)."]
+    assert "No faces detected yet" not in past
+    assert "[auto]" not in past and "[confirmed]" not in past
+    assert snapshot(db) == before
+
+
+@pytest.mark.workflow("CLI-11", case="safety", kind="real")
+@pytest.mark.parametrize(
+    "option",
+    [["--limit", "0"], ["--limit", "-1"], ["--limit", "x"], ["--offset", "-1"]],
+)
+def test_review_refuses_a_bad_page(tmp_path: Path, option: list[str]) -> None:
+    db = tmp_path / "typo.db"
+
+    result = cli(tmp_path, db, "faces", "review", *option)
+
+    assert result.returncode == 2
+    assert f"argument {option[0]}: expected a whole number of" in result.stderr
+    assert not db.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["apply"], ["apply", "--dry-run"], ["ui", "--no-browser", "--port", "0"]],
+    ids=["apply", "apply-dry-run", "ui"],
+)
+def test_a_mistyped_database_is_not_created(tmp_path: Path, args: list[str]) -> None:
+    db = tmp_path / "typo.db"
+
+    result = run_cli("faces", *args, "--db", str(db), home=tmp_path, timeout=30)
+
+    assert result.returncode == 1
+    assert "no database at" in result.stderr
+    assert not db.exists()
 
 
 # --- CLI-14 faces match-references -------------------------------------------

@@ -30,6 +30,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
                                            box-shadow:0 0 0 3px rgba(0,113,227,.15)}
     .field input[type=number]{width:80px}
     #count{padding:14px 32px 0;font-size:13px;color:var(--muted)}
+    .pager{display:flex;gap:8px;padding:8px 32px 0}
+    .pager[hidden]{display:none}
+    .pager .btn:disabled{opacity:.4;cursor:not-allowed}
     #results{padding:12px 32px 32px;overflow-x:auto}
     .cleanup-del{background:rgba(255,59,48,.1);color:var(--danger);padding:2px 7px;
                  border-radius:5px;font-size:11px;font-weight:600}
@@ -138,7 +141,13 @@ __NAV__
   </div>
 </div>
 <div id="hover-thumb"></div>
-<div id="count"></div>
+<div id="count" role="status" tabindex="-1"></div>
+<nav id="pager" class="pager" aria-label="Result pages" hidden>
+  <button type="button" id="prevPage" class="btn btn-secondary btn-sm"
+          onclick="search(Math.max(0, shown.offset - shown.size))">Previous</button>
+  <button type="button" id="nextPage" class="btn btn-secondary btn-sm"
+          onclick="search(shown.offset + shown.size, {after: shown.last})">Next</button>
+</nav>
 <div id="results"></div>
 <script>
 // Enter in any text filter runs the search, like the button. Selects are
@@ -150,6 +159,25 @@ document.querySelectorAll('.filter-card input').forEach(el => {
   });
 });
 
+// The page of results on screen: its filters, where it starts, how long it is and
+// its last file.
+let shown = {filters: '', offset: 0, size: 0, last: null};
+let latest = 0;  // number of the newest search; answers to older ones are dropped
+
+function showPager(hasPrevious, hasNext) {
+  const prev = document.getElementById('prevPage');
+  const next = document.getElementById('nextPage');
+  const focused = document.activeElement;
+  document.getElementById('pager').hidden = !(hasPrevious || hasNext);
+  prev.disabled = !hasPrevious;
+  next.disabled = !hasNext;
+  // A button that goes off or away would lose the keyboard's place.
+  if (focused !== prev && focused !== next) return;
+  if (!hasPrevious && !hasNext) document.getElementById('count').focus();
+  else if (focused === next && !hasNext) prev.focus();
+  else if (focused === prev && !hasPrevious) next.focus();
+}
+
 // Zero matches and nothing to match are different answers.
 async function libraryIsEmpty() {
   try {
@@ -159,7 +187,10 @@ async function libraryIsEmpty() {
   }
 }
 
-async function search() {
+// after: the last file on screen, when the page that follows it is asked for.
+// changed: say that the results are not what they were on the page before.
+async function search(offset = 0, {after = null, changed = false} = {}) {
+  const turn = ++latest;
   const params = new URLSearchParams();
   const add = (id, key) => {
     const v = document.getElementById(id).value.trim();
@@ -182,22 +213,68 @@ async function search() {
   add('f_sort', 'sort');
   add('f_limit', 'limit');
 
+  // Another filter, sort or limit starts again at the first page.
+  const filters = params.toString();
+  if (filters !== shown.filters) {
+    offset = 0;
+    after = null;
+  }
+  const size = params.has('limit') ? Number(params.get('limit')) : 100;
+  params.set('offset', offset);
+
   const count = document.getElementById('count');
   const wrap = document.getElementById('results');
   count.textContent = 'Searching\u2026';
+  const fetchRows = () => apiFetch('__API_BASE__/api/images?' + params.toString());
+  const fetchRow = (at) => {
+    params.set('limit', 1);
+    params.set('offset', at);
+    return fetchRows();
+  };
   let rows;
+  let hasNext = false;
+  let moved = false;
   try {
-    rows = await apiFetch('__API_BASE__/api/images?' + params.toString());
+    rows = await fetchRows();
+    // Rows that left or joined the list would be skipped or shown again: the file
+    // that was last on screen must still stand right before this page.
+    if (after !== null) {
+      const before = await fetchRow(offset - 1);
+      moved = !before.length || before[0].file_path !== after;
+    }
+    // A full page may have more behind it: ask for the one row after it.
+    if (!moved && size > 0 && rows.length === size) {
+      hasNext = (await fetchRow(offset + size)).length > 0;
+    }
   } catch (err) {
+    if (turn !== latest) return;
     // e.g. a 400 for year=abc: show the server's reason, never "undefined results".
     count.textContent = 'Search failed';
-    showLoadError(wrap, err.message, retryFor(err, search));
+    showLoadError(wrap, err.message, retryFor(err, () => search(offset, {after, changed})));
     return;
   }
-  count.textContent = rows.length === 1 ? '1 result' : rows.length + ' results';
+  if (turn !== latest) return;
+  if (moved) return search(shown.offset, {changed: true});
+  // The photos of this page are gone meanwhile. Going back page by page could take
+  // a request for each, so start again at the first one.
+  if (!rows.length && offset > 0) return search(0, {changed: true});
+  const libraryEmpty = !rows.length && await libraryIsEmpty();
+  if (turn !== latest) return;
+  shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
+  let text;
+  if (offset > 0 || hasNext) {
+    text = rows.length === 1
+      ? 'Result ' + (offset + 1)
+      : 'Results ' + (offset + 1) + '\u2013' + (offset + rows.length);
+  } else {
+    text = rows.length === 1 ? '1 result' : rows.length + ' results';
+  }
+  count.textContent = (changed ? 'The results changed. ' : '') + text;
+  showPager(offset > 0, hasNext);
+  hideHoverThumb();
   wrap.innerHTML = '';
   if (!rows.length) {
-    if (await libraryIsEmpty()) {
+    if (libraryEmpty) {
       renderEmpty(wrap, 'No photos in the library yet', 'Tag a folder of photos first:',
                   'pyimgtag run --input-dir <folder>');
     } else {
@@ -503,6 +580,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         country: str | None = None,
         status: str | None = None,
         limit: int | None = Query(default=100, ge=0, le=10_000),
+        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
         min_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         max_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         judged: str | None = None,
@@ -536,6 +614,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
             country=country or None,
             status=status or None,
             limit=limit,
+            offset=offset,
             min_judge_score=min_judge_score,
             max_judge_score=max_judge_score,
             judged=judged_bool,

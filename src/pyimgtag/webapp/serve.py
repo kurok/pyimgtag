@@ -43,6 +43,7 @@ def serve_unified(
     banner: str | None = None,
     label: str = "webapp",
     missing_uvicorn: str | None = None,
+    must_exist: bool = False,
 ) -> int:
     """Serve the unified dashboard until interrupted; return a process exit code.
 
@@ -59,6 +60,9 @@ def serve_unified(
             and in the default "uvicorn is required" message.
         missing_uvicorn: The whole message printed (to stderr) when uvicorn
             is not installed, if a caller needs its own wording.
+        must_exist: Refuse a database file that is not there instead of
+            creating it. Checked after uvicorn, so that a missing extra is
+            reported first.
 
     Returns:
         ``0`` after a normal shutdown; ``1`` when uvicorn or FastAPI is not
@@ -75,6 +79,12 @@ def serve_unified(
             file=sys.stderr,
         )
         return 1
+    if must_exist:
+        from pyimgtag.progress_db import ProgressDB
+
+        # Raises DatabaseNotFoundError, which the command line reports.
+        with ProgressDB(db_path=db_path, must_exist=True):
+            pass
     non_loopback = host.strip().lower() not in _LOOPBACK_BIND_HOSTS
     if non_loopback:
         print(

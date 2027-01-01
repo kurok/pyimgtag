@@ -308,7 +308,7 @@ class FaceDB:
     def get_persons(self) -> list[PersonCluster]:
         """Return all persons with their assigned face ids."""
         persons = self._conn.execute(
-            "SELECT id, label, confirmed, source, trusted FROM persons"
+            "SELECT id, label, confirmed, source, trusted FROM persons ORDER BY id"
         ).fetchall()
         # Fetch all face->person mappings in a single round-trip.
         face_rows = self._conn.execute(

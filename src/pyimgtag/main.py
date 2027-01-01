@@ -944,6 +944,18 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     faces_review = faces_sub.add_parser("review", help="List detected persons and face counts")
     faces_review.add_argument("--db", help=_DEFAULT_DB_HELP)
     _add_format_arg(faces_review)
+    faces_review.add_argument(
+        "--limit",
+        type=_positive_int,
+        metavar="N",
+        help="Show at most N persons (default: all)",
+    )
+    faces_review.add_argument(
+        "--offset",
+        type=_non_negative_int,
+        metavar="N",
+        help="Skip the first N persons, in the order they are listed",
+    )
 
     faces_apply = faces_sub.add_parser(
         "apply",
@@ -1234,6 +1246,13 @@ def _add_query_subcommand(subparsers: Any) -> None:
     )
     # 1 or more: query builds LIMIT N, so 0 would silently return nothing.
     query_p.add_argument("--limit", type=_positive_int, help="Max results to return")
+    query_p.add_argument(
+        "--offset",
+        type=_non_negative_int,
+        default=0,
+        metavar="N",
+        help="Skip the first N results, e.g. with --limit to read the next page",
+    )
     query_p.add_argument(
         "--type",
         dest="media_type",

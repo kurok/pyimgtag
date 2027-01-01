@@ -226,11 +226,21 @@ function render(doc) {
   }
 }
 
+let latest = 0;  // number of the newest request; answers to older ones are dropped
 async function load() {
+  const turn = ++latest;
   const top = document.getElementById('topSel').value;
   document.getElementById('exportBtn').href = '{{ api_base }}/export?top=' + top;
-  const r = await fetch('{{ api_base }}/api/insights?top=' + top);
-  render(await r.json());
+  let doc;
+  try {
+    doc = await apiFetch('{{ api_base }}/api/insights?top=' + top);
+  } catch (err) {
+    if (turn !== latest) return;
+    document.getElementById('meta').textContent = 'could not load insights';
+    showLoadError('content', err.message, retryFor(err, load));
+    return;
+  }
+  if (turn === latest) render(doc);
 }
 load();
 </script>

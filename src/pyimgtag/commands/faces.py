@@ -517,6 +517,11 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
         total_faces = db.get_face_count()
         unassigned = db.count_unassigned_faces()
 
+    limit = getattr(args, "limit", None)
+    offset = getattr(args, "offset", None)
+    start = offset or 0
+    page = persons[start:] if limit is None else persons[start : start + limit]
+
     if getattr(args, "format", "table") == "json":
         doc = [
             {
@@ -525,7 +530,7 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
                 "confirmed": p.confirmed,
                 "face_count": len(p.face_ids),
             }
-            for p in persons
+            for p in page
         ]
         print(json.dumps(doc, indent=2))
         return 0
@@ -541,8 +546,14 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
         summary += f", {trashed} in the trash"
     print(summary, file=sys.stderr)
     if persons:
-        print(f"\nPersons ({len(persons)}):", file=sys.stderr)
-        for p in persons:
+        if limit is None and offset is None:
+            heading = f"Persons ({len(persons)}):"
+        elif page:
+            heading = f"Persons {start + 1}-{start + len(page)} of {len(persons)}:"
+        else:
+            heading = f"Persons: none at offset {start} ({len(persons)} in total)."
+        print(f"\n{heading}", file=sys.stderr)
+        for p in page:
             status = "confirmed" if p.confirmed else "auto"
             label = p.label or f"(unlabelled #{p.person_id})"
             print(f"  [{status}] {label}: {len(p.face_ids)} face(s)", file=sys.stderr)
@@ -560,7 +571,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     Returns:
         1 when a write that was asked for failed, else 0.
     """
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         persons = db.get_persons()
         if not persons:
             print(
@@ -800,6 +811,11 @@ def _handle_faces_capture_names(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    # A mistyped --db is refused before the screen is captured and read.
+    if args.db is not None:
+        with ProgressDB(db_path=args.db, must_exist=True):
+            pass
+
     tmp_holder: tempfile.TemporaryDirectory | None = None
     try:
         if live:
@@ -855,7 +871,7 @@ def _handle_faces_capture_names(args: argparse.Namespace) -> int:
 
     raw_threshold = getattr(args, "threshold", None)
     threshold = 0.5 if raw_threshold is None else raw_threshold
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         matches = match_clusters_to_references(db, references, threshold=threshold)
         return _apply_cluster_matches(
             db, matches, "No clusters matched a recognized name within the threshold.", args
@@ -877,6 +893,8 @@ def _handle_faces_ui(args: argparse.Namespace) -> int:
         log_level="warning",
         banner=f"pyimgtag faces UI: http://{host}:{port}/faces",
         label="faces UI",
+        # The UI only shows and changes stored faces: a mistyped --db is an error.
+        must_exist=args.db is not None,
     )
 
 

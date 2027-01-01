@@ -5,8 +5,12 @@ from __future__ import annotations
 import argparse
 from unittest.mock import MagicMock, patch
 
+from pyimgtag.progress_db import ProgressDB
+
 
 def _make_args(tmp_path, no_browser=True):
+    with ProgressDB(tmp_path / "progress.db"):
+        pass  # faces ui refuses a database that is not there
     return argparse.Namespace(
         faces_action="ui",
         db=str(tmp_path / "progress.db"),
@@ -178,17 +182,20 @@ def test_faces_ui_browser_open_swallows_exception(tmp_path):
     assert rc == 0
 
 
-def test_faces_ui_serves_the_unified_app_at_faces():
+def test_faces_ui_serves_the_unified_app_at_faces(tmp_path):
     """#407: faces ui goes through the one launcher, opening /faces."""
     import argparse
 
     from pyimgtag.commands.faces import _handle_faces_ui
 
-    args = argparse.Namespace(db="/d.db", host="0.0.0.0", port=9001, no_browser=False)  # nosec B104
+    db = str(tmp_path / "d.db")
+    with ProgressDB(db):
+        pass
+    args = argparse.Namespace(db=db, host="0.0.0.0", port=9001, no_browser=False)  # nosec B104
     with patch("pyimgtag.webapp.serve.serve_unified", return_value=0) as serve:
         assert _handle_faces_ui(args) == 0
     serve.assert_called_once()
-    assert serve.call_args.args == ("/d.db", "0.0.0.0", 9001)
+    assert serve.call_args.args == (db, "0.0.0.0", 9001)
     kwargs = serve.call_args.kwargs
     assert kwargs["open_path"] == "/faces"
     assert kwargs["open_browser"] is True
