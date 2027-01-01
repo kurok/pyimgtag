@@ -26,6 +26,7 @@ def _make_args(tmp_path: Path, **overrides) -> MagicMock:
     args.max_dim = 512
     args.timeout = 5
     args.no_recursive = False
+    args.write_back = False  # a MagicMock would be true and write to Photos
     for k, v in overrides.items():
         setattr(args, k, v)
     return args
