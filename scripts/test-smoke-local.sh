@@ -9,6 +9,7 @@
 #   3. Wait for /health to flip to 200.
 #   4. Run the regular unit-test suite.
 #   5. Run the Playwright Chromium smoke suite under tests/e2e/.
+#      (tests/e2e/workflows/ starts its own dashboards and is left out.)
 #   6. Stop the app cleanly on success, failure, or Ctrl-C.
 #
 # Failure artefacts (screenshot + Playwright trace + uvicorn log) live
@@ -75,9 +76,21 @@ python3 -m playwright install chromium --with-deps 2>&1 | tail -3 || true
 TMP_DB="$(mktemp -t pyimgtag-smoke.XXXXXX.db)"
 trap 'cleanup; rm -f "$TMP_DB"' EXIT INT TERM
 
+# The smoke tests open /edit, which asks Apple Photos about the library through
+# osascript. Leave its directories out of PATH so that a Mac's own library stays
+# untouched. Find python3 first: one of those directories may hold it.
+PYTHON="$(command -v python3)"
+SMOKE_PATH=""
+IFS=':' read -r -a PATH_DIRS <<<"$PATH"
+for dir in "${PATH_DIRS[@]}"; do
+    if [[ -n "$dir" && ! -e "$dir/osascript" ]]; then
+        SMOKE_PATH="${SMOKE_PATH:+$SMOKE_PATH:}$dir"
+    fi
+done
+
 log "starting dashboard on $BASE_URL (db=$TMP_DB)"
-HOST="$HOST" PORT="$PORT" PYIMGTAG_DB="$TMP_DB" \
-    python3 -m pyimgtag.webapp >"$APP_LOG" 2>&1 &
+PATH="$SMOKE_PATH" HOST="$HOST" PORT="$PORT" PYIMGTAG_DB="$TMP_DB" \
+    "$PYTHON" -m pyimgtag.webapp >"$APP_LOG" 2>&1 &
 APP_PID=$!
 log "  → pid $APP_PID, log $APP_LOG"
 
@@ -108,7 +121,7 @@ python3 -m pytest tests/ -q
 
 # 5. Playwright smoke.
 log "running Playwright smoke (BASE_URL=$BASE_URL)"
-BASE_URL="$BASE_URL" python3 -m pytest tests/e2e/ \
-    --override-ini='addopts=' -v
+PATH="$SMOKE_PATH" BASE_URL="$BASE_URL" "$PYTHON" -m pytest tests/e2e/ \
+    --ignore=tests/e2e/workflows --override-ini='addopts=' -v
 
 log "all green. dashboard log: $APP_LOG"

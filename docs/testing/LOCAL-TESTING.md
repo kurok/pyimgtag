@@ -192,6 +192,8 @@ PYIMGTAG_SEARCH_MODEL_DIR=/path/to/copy python -m pytest tests/local/test_mcp_se
 
 `tests/e2e/workflows/` drives the web pages in headless Chromium. Each test seeds its own small library with real image files, starts its own dashboard on a free port and refuses every request that would leave the computer. The tests need no running server and can run in parallel. The other files in `tests/e2e/` need one and share it: see `scripts/test-smoke-local.sh`.
 
+On a Mac, the `/edit` page asks the real Apple Photos library about the photos in the database, and the smoke tests open it. `scripts/test-smoke-local.sh` therefore starts the dashboard without `osascript` on its `PATH`. Do the same if you start a server for these tests yourself, or point them at a server only on a computer without a Photos library of your own.
+
 ```zsh
 pip install -e '.[review,e2e]'
 python -m playwright install chromium
