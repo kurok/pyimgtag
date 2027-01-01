@@ -20,6 +20,7 @@ from pathlib import Path
 import guest
 from guest import LIBRARY, PREFIX, Checks, Item, Scenario
 
+from pyimgtag.applescript_writer import _DELETE_HANDLERS, delete_from_photos
 from pyimgtag.models import ImageResult
 from pyimgtag.progress_db import ProgressDB
 from tests.e2e_support import child_env, dashboard
@@ -242,8 +243,8 @@ def _cluster(name: str, items: list[Item], day: str) -> dict:
 
 def album_events(folder: Path, check: Checks) -> None:
     library = Library(folder, "albums")
-    a, b, c, by_hand = library.add(41, 42, 43, 44)
-    library.record(a, b, c)
+    a, b, c, by_hand, d = library.add(41, 42, 43, 44, 46)
+    library.record(a, b, c, d)
     trip, own = f"Óbidos “trip” {library.token}", f"Curated {library.token}"
     guest.photos(
         f"set a to make new album named {json.dumps(own)}",
@@ -265,6 +266,7 @@ def album_events(folder: Path, check: Checks) -> None:
     check("a repeat changes nothing", guest.albums() == first, guest.albums())
 
     clusters.append(_cluster(trip, [c], "2026-06-03"))
+    clusters.append(_cluster(trip.upper(), [d], "2026-06-05"))
     clusters[1] = _cluster(own, [b], "2026-07-01")
     clusters[0] = _cluster(trip, [a], "2026-06-01")
     with ProgressDB(library.album.db) as db:
@@ -274,6 +276,11 @@ def album_events(folder: Path, check: Checks) -> None:
     check(
         "a second event of the same name gets an album of its own",
         found.get(f"{trip} (2026-06-03)") == [c.name] and c.name not in found[trip],
+        (found, done.stderr),
+    )
+    check(
+        "so does one whose name differs only in case",
+        found.get(f"{trip.upper()} (2026-06-05)") == [d.name] and d.name not in found[trip],
         (found, done.stderr),
     )
     check("nothing was taken out of an album", set(first[own]) <= set(found[own]), found)
@@ -320,6 +327,12 @@ def _job(base: str) -> dict:
     raise AssertionError("the job did not end")
 
 
+def _start(base: str) -> tuple[int, dict]:
+    """Start the delete job for the photos that the page would show now."""
+    _status, listed = _ask(base, "/edit/api/marked")
+    return _ask(base, "/edit/api/run", {"confirm": True, "digest": listed["digest"]})
+
+
 def _keys(what: str) -> None:
     """Press keys in Photos, which is in front, and give it time to react."""
     guest.osascript(f'tell application "System Events" to tell process "Photos" to {what}')
@@ -335,6 +348,63 @@ def _dialog() -> bool:
         "end tell",
         "return false",
     )
+
+
+def _refusal(item: Item) -> str:
+    """Try to delete *item*; return why pyimgtag did not."""
+    return str(delete_from_photos(str(item.original)))
+
+
+@contextlib.contextmanager
+def _modal_window() -> Iterator[None]:
+    """A dialog of Photos that is a window of its own and no sheet."""
+    script = 'tell application "Photos" to display dialog "native check" giving up after 60'
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    with subprocess.Popen(["/usr/bin/osascript", "-e", script], **quiet) as shown:
+        try:
+            time.sleep(3)
+            kinds = guest.osascript(
+                'tell application "System Events" to tell process "Photos" to '
+                "get subrole of windows"
+            )
+            if "AXDialog" not in kinds:
+                raise RuntimeError(f"Photos shows no dialog window: {kinds}")
+            yield
+        finally:
+            _keys("key code 53")
+            shown.wait(timeout=90)
+
+
+def _focused(what: str) -> str:
+    return guest.osascript(
+        'tell application "System Events" to tell process "Photos" to '
+        f'return {what} of (value of attribute "AXFocusedUIElement")'
+    )
+
+
+def _type_a_title(text: str) -> None:
+    """Put the cursor into the title field of the open Info panel and type."""
+    x, y = guest.osascript(
+        'tell application "System Events" to tell process "Photos"',
+        'set {x, y} to position of first window whose subrole is "AXFloatingWindow"',
+        'return (x as text) & " " & (y as text)',
+        "end tell",
+    ).split()
+    # A click by System Events does not move the focus. One of the mouse does.
+    click = f"""
+        ObjC.import("CoreGraphics");
+        for (const kind of ["MouseMoved", "LeftMouseDown", "LeftMouseUp"]) {{
+            const where = $.CGPointMake({x} + 42, {y} + 35);
+            const event = $.CGEventCreateMouseEvent(null, $["kCGEvent" + kind], where, 0);
+            $.CGEventPost($.kCGHIDEventTap, event);
+            delay(0.3);
+        }}"""
+    subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", click], check=True)
+    time.sleep(1)
+    role = _focused("role")
+    if role != "AXTextField":
+        raise RuntimeError(f"the cursor is not in the title field but in {role}")
+    _keys(f"keystroke {json.dumps(text)}")
 
 
 def _names(library: Library) -> set[str]:
@@ -360,10 +430,10 @@ def edit(folder: Path, check: Checks) -> None:
         _keys('keystroke "n" using {command down, option down}')
         if not _dialog():
             raise RuntimeError("Photos did not open its dialog for a new smart album")
-        _ask(base, "/edit/api/run", {"confirm": True})
+        _start(base)
         overlaps = [
-            _ask(base, path, {"confirm": True})[1].get("error")
-            for path in ("/edit/api/run", "/edit/api/prune-drift")
+            _start(base)[1].get("error"),
+            _ask(base, "/edit/api/prune-drift", {"confirm": True})[1].get("error"),
         ]
         check(
             "a second job and a prune are refused while one runs",
@@ -375,7 +445,49 @@ def edit(folder: Path, check: Checks) -> None:
         check("every row is still in the database", _names(library) == all_rows, job)
         there = guest.photos_items()
         check("every photo is still in Photos", all(i.name in there for i in (*marked, *kept)))
+        why = _refusal(marked[0])
+        check("the reason is the dialog", "Photos shows a dialog" in why, why)
         _keys("key code 53")
+
+        with _modal_window():
+            why = _refusal(marked[0])
+        check("a dialog in a window of its own stops it too", "Photos shows a dialog" in why, why)
+
+        # The cursor is in the title field of the Info panel.
+        guest.photos("activate", f'spotlight media item id "{marked[0].uuid}/L0/001"')
+        time.sleep(3)
+        _keys('keystroke "i" using command down')
+        _type_a_title("half a title")
+        why = _refusal(marked[0])
+        check("a text field in use stops it", "the cursor is in a text field" in why, why)
+        text = _focused("value")
+        check("and keeps its text", text == "half a title", text)
+        _keys("key code 53")
+        _keys('keystroke "i" using command down')
+        there = guest.photos_items()
+        check("every photo is still in Photos", all(i.name in there for i in (*marked, *kept)))
+
+        # Another photo is selected by the time Photos asks.
+        guest.photos("activate", f'spotlight media item id "{kept[0].uuid}/L0/001"')
+        time.sleep(3)
+        answer = guest.osascript(
+            _DELETE_HANDLERS,
+            "set menuItem to my deleteMenuItem()",
+            'tell application "System Events" to click menuItem',
+            "delay 2",
+            f'return my answerSheet("{marked[0].uuid}/L0/001")',
+        )
+        time.sleep(2)
+        check("a question about another photo is not confirmed", answer == "false", answer)
+        check("but answered with Cancel", not _dialog() and kept[0].name in guest.photos_items())
+
+        # The marks change after the page was loaded.
+        _status, listed = _ask(base, "/edit/api/marked")
+        library.record(*kept, cleanup_class="delete")
+        body = {"confirm": True, "digest": listed["digest"]}
+        status, answer = _ask(base, "/edit/api/run", body)
+        check("other marks than the page showed stop the start", status == 409, answer)
+        library.record(*kept, cleanup_class="keep")
 
         # Photos explains Recently Deleted after the first delete, in a sheet of
         # the main window. The Info panel is a second window in front of it.
@@ -384,7 +496,7 @@ def edit(folder: Path, check: Checks) -> None:
         guest.photos("activate")
         time.sleep(4)
         _keys('keystroke "i" using command down')
-        _ask(base, "/edit/api/run", {"confirm": True})
+        _start(base)
         job = _job(base)
         check("a retry deletes all three", (job["ok"], job["failed"]) == (3, 0), job)
         check("no dialog is left open", not _dialog())
@@ -437,7 +549,7 @@ def edit_left_out(folder: Path, check: Checks) -> None:
             (listed["count"], listed.get("left_out_sample")) == (2, [exported.name]),
             listed,
         )
-        _ask(base, "/edit/api/run", {"confirm": True})
+        _start(base)
         job = _job(base)
     results = {event["file_name"]: event.get("error", event["status"]) for event in job["recent"]}
     check("the marked photo is deleted", results[marked.original.name] == "ok", job)
@@ -454,6 +566,92 @@ def edit_left_out(folder: Path, check: Checks) -> None:
     check("no other photo left Photos", set(before) - set(guest.photos_items()) == {marked.name})
     check("both files are still there", exported.exists() and other.exists())
     check("and both rows", _names(library) == {exported.name, other.name}, _names(library))
+
+
+def edit_ids(folder: Path, check: Checks) -> None:
+    """What an id does when it is not only in the library that is open."""
+    library = Library(folder / "one", "ids")
+    (item,) = library.add(64)
+    copy = folder / "Copy.photoslibrary"
+    subprocess.run(["/bin/cp", "-R", str(LIBRARY), str(copy)], check=True)
+    twin = copy / item.original.relative_to(LIBRARY)
+    with ProgressDB(library.album.db) as db:
+        db.mark_done(twin, ImageResult(str(twin), twin.name, cleanup_class="delete"))
+    with dashboard(library.album.db, folder) as base:
+        _status, listed = _ask(base, "/edit/api/marked")
+        shown = [entry["library"] for entry in listed["sample"]]
+        check("the page names the copied library", shown == [str(copy)], listed)
+        _start(base)
+        job = _job(base)
+    check(
+        "a photo marked in a copy is deleted in the open library, as the page says",
+        job["ok"] == 1 and item.name not in guest.photos_items(),
+        job,
+    )
+    check("the file in the copy is still there", twin.exists())
+
+    # A photo here whose *name* is the id of a photo in another library.
+    album = Album(folder / "two")
+    name = f"{str(uuid.uuid4()).upper()}.jpeg"
+    other = save_photo(folder / "Other.photoslibrary/originals/0" / name, 65)
+    found = guest.import_photos(
+        [
+            save_photo(
+                folder / "import" / name, 66, date=f"{library.date.replace('-', ':')} 13:00:00"
+            )
+        ]
+    )
+    try:
+        with ProgressDB(album.db) as db:
+            db.mark_done(other, ImageResult(str(other), name, cleanup_class="delete"))
+        with dashboard(album.db, folder) as base:
+            _start(base)
+            job = _job(base)
+        check(
+            "an id of another library is not taken for the name of a photo",
+            job["last_error"] == "photo_not_in_library" and name in guest.photos_items(),
+            job,
+        )
+    finally:
+        # It has no "native-" name, so the next scenario would stop.
+        if name in guest.photos_items():
+            check("that photo goes by its own id", _refusal(found[name]) == "None")
+
+
+def edit_busy_mac(folder: Path, check: Checks) -> None:
+    """Somebody works in Finder meanwhile, where Command-Delete trashes a file."""
+    library = Library(folder, "busy")
+    marked = library.add(67, 68, 69)
+    library.record(*marked, cleanup_class="delete")
+    # Not in the temporary folder: Finder needs a place that it may show.
+    document = Path.home() / "Desktop" / f"{library.prefix}.txt"
+    document.write_text("keep me", encoding="utf-8")
+    stop = threading.Event()
+
+    def work() -> None:
+        while not stop.is_set():  # show the file in Finder, selected and in front
+            subprocess.run(["/usr/bin/open", "-R", str(document)], check=True)
+            time.sleep(0.1)
+
+    worker = threading.Thread(target=work)
+    try:
+        with dashboard(library.album.db, folder) as base:
+            worker.start()
+            _start(base)
+            job = _job(base)
+            stop.set()
+            worker.join()
+            check("the file selected in Finder is still there", document.exists())
+            check("no delete is reported as done", (job["ok"], job["failed"]) == (0, 3), job)
+            there = guest.photos_items()
+            check("every photo is still in Photos", all(item.name in there for item in marked))
+            check("and every row", _names(library) == {item.original.name for item in marked})
+            _start(base)
+            job = _job(base)
+            check("later all three are deleted", (job["ok"], job["failed"]) == (3, 0), job)
+    finally:
+        stop.set()
+        document.unlink(missing_ok=True)
 
 
 def other_library(folder: Path, check: Checks) -> None:
@@ -572,7 +770,7 @@ def denied(folder: Path, check: Checks) -> None:
         persons = db.get_persons()
     check("import-photos exits 1 and makes no person", done.returncode == 1 and not persons, done)
     with dashboard(album.db, folder) as base:
-        _ask(base, "/edit/api/run", {"confirm": True})
+        _start(base)
         job = _job(base)
         check("the Edit page reports the refusal", job["last_error"] == "automation_denied", job)
         quoted = urllib.parse.quote(str(original))
@@ -583,7 +781,7 @@ def denied(folder: Path, check: Checks) -> None:
 
 
 def no_accessibility(folder: Path, check: Checks) -> None:
-    """Photos may be automated, but the keyboard may not."""
+    """Photos may be automated, but its menus may not."""
     library = Library(folder, "access")
     (item,) = library.add(71)
     try:
@@ -597,7 +795,7 @@ def no_accessibility(folder: Path, check: Checks) -> None:
         raise guest.Blocked("a terminal without the Accessibility permission")
     library.record(item, cleanup_class="delete")
     with dashboard(library.album.db, folder) as base:
-        _ask(base, "/edit/api/run", {"confirm": True})
+        _start(base)
         job = _job(base)
     check("the Edit page names the permission", job["last_error"] == "accessibility_denied", job)
     check("the photo is still in Photos", item.name in guest.photos_items())
@@ -612,6 +810,8 @@ SCENARIOS = (
     Scenario(
         "edit-left-out", ("WEB-13",), edit_left_out, "/edit deletes no photo it only resembles"
     ),
+    Scenario("edit-ids", ("WEB-13",), edit_ids, "/edit with an id of a copy or another library"),
+    Scenario("edit-busy-mac", ("WEB-13",), edit_busy_mac, "/edit while Finder is used"),
     Scenario(
         "other-library", ("CLI-13",), other_library, "import-photos --library that cannot open"
     ),
