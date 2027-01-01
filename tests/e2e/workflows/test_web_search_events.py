@@ -379,3 +379,54 @@ def test_each_event_keeps_its_own_failed_rename(
     expect(_event(page, "Spring in Lisbon")).to_be_visible()
     expect(alerts).to_have_count(0)
     assert _stored(events)[1] == "Spring in Lisbon"
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+@pytest.mark.parametrize("newer", ["saved", "failed"])
+def test_a_late_answer_does_not_undo_a_newer_rename(
+    page: Page, events: S.Library, events_web: str, newer: str
+) -> None:
+    held: list[Route] = []
+
+    def hold_the_first(route: Route) -> None:
+        if not held:
+            held.append(route)
+        elif newer == "saved":
+            route.continue_()
+        else:
+            route.abort("connectionfailed")
+
+    def requested() -> bool:
+        page.evaluate("null")  # lets Playwright run the route handler
+        return bool(held)
+
+    page.goto(events_web + "/events")
+    page.route("**/api/events/*/name", hold_the_first)
+    card = _fixed_card(page, _TRIP)
+    # Counts the renames the page has finished with.
+    page.evaluate(
+        "const real = rename; window.done = 0;"
+        "rename = (...args) => real(...args).finally(() => window.done++);"
+        # Not the new function: Playwright would call it.
+        "null;"
+    )
+    _type_name(card, "First name")
+    S.wait_until(requested, "the first rename request")
+    _type_name(card, "Second name")
+    page.wait_for_function("window.done === 1")
+
+    if newer == "saved":
+        held[0].abort("connectionfailed")
+    else:
+        held[0].continue_()
+    page.wait_for_function("window.done >= 2")
+
+    kept = "Second name" if newer == "saved" else "First name"
+    expect(card.locator(".ev-name")).to_have_text(kept)
+    expect(card.locator(".ev-cover")).to_have_attribute("aria-label", f"Open {kept}")
+    alerts = page.get_by_role("alert")
+    if newer == "saved":
+        expect(alerts).to_have_count(0)
+    else:
+        expect(alerts).to_contain_text("Second name")
+    assert _stored(events)[1] == kept

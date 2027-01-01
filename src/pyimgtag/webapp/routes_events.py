@@ -158,12 +158,18 @@ function errorSlot(id) {
   return slot;
 }
 
+// Per event, the number of the latest rename sent and of the latest one saved,
+// so that a late answer cannot undo what a newer one did.
+const sent = {};
+const saved = {};
+
 async function rename(id, el, typed) {
   const value = (typed === undefined ? el.textContent : typed).trim();
   if (!value || value === el.dataset.original) { el.textContent = el.dataset.original; return; }
   const errors = errorSlot(id);
   // What the field shows now; anything typed during the request differs from it.
   const shown = el.textContent;
+  const turn = sent[id] = (sent[id] || 0) + 1;
   try {
     await apiFetch(API + '/api/events/' + id + '/name', {
       method: 'POST',
@@ -171,15 +177,24 @@ async function rename(id, el, typed) {
       body: JSON.stringify({name: value}),
     });
   } catch (err) {
+    if (turn !== sent[id]) return;  // a newer rename has taken its place
     // The former name stays; the typed one is kept for another try.
     if (el.textContent === shown) el.textContent = el.dataset.original;
     showLoadError(errors, 'Could not rename to "' + value + '": ' + err.message,
                   retryFor(err, () => rename(id, el, value)));
     return;
   }
-  errors.replaceChildren();
+  if (turn < (saved[id] || 0)) return;  // a newer name is already saved
+  saved[id] = turn;
+  const former = el.dataset.original;
   el.dataset.original = value;
   el.closest('.ev').querySelector('.ev-cover').setAttribute('aria-label', 'Open ' + value);
+  if (turn !== sent[id]) {
+    // Saved late. A newer request carries what was typed since, and keeps its error.
+    if (el.textContent === former) el.textContent = value;
+    return;
+  }
+  errors.replaceChildren();
   if (el.textContent === shown) el.textContent = value;
   // Typed meanwhile and already left: the field's own save saw the former name.
   else if (document.activeElement !== el) rename(id, el);
