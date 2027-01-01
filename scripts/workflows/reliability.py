@@ -11,6 +11,9 @@ dependency as a wheel and builds the test image. The other steps run with no
 network at all. Each writes a JSON report to ``DIR/results``. The model behind
 every run is a stand-in, so no number here says anything about a model.
 
+``build`` deletes ``DIR/pkg/dist`` and ``DIR/pkg/wheelhouse`` only if it made
+them, and ``limits`` refuses a Docker volume that exists already.
+
 Nothing of the host but the lab and the scripts is mounted. ``--search-models``
 names a folder with the CLIP files; without it the search model is not tried.
 """
@@ -33,6 +36,8 @@ SCRIPTS = ROOT / "scripts" / "workflows"
 OLD_RELEASES = ("0.29.2", "0.30.1")
 BASE_IMAGE = "python:3.12-slim"
 STEPS = ("build", "packages", "upgrade", "limits", "watch")
+#: Put into every folder that a later ``build`` may delete.
+_MARKER = ".made-by-reliability"
 
 _DOCKERFILE = f"""\
 FROM {BASE_IMAGE}
@@ -40,7 +45,6 @@ RUN apt-get update \\
     && apt-get install -y --no-install-recommends libimage-exiftool-perl ffmpeg \\
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir Pillow
-RUN useradd --create-home --uid 10001 qa
 """
 
 _WHEELS = """\
@@ -61,6 +65,18 @@ def sh(*command: str, **kwargs: object) -> None:
     subprocess.run(command, check=True, **kwargs)  # nosec B603 — fixed commands
 
 
+def make_own_folder(folder: Path) -> None:
+    """Leave *folder* empty and marked, unless someone else put things there."""
+    theirs = folder.is_symlink() or (
+        folder.is_dir() and any(folder.iterdir()) and not (folder / _MARKER).is_file()
+    )
+    if theirs:
+        raise SystemExit(f"{folder} was not made by this script and is not empty: move it away")
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    (folder / _MARKER).touch()
+
+
 class Lab:
     def __init__(self, path: Path, prefix: str) -> None:
         self.path = path.resolve()
@@ -72,11 +88,10 @@ class Lab:
         self.results = self.path / "results"
 
     def build(self, keep_wheels: bool) -> None:
-        shutil.rmtree(self.dist, ignore_errors=True)
+        make_own_folder(self.dist)
         sh("uv", "build", "--out-dir", str(self.dist), str(ROOT))
         if not (keep_wheels and self.wheelhouse.is_dir()):
-            shutil.rmtree(self.wheelhouse, ignore_errors=True)
-            self.wheelhouse.mkdir(parents=True)
+            make_own_folder(self.wheelhouse)
             script = _WHEELS.format(old=" ".join(OLD_RELEASES), owner=f"{os.getuid()}")
             sh(
                 *self._docker_run("wheels"),
@@ -122,13 +137,15 @@ class Lab:
     def run_step(self, step: str, *extra: str, cpus: str, memory: str, mounts: list[str]) -> int:
         """Run ``reliability_<step>.py`` in a container with no network."""
         self.results.mkdir(parents=True, exist_ok=True)
-        # The container runs as another user and writes its report here.
-        self.results.chmod(0o777)  # nosec B103 — a folder in the private lab
         command = self._docker_run(step, cpus, memory) + [
             "--network",
             "none",
+            # As the caller, who owns the results folder. Each step makes its
+            # own home folders; HOME is for the tools that want one anyway.
             "--user",
-            "10001",
+            f"{os.getuid()}:{os.getgid()}",
+            "-e",
+            "HOME=/tmp",
             "-v",
             f"{SCRIPTS}:/scripts:ro",
             "-v",
@@ -189,8 +206,14 @@ def main() -> int:
             mounts.append(f"-v {lab.volume}:/libraries")
             mounts.append("--tmpfs /state:size=256m,mode=1777")
             mounts.append("--tmpfs /small:size=48m,mode=1777")
+            # "create" accepts a volume that exists, and it is removed at the end.
+            inspect = ["docker", "volume", "inspect", lab.volume]
+            if subprocess.run(inspect, check=False, capture_output=True).returncode == 0:  # nosec B603
+                raise SystemExit(
+                    f"a Docker volume {lab.volume} exists already: remove it or pass --prefix"
+                )
+            sh("docker", "volume", "create", lab.volume, stdout=subprocess.DEVNULL)
             try:
-                sh("docker", "volume", "create", lab.volume, stdout=subprocess.DEVNULL)
                 sh(
                     *lab._docker_run("chown"),
                     "--network",
@@ -199,7 +222,7 @@ def main() -> int:
                     f"{lab.volume}:/libraries",
                     lab.image,
                     "chown",
-                    "10001",
+                    f"{os.getuid()}:{os.getgid()}",
                     "/libraries",
                 )
                 codes.append(
