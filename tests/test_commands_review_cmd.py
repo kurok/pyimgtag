@@ -80,7 +80,7 @@ def test_faces_ui_and_review_share_one_port_message(capsys):
     from pyimgtag.commands.faces import _handle_faces_ui
     from pyimgtag.commands.review_cmd import cmd_review
 
-    faces_args = argparse.Namespace(db="/tmp/test.db", host="127.0.0.1", port=8766, no_browser=True)
+    faces_args = argparse.Namespace(db=None, host="127.0.0.1", port=8766, no_browser=True)
     busy = _fake_uvicorn(side_effect=OSError("in use"))
     with (
         patch.dict(sys.modules, {"uvicorn": busy}),

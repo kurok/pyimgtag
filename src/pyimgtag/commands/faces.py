@@ -860,9 +860,6 @@ def _handle_faces_ui(args: argparse.Namespace) -> int:
 
     host = getattr(args, "host", "127.0.0.1")
     port = getattr(args, "port", 8766)
-    # The UI only shows and changes stored faces, and the server would create the file.
-    with ProgressDB(db_path=args.db, must_exist=args.db is not None):
-        pass
     return serve_unified(
         args.db,
         host,
@@ -872,6 +869,8 @@ def _handle_faces_ui(args: argparse.Namespace) -> int:
         log_level="warning",
         banner=f"pyimgtag faces UI: http://{host}:{port}/faces",
         label="faces UI",
+        # The UI only shows and changes stored faces: a mistyped --db is an error.
+        must_exist=args.db is not None,
     )
 
 
