@@ -491,3 +491,24 @@ def test_an_upgrade_without_wal_waits_for_a_reader(tmp_path, monkeypatch):
         release.join()
 
     assert _version(database) == SCHEMA_VERSION
+
+
+def test_a_damaged_table_does_not_stop_the_upgrade(tmp_path, monkeypatch):
+    """What cannot be read may hold rows: it is backed up, not refused."""
+    monkeypatch.delenv(progress_db.NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    ProgressDB(database).close()
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'persons'").fetchone()
+    with database.open("r+b") as file:
+        file.seek((page[0] - 1) * page_size)
+        file.write(b"\xff" * page_size)
+
+    ProgressDB(database).close()
+
+    assert _version(database) == SCHEMA_VERSION
+    assert _backups(tmp_path) == [f"progress.db.bak-v{SCHEMA_VERSION - 1}"]

@@ -186,7 +186,7 @@ def _serialise_connection_access(cls: _C) -> _C:
     """Apply :func:`_locked` to every connection-touching method of *cls*.
 
     Dunder methods (``__init__`` takes the lock around its schema work through
-    ``_create_table``), properties and methods already wrapped (the iterator
+    ``_migrate``), properties and methods already wrapped (the iterator
     ones use :func:`_locked_iter`) are left alone.
     """
     for name, attr in list(vars(cls).items()):
@@ -284,7 +284,7 @@ class ProgressDB:
     """Track which images have been processed to enable incremental re-runs."""
 
     # Each entry is (target_version, sql_statement).
-    # Version 1 is the baseline schema created by _create_table().
+    # Version 1 is the baseline schema created by _BASELINE_TABLE.
     # Migrations are applied in ascending version order on every open.
     _MIGRATIONS: tuple[tuple[int, str], ...] = (
         (2, "ALTER TABLE processed_images ADD COLUMN scene_category TEXT"),
@@ -739,14 +739,25 @@ class ProgressDB:
             raise SchemaTooNewError(self._path, current, SCHEMA_VERSION)
 
     def _holds_rows(self) -> bool:
-        """Whether any table has a row, so that a copy would keep something."""
-        tables = self._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'"
-        ).fetchall()
-        for (name,) in tables:
-            quoted = name.replace('"', '""')
-            if self._conn.execute(f'SELECT 1 FROM "{quoted}" LIMIT 1').fetchone():  # nosec B608
-                return True
+        """Whether any table has a row, so that a copy would keep something.
+
+        A table that cannot be read counts as one with rows. It is read through
+        a connection of its own, because SQLite goes on refusing statements in
+        a write transaction that met a damaged page.
+        """
+        with contextlib.closing(sqlite3.connect(str(self._path))) as source:
+            tables = source.execute(
+                "SELECT name FROM sqlite_master"
+                " WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'"
+            ).fetchall()
+            for (name,) in tables:
+                quoted = name.replace('"', '""')
+                try:
+                    row = source.execute(f'SELECT 1 FROM "{quoted}" LIMIT 1').fetchone()  # nosec B608
+                except sqlite3.DatabaseError:
+                    return True
+                if row:
+                    return True
         return False
 
     def _migrate(self, wait: _LockWait | None = None) -> None:
