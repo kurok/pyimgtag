@@ -339,7 +339,7 @@ def _run_osascript(
     """
     use_stdin = len(script.encode("utf-8")) > _OSASCRIPT_STDIN_THRESHOLD
     try:
-        with child_process.ctrl_c_waits() if finish else contextlib.nullcontext():
+        with child_process.ctrl_c_waits("Photos", timeout) if finish else contextlib.nullcontext():
             proc = subprocess.run(  # noqa: S603  # nosec B603 B607
                 [_OSASCRIPT, *(["-"] if use_stdin else ["-e", script])],
                 **({"input": script} if use_stdin else {"stdin": subprocess.DEVNULL}),

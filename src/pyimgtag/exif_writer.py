@@ -113,8 +113,9 @@ def _write(args: list[str]) -> str | None:
     """Run exiftool on *args*. Returns None on success, or the error message."""
     try:
         proc = _run_exiftool(args, timeout=30)
-    except subprocess.TimeoutExpired:
-        return "exiftool timed out after 30 seconds"
+    except subprocess.TimeoutExpired as exc:
+        unfinished = getattr(exc, "unfinished", "")
+        return "exiftool timed out after 30 seconds" + (f". {unfinished}" if unfinished else "")
     except OSError as exc:
         return f"Failed to launch exiftool: {exc}"
 
