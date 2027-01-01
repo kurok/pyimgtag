@@ -565,6 +565,17 @@ something. When the folder is missing, empty or cannot be read, the drive may
 just not be connected: those rows are kept and their folders are listed. If you
 really deleted such a folder, pass `--prune-unreachable`.
 
+Photos that are only in iCloud are kept too. "Optimise Mac Storage" takes
+originals out of a Photos library, and older macOS versions leave a
+`.<name>.icloud` file in iCloud Drive. So a file missing from a Photos library
+counts as gone only when Photos answers that it does not know the photo. Photos
+answers for the library that is open, and only on a Mac. In every other case the
+row is kept and the library is listed: another library, a copy of the open one
+on the same Mac, a file that is not named by its Photos id, or no answer.
+`--prune-unreachable` deletes those rows as well, so look at both lists of the
+dry run first. It keeps a photo that the open library still has, unless the
+library is not at the stored path any more.
+
 #### `pyimgtag query` — search tagged images
 
 ```bash
@@ -1234,7 +1245,8 @@ pyimgtag dedup undo                                # move quarantined copies bac
    An original that is only in iCloud cannot be compared, so it is not marked
    and its group stays open. Download it in Photos, then run `resolve` again.
    If you deleted that original for good, `cleanup-drift --prune` removes it
-   from the database, together with every other photo that is not on this Mac.
+   from the database while that library is open in Photos. Photos that are only
+   in iCloud stay.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 

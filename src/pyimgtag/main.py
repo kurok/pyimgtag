@@ -836,9 +836,11 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
         action="store_true",
         default=False,
         help=(
-            "Also delete rows whose folder is missing, empty or unreadable "
-            "(implies --prune). A drive that is not connected looks the same, "
-            "so use it only when the photos are really gone."
+            "Also delete rows whose folder is missing, empty or unreadable, and "
+            "rows missing from a Photos library that Photos could not confirm "
+            "(implies --prune). A drive that is not connected and a photo that is "
+            "only in iCloud look the same, so use it only when the photos are "
+            "really gone."
         ),
     )
 

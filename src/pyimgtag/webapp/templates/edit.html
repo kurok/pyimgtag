@@ -132,6 +132,8 @@
     <p id="driftLabel">stale rows: <span id="driftDiskMissing">0</span> file
        missing on disk · <span id="driftPhotosMissing">0</span> not in Photos.app
        (of <span id="driftTotal">0</span> total).</p>
+    <p id="driftInICloud" style="display:none;color:#b45309;font-size:12px"></p>
+    <p id="driftNotConfirmed" style="display:none;color:#b45309;font-size:12px"></p>
     <p id="driftUnreachable" style="display:none;color:#b45309;font-size:12px"></p>
     <p id="driftProbeNote" style="display:none;color:#b45309;font-size:12px"></p>
 
@@ -234,6 +236,12 @@ function updateRunButton() {
   btn.disabled = !(chk.checked && _markedCount > 0 && !_polling);
 }
 
+function showKept(id, count, reason) {
+  const el = document.getElementById(id);
+  el.textContent = count + ' row(s) are kept: ' + reason;
+  el.style.display = count ? 'block' : 'none';
+}
+
 async function loadDrift() {
   try {
     const d = await apiFetch('{{ api_base }}/api/drift');
@@ -244,10 +252,13 @@ async function loadDrift() {
     document.getElementById('driftPhotosMissing').textContent = d.photos_missing;
     document.getElementById('driftTotal').textContent = d.total;
     document.getElementById('pruneBtnCount').textContent = _pruneCount;
-    const keptEl = document.getElementById('driftUnreachable');
-    keptEl.textContent = d.unreachable + ' row(s) are kept: their folder is missing, empty or ' +
-      'cannot be read, as when a drive is not connected.';
-    keptEl.style.display = d.unreachable ? 'block' : 'none';
+    showKept('driftInICloud', d.in_icloud,
+      'the file is not on this Mac, but Photos or iCloud Drive still has it.');
+    showKept('driftNotConfirmed', d.not_confirmed,
+      'the file is missing from a Photos library, but may still be in iCloud, and Photos could ' +
+      'not confirm that the photo is gone.');
+    showKept('driftUnreachable', d.unreachable - d.not_confirmed,
+      'their folder is missing, empty or cannot be read, as when a drive is not connected.');
     const numEl = document.getElementById('driftDeadCount');
     if (_driftCount === 0) numEl.classList.add('zero');
     else numEl.classList.remove('zero');

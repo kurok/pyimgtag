@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`cleanup-drift --prune` and the Edit page forgot photos that are only in iCloud** (#535). "Optimise Mac Storage" takes originals out of a Photos library, and their rows were deleted with all tags, scores and faces. A file missing from a Photos library now counts as gone only when that library is open in Photos and Photos does not know the photo. Photos that it knows are kept, and so are files with an `.icloud` placeholder. When Photos gives no answer, or has another library open, the row is kept and reported; `--prune-unreachable` deletes it. `GET /edit/api/drift` has two new counts, `in_icloud` and `not_confirmed`; the second is a part of `unreachable`.
+
 ## [0.31.0] - 2027-01-01
 
 **Before you update:** stop `watch` and the dashboard, because older versions do not hold the new locks. If you come from 0.29.x or older, the first start upgrades the database. It makes a backup by itself, and now keeps it when the upgrade is interrupted. Coming from 0.30.x, the database does not change.

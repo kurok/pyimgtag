@@ -6,16 +6,28 @@ import argparse
 import sys
 from pathlib import Path
 
-from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, prune_drift, scan_drift
+from pyimgtag.cleanup_drift import (
+    PLATFORM_UNSUPPORTED,
+    photos_package,
+    prune_drift,
+    scan_drift,
+)
 from pyimgtag.progress_db import ProgressDB
 
-#: How many folders of ``unreachable`` rows the note names.
+#: How many folders of ``unreachable`` rows a note names.
 _FOLDERS_SHOWN = 10
 
 
 def _emit(message: str) -> None:
     """Print progress to stderr so stdout stays a clean machine-readable summary."""
     print(message, file=sys.stderr, flush=True)
+
+
+def _emit_folders(folders: set[str]) -> None:
+    for folder in sorted(folders)[:_FOLDERS_SHOWN]:
+        _emit(f"  {folder}")
+    if len(folders) > _FOLDERS_SHOWN:
+        _emit(f"  ... and {len(folders) - _FOLDERS_SHOWN} more folder(s)")
 
 
 def cmd_cleanup_drift(args: argparse.Namespace) -> int:
@@ -33,7 +45,7 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
         stderr, not signalled via the exit code.
     """
     # ``--dry-run`` is the default. ``--prune`` deletes only ``disk_missing``
-    # rows — the file is genuinely gone, so removing the row is always safe.
+    # rows — the file is genuinely gone, not just moved to iCloud.
     # ``photos_missing`` ("on disk but Apple Photos doesn't index it") is a soft
     # signal that can be wrong (filename-spelling/HEIC↔JPEG differences, or a
     # partial Photos enumeration that silently skips items) and pruning it has
@@ -54,7 +66,9 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
 
             deleted = changed = 0
             if do_prune:
-                deleted += prune_drift(db, report.disk_missing_paths, only_missing=True)
+                deleted += prune_drift(
+                    db, report.disk_missing_paths, only_missing=True, photos=report.photos
+                )
                 changed = report.disk_missing - deleted
                 if do_prune_photos:
                     deleted += prune_drift(db, report.photos_missing_paths)
@@ -84,17 +98,28 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
             f"note: {changed} row(s) kept: their folder went away, or the file came back, "
             "after the scan. Run again to see the present state."
         )
-    if report.unreachable and not do_prune_unreachable:
-        folders = sorted({str(Path(path).parent) for path in report.unreachable_paths})
+    if report.in_icloud:
         _emit(
-            f"note: {report.unreachable} row(s) kept: their folder is missing, empty or "
+            f"note: {report.in_icloud} row(s) kept: the file is not on this Mac, but Photos "
+            "or iCloud Drive still has it."
+        )
+    not_confirmed = set(report.not_confirmed_paths)
+    if not_confirmed and not do_prune_unreachable:
+        _emit(
+            f"note: {len(not_confirmed)} row(s) kept: the file is missing from a Photos library, "
+            "but may still be in iCloud, and Photos could not confirm that the photo is gone. "
+            "Open that library in Photos and run this on that Mac again, or pass "
+            "--prune-unreachable if the photos are really gone:"
+        )
+        _emit_folders({str(photos_package(Path(path))) for path in not_confirmed})
+    out_of_sight = [path for path in report.unreachable_paths if path not in not_confirmed]
+    if out_of_sight and not do_prune_unreachable:
+        _emit(
+            f"note: {len(out_of_sight)} row(s) kept: their folder is missing, empty or "
             "cannot be read, as when a drive is not connected. Connect it and run again, or "
             "pass --prune-unreachable if the photos are really gone:"
         )
-        for folder in folders[:_FOLDERS_SHOWN]:
-            _emit(f"  {folder}")
-        if len(folders) > _FOLDERS_SHOWN:
-            _emit(f"  ... and {len(folders) - _FOLDERS_SHOWN} more folder(s)")
+        _emit_folders({str(Path(path).parent) for path in out_of_sight})
     if report.photos_probe_error not in (None, PLATFORM_UNSUPPORTED):
         _emit(
             f"note: Photos.app probe degraded ({report.photos_probe_error}); "
