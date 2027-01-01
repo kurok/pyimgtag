@@ -84,6 +84,14 @@ def stable(album: Album) -> dict[str, dict]:
     }
 
 
+def summary(result: subprocess.CompletedProcess[str]) -> dict[str, int]:
+    """The counters that ``run`` prints at its end, without those that are 0."""
+    table = result.stderr.partition("--- Summary ---\n")[2].partition("---")[0]
+    found = re.findall(r"^  (\S.*?):\s+(\d+)$", table, re.MULTILINE)
+    assert len(found) > 8, result.stderr
+    return {label: int(count) for label, count in found if int(count)}
+
+
 # --- results ---------------------------------------------------------------
 
 
@@ -114,11 +122,23 @@ def test_a_mixed_library_gives_the_same_facts_everywhere(tmp_path: Path, model: 
     first = album.tag(model, *options, "--limit", "2")
     assert first.returncode == 0, first.stderr
     assert sum(model.calls.values()) == 2
+    assert summary(first) == {"Scanned": 5, "Processed": 2, "Metadata written": 2}
     result = album.tag(
         model, *options, "--resume-from-db", "--output-json", str(out), "--output-csv", str(table)
     )
 
     assert result.returncode == 0, result.stderr
+    # exiftool writes every file but the clip, which gets a sidecar.
+    assert summary(result) == {
+        "Scanned": 5,
+        "Processed": 5,
+        "Resumed (DB)": 2,
+        "Metadata written": 4,
+        "Sidecars written": 1,
+    }
+    again = album.tag(model, *options)
+    assert again.returncode == 0, again.stderr
+    assert summary(again) == {"Scanned": 5, "Skipped (cached)": 5}
     # Three frames of the clip, one request for everything else.
     assert model.calls == {1: 1, 2: 1, 3: 1, 4: 1, 5: 3}
     assert all(prompt.startswith("My own question.") for prompt in model.prompts)
@@ -172,6 +192,7 @@ def test_serial_parallel_and_dry_run_agree(tmp_path: Path, album: Album, model: 
         result = album.tag(model, *options, "--output-json", str(out))
         assert result.returncode == 0, result.stderr
         assert model.calls == dict.fromkeys(range(1, 6), 1)
+        assert summary(result) == {"Scanned": 5, "Processed": 5}
         found[name] = json.loads(out.read_text(encoding="utf-8"))
         if name == "dry":
             assert not album.db.exists()
@@ -284,13 +305,16 @@ def test_a_busy_server_is_asked_again_and_a_failed_photo_next_time(
     result = album.tag(model)
     assert result.returncode == 0, result.stderr
     assert model.calls[2] == 2
+    assert summary(result) == {"Scanned": 5, "Processed": 5, "Model failures": 1}
     stored = images(album.db)
     assert stored["4.jpg"]["status"] == "error" and stored["4.jpg"]["error_message"]
     assert json.loads(album.cli("status", "--format", "json").stdout)["error"] == 1
 
     model.broken.clear()
     calls = dict(model.calls)
-    assert album.tag(model).returncode == 0
+    repeated = album.tag(model)
+    assert repeated.returncode == 0, repeated.stderr
+    assert summary(repeated) == {"Scanned": 5, "Processed": 1, "Skipped (cached)": 4}
     assert model.calls == {**calls, 4: calls[4] + 1}
     assert images(album.db)["4.jpg"]["status"] == "ok"
 
@@ -407,10 +431,17 @@ def test_a_failed_metadata_write_is_reported_and_can_be_repeated(
         album.photos.chmod(0o755)
     assert refused.returncode == 4
     assert "EXIF write failed" in refused.stderr
+    assert summary(refused) == {"Scanned": 5, "Processed": 5, "Write failures": 5}
     assert hashes(album.photos) == before
 
     repeated = album.tag(model, "--write-exif", "--resume-from-db")
     assert repeated.returncode == 0, repeated.stderr
+    assert summary(repeated) == {
+        "Scanned": 5,
+        "Processed": 5,
+        "Resumed (DB)": 5,
+        "Metadata written": 5,
+    }
     assert read_keywords(album.photos / "1.jpg") == ["photo-1", "castle"]
     assert model.calls == dict.fromkeys(range(1, 6), 1)
 
