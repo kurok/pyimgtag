@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -22,6 +25,8 @@ from pyimgtag.progress_db import ProgressDB
 from tests.e2e_support import child_env, dashboard
 from tests.terminal import python_in_terminal
 from tests.workflows.library_seed import Album, FakeModel, images, save_photo, serve
+
+MINIMAL_PYTHON = "PYIMGTAG_MINIMAL_PYTHON"
 
 
 class Library:
@@ -412,6 +417,67 @@ def edit(folder: Path, check: Checks) -> None:
         )
 
 
+def edit_left_out(folder: Path, check: Checks) -> None:
+    """Only the photo whose file is marked may go, not one that is like it."""
+    library = Library(folder, "left-out")
+    same_name, marked = library.add(57, 58)
+    library.record(marked, cleanup_class="delete")
+    exported = save_photo(folder / "export" / same_name.name, 59)
+    other = folder / "Other.photoslibrary/originals/0" / f"{str(uuid.uuid4()).upper()}.jpeg"
+    save_photo(other, 60)
+    with ProgressDB(library.album.db) as db:
+        for path in (exported, other):
+            result = ImageResult(str(path), path.name, cleanup_class="delete")
+            db.mark_done(path, result)
+    before = guest.photos_items()
+    with dashboard(library.album.db, folder) as base:
+        _status, listed = _ask(base, "/edit/api/marked")
+        check(
+            "the page says before the start what it leaves out",
+            (listed["count"], listed["left_out_sample"]) == (2, [exported.name]),
+            listed,
+        )
+        _ask(base, "/edit/api/run", {"confirm": True})
+        job = _job(base)
+    results = {event["file_name"]: event.get("error", event["status"]) for event in job["recent"]}
+    check("the marked photo is deleted", results[marked.original.name] == "ok", job)
+    check(
+        "the file in a folder is left out",
+        results[exported.name] == "not_in_photos_library" and job["skipped"] == 1,
+        job,
+    )
+    check(
+        "the id from another library is not found",
+        results[other.name] == "photo_not_in_library",
+        job,
+    )
+    check("no other photo left Photos", set(before) - set(guest.photos_items()) == {marked.name})
+    check("both files are still there", exported.exists() and other.exists())
+    check("and both rows", _names(library) == {exported.name, other.name}, _names(library))
+
+
+def other_library(folder: Path, check: Checks) -> None:
+    """Photos is open and answers, so a fallback would read the wrong library."""
+    guest.photos("count media items")
+    empty = folder / "Empty.photoslibrary"
+    empty.mkdir()
+    album = Album(folder)
+    pythons = {"osxphotos": sys.executable, "no osxphotos": os.environ.get(MINIMAL_PYTHON)}
+    for reader, python in pythons.items():
+        for path in (str(folder / "none.photoslibrary"), str(empty), ""):
+            if not python:
+                continue
+            args = ["faces", "import-photos", "--library", path, "--db", str(album.db)]
+            done = guest.cli(args, folder, python)
+            check(
+                f"import-photos with {reader} fails for {Path(path).name or 'an empty path'!r}",
+                done.returncode == 1 and "Could not read the Photos library" in done.stderr,
+                done,
+            )
+    with ProgressDB(album.db) as db:
+        check("no person was made", db.get_persons() == [])
+
+
 def open_in_photos(folder: Path, check: Checks) -> None:
     library = Library(folder, "open")
     one, two = library.add(61, 62)
@@ -459,6 +525,9 @@ def denied(folder: Path, check: Checks) -> None:
             raise
     else:
         raise guest.Blocked("a guest where Automation > Photos was answered with Don't Allow")
+    bare = os.environ.get(MINIMAL_PYTHON)
+    if not bare:
+        raise guest.Blocked(f"{MINIMAL_PYTHON}, an environment without any extra")
     album = Album(folder)
     before = guest.originals()
     (original, *_) = sorted((LIBRARY / "originals").rglob("*.jpeg"))
@@ -497,8 +566,8 @@ def denied(folder: Path, check: Checks) -> None:
     done = guest.cli(["cleanup-drift", "--prune-photos-missing", *data], folder)
     check("cleanup-drift says that it could not ask Photos", "probe degraded" in done.stderr, done)
     check("and deletes no row", images(album.db) == rows)
-    people = ["faces", "import-photos", "--library", str(folder / "none.photoslibrary"), *data]
-    done = guest.cli(people, folder)
+    # Without osxphotos it asks Photos for the names.
+    done = guest.cli(["faces", "import-photos", *data], folder, bare)
     with ProgressDB(album.db) as db:
         persons = db.get_persons()
     check("import-photos exits 1 and makes no person", done.returncode == 1 and not persons, done)
@@ -540,6 +609,12 @@ SCENARIOS = (
     Scenario("ctrl-c", ("issue 540",), ctrl_c, "Ctrl-C while osascript writes into Photos"),
     Scenario("albums", ("CLI-28",), album_events, "events apply --photos-albums"),
     Scenario("edit", ("WEB-13",), edit, "delete, refusal, overlap, drift and prune on /edit"),
+    Scenario(
+        "edit-left-out", ("WEB-13",), edit_left_out, "/edit deletes no photo it only resembles"
+    ),
+    Scenario(
+        "other-library", ("CLI-13",), other_library, "import-photos --library that cannot open"
+    ),
     Scenario("open-in-photos", ("WEB-02",), open_in_photos, "Open in Photos on /review"),
     Scenario("denied", ("CLI-13", "WEB-13"), denied, "needs Automation > Photos refused"),
     Scenario("no-accessibility", ("WEB-13",), no_accessibility, "needs Accessibility refused"),

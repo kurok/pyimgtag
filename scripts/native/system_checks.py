@@ -113,7 +113,7 @@ def drift(folder: Path, check: Checks) -> None:
     save_photo(folder / "photos/other.jpg", 94)  # the folder is not empty
     _record(db, gone)
     gone.unlink()
-    error = delete_from_photos(deleted.original.name)
+    error = delete_from_photos(str(deleted.original))
     check("the test photo was deleted in Photos", error is None, error)
     check("its file is still in the library package", deleted.original.exists())
 

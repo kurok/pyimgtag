@@ -307,16 +307,16 @@ export PYIMGTAG_FACE_PYTHON=~/env-face/bin/python PYIMGTAG_MINIMAL_PYTHON=~/env-
 ~/env-all/bin/python scripts/native/check.py --out native.json write-back ctrl-c albums edit
 ```
 
-The first run asks whether the terminal may control Photos and System Events. `edit` and `drift` also need the Accessibility permission. Answer on the screen of the guest. Do not use the guest while the checks run: they press keys in Photos.
+The first run asks whether the terminal may control Photos and System Events. `edit`, `edit-left-out` and `drift` also need the Accessibility permission. Answer on the screen of the guest. Do not use the guest while the checks run: they press keys in Photos.
 
 | Scenario | Needs |
 |---|---|
-| `write-back`, `ctrl-c`, `albums`, `open-in-photos`, `trash`, `volume`, `service` | Nothing more |
-| `edit`, `drift` | Accessibility |
+| `write-back`, `ctrl-c`, `albums`, `other-library`, `open-in-photos`, `trash`, `volume`, `service` | Nothing more |
+| `edit`, `edit-left-out`, `drift` | Accessibility |
 | `missing-parts` | The two smaller environments and `PYIMGTAG_FACES` |
 | `capture-names` | `PYIMGTAG_FACES`, a folder with `native-alice-1.jpg`, `native-alice-2.jpg`, at least two photos of a second person as `native-bo-N.jpg` and one of a third as `native-stranger-1.jpg` |
 | `import-people` | Those photos and a `native-group-1.jpg` with Alice on the left and Bo on the right, imported into Photos. Name the faces `Alice Marques` and `Bo Nilsson` by hand: open a photo, then **Info**, then **Add Faces**. Leave one photo of Bo without a name |
-| `denied` | Automation refused. Run `tccutil reset AppleEvents` and answer **Don't Allow** |
+| `denied` | `PYIMGTAG_MINIMAL_PYTHON`, and Automation refused. Run `tccutil reset AppleEvents` and answer **Don't Allow** |
 | `no-accessibility`, `no-screen` | A terminal without Accessibility and Screen Recording |
 
 Exit code 0 means that every claim holds, 1 that one does not, 2 that this is not a virtual Mac, and 3 that the guest lacks something. [The results](VM-RESULTS.md#native-macos-in-a-tart-guest) say what was seen.
