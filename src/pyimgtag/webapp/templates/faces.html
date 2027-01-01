@@ -353,12 +353,14 @@ async function loadUnassigned() {
     img.title = 'Click to select — confidence ' + (f.confidence ? f.confidence.toFixed(2) : '?');
     img.addEventListener('mouseenter', () => showPreview(f.id, img.getBoundingClientRect()));
     img.addEventListener('mouseleave', hidePreview);
-    img.addEventListener('click', () => {
+    makeActivatable(img, 'Select face', () => {
       hidePreview();
       _selected.has(f.id) ? _selected.delete(f.id) : _selected.add(f.id);
       img.classList.toggle('selected', _selected.has(f.id));
+      img.setAttribute('aria-pressed', _selected.has(f.id));
       updateSelectionUI();
     });
+    img.setAttribute('aria-pressed', _selected.has(f.id));
     grid.appendChild(img);
   });
 
@@ -379,17 +381,21 @@ function selectAll() {
   document.querySelectorAll('#unassigned-grid .face-thumb').forEach(img => {
     _selected.add(Number(img.dataset.faceId));
     img.classList.add('selected');
+    img.setAttribute('aria-pressed', 'true');
   });
   updateSelectionUI();
 }
 
 function clearSelection() {
   _selected.clear();
-  document.querySelectorAll('#unassigned-grid .face-thumb').forEach(img =>
-    img.classList.remove('selected'));
+  document.querySelectorAll('#unassigned-grid .face-thumb').forEach(img => {
+    img.classList.remove('selected');
+    img.setAttribute('aria-pressed', 'false');
+  });
   // Trash thumbnails live in their own grid and carry a dimmed-opacity cue.
   document.querySelectorAll('#trash-grid .face-thumb').forEach(img => {
     img.classList.remove('selected');
+    img.setAttribute('aria-pressed', 'false');
     img.style.opacity = '0.6';
   });
   updateSelectionUI();
@@ -593,13 +599,15 @@ async function loadTrash() {
     img.style.opacity = _selected.has(f.id) ? '1' : '0.6';
     img.addEventListener('mouseenter', () => showPreview(f.id, img.getBoundingClientRect()));
     img.addEventListener('mouseleave', hidePreview);
-    img.addEventListener('click', () => {
+    makeActivatable(img, 'Select face', () => {
       hidePreview();
       _selected.has(f.id) ? _selected.delete(f.id) : _selected.add(f.id);
       img.classList.toggle('selected', _selected.has(f.id));
+      img.setAttribute('aria-pressed', _selected.has(f.id));
       img.style.opacity = _selected.has(f.id) ? '1' : '0.6';
       updateSelectionUI();
     });
+    img.setAttribute('aria-pressed', _selected.has(f.id));
     grid.appendChild(img);
   });
 
@@ -691,7 +699,7 @@ function renderPerson(p, faces) {
       : 'Click to unassign';
     img.addEventListener('mouseenter', () => showPreview(f.id, img.getBoundingClientRect()));
     img.addEventListener('mouseleave', hidePreview);
-    img.addEventListener('click', async () => {
+    makeActivatable(img, 'Unassign face', async () => {
       hidePreview();
       try {
         await apiFetch('{{ api_base }}/api/faces/' + f.id + '/unassign', {method: 'POST'});
