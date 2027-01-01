@@ -25,6 +25,20 @@ from pyimgtag.webapp.routes_edit import (  # noqa: E402
     render_edit_html,
 )
 
+_IDS = [f"A1B2C3D4-E5F6-7890-ABCD-{number:012d}" for number in range(40)]
+
+
+def _mark(db, photo):
+    """Record *photo*, a file that is made here, as marked for deletion."""
+    photo.parent.mkdir(parents=True, exist_ok=True)
+    photo.write_bytes(b"\x00")
+    db.mark_done(photo, ImageResult(str(photo), photo.name, cleanup_class="delete"))
+    return photo
+
+
+def _in_library(folder, number):
+    return folder / "Test.photoslibrary/originals/A" / f"{_IDS[number]}.jpeg"
+
 
 class TestRunJobDbError:
     """_run_job DB error path (lines 159-166)."""
@@ -208,6 +222,7 @@ class TestCategoriseApplescriptError:
             ('error "Photo not found: a.jpg" number -2700', "photo_not_in_library"),
             ("osascript failed to talk to Photos", "photos_unavailable"),
             ("some applescript glitch", "photos_unavailable"),
+            ("Not in a Photos library: macos_timeout.jpg", "not_in_photos_library"),
             ("totally unexpected gremlin", "photos_error"),
         ],
     )
@@ -229,24 +244,11 @@ class TestSnapshot:
 class TestRunJobSuccessAndPerRowErrors:
     """_run_job loop body: success, db-row delete failure, applescript failure."""
 
-    def _seed(self, db, tmp_path, names):
-        for n in names:
-            img = tmp_path / n
-            img.write_bytes(b"\x00")
-            db.mark_done(
-                img,
-                ImageResult(
-                    file_path=str(img),
-                    file_name=n,
-                    tags=[],
-                    cleanup_class="delete",
-                ),
-            )
-
     def test_success_deletes_rows(self, tmp_path):
         _reset_job_for_tests()
         with ProgressDB(db_path=tmp_path / "test.db") as db:
-            self._seed(db, tmp_path, ["a.jpg", "b.jpg"])
+            _mark(db, _in_library(tmp_path, 1))
+            _mark(db, _in_library(tmp_path, 2))
             job = _Job(job_id="run-ok", state="running")
             with patch.object(routes_edit, "_run_job", wraps=routes_edit._run_job):
                 with patch("pyimgtag.applescript_writer.delete_from_photos", return_value=None):
@@ -261,7 +263,7 @@ class TestRunJobSuccessAndPerRowErrors:
     def test_db_delete_failure_records_db_error(self, tmp_path):
         _reset_job_for_tests()
         with ProgressDB(db_path=tmp_path / "test.db") as db:
-            self._seed(db, tmp_path, ["a.jpg"])
+            _mark(db, _in_library(tmp_path, 1))
             job = _Job(job_id="run-dbfail", state="running")
             with (
                 patch("pyimgtag.applescript_writer.delete_from_photos", return_value=None),
@@ -276,7 +278,7 @@ class TestRunJobSuccessAndPerRowErrors:
     def test_applescript_failure_records_category(self, tmp_path):
         _reset_job_for_tests()
         with ProgressDB(db_path=tmp_path / "test.db") as db:
-            self._seed(db, tmp_path, ["a.jpg"])
+            _mark(db, _in_library(tmp_path, 1))
             job = _Job(job_id="run-asfail", state="running")
             with patch(
                 "pyimgtag.applescript_writer.delete_from_photos",
@@ -289,21 +291,34 @@ class TestRunJobSuccessAndPerRowErrors:
             # The failed AppleScript leaves the DB row in place for retry.
             assert db.count_images(cleanup_class="delete") == 1
 
+    def test_a_photo_outside_a_library_is_left_out(self, tmp_path):
+        """Photos can have another picture of that name: it was deleted instead."""
+        _reset_job_for_tests()
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            # More than the event list keeps: they must not push out the real result.
+            exported = [_mark(db, tmp_path / f"z{n}.jpg") for n in range(30)]
+            inside = _mark(db, _in_library(tmp_path, 1))
+            job = _Job(job_id="run-mixed", state="running")
+            with patch(
+                "pyimgtag.applescript_writer.delete_from_photos", return_value=None
+            ) as delete:
+                _run_job(db, job)
+            delete.assert_called_once_with(str(inside))
+            assert all(photo.exists() for photo in exported)
+            assert db.count_images(cleanup_class="delete") == 30
+        counts = (job.state, job.total, job.done, job.ok, job.failed, job.skipped)
+        assert counts == ("done", 31, 31, 1, 0, 30)
+        assert job.last_error is None
+        assert job.recent[-1] == {"file_name": inside.name, "status": "ok"}
+        assert job.recent[0]["status"] == "skipped"
+        assert job.recent[0]["error"] == "not_in_photos_library"
+        assert _snapshot(job)["skipped"] == 30
+
 
 def _edit_client(tmp_path, seed_delete=0):
     db = ProgressDB(db_path=tmp_path / "progress.db")
-    for i in range(seed_delete):
-        img = tmp_path / f"d{i}.jpg"
-        img.write_bytes(b"\x00")
-        db.mark_done(
-            img,
-            ImageResult(
-                file_path=str(img),
-                file_name=f"d{i}.jpg",
-                tags=[],
-                cleanup_class="delete",
-            ),
-        )
+    for number in range(seed_delete):
+        _mark(db, _in_library(tmp_path, number))
     app = FastAPI()
     app.include_router(build_edit_router(db, api_base="/edit"), prefix="/edit")
     return db, TestClient(app)
@@ -343,6 +358,17 @@ class TestEditRouterEndpoints:
         body = r.json()
         assert body["count"] == 3
         assert len(body["sample"]) == 3
+        assert (body["left_out"], body["left_out_sample"]) == (0, [])
+
+    def test_marked_endpoint_tells_what_is_left_out(self, tmp_path):
+        _reset_job_for_tests()
+        db, client = _edit_client(tmp_path, seed_delete=25)
+        for number in range(22):
+            _mark(db, tmp_path / f"export{number:02d}.jpg")
+        body = client.get("/edit/api/marked").json()
+        assert (body["count"], body["left_out"]) == (25, 22)
+        assert body["sample"] == [f"{photo}.jpeg" for photo in _IDS[:20]]
+        assert body["left_out_sample"] == [f"export{number:02d}.jpg" for number in range(20)]
 
     def test_status_endpoint(self, tmp_path):
         _reset_job_for_tests()

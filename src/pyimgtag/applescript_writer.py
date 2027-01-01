@@ -95,40 +95,36 @@ def _escape_applescript_string(value: str) -> str:
     return value
 
 
-def _filename_scan_block(safe_file_name: str, indent: str = "    ", *, strict: bool = False) -> str:
-    """Return an AppleScript fragment that locates a photo by filename.
+def photos_library_id(file_path: str) -> str | None:
+    """Return the Photos id of *file_path*, or None when the path does not give one.
 
-    With ``strict=True`` the fragment refuses to bind ``theItem`` when more than
-    one media item shares the filename, erroring instead of arbitrarily taking
-    the first. Used for destructive operations (delete) where picking the wrong
-    of several same-named photos is unrecoverable.
+    Only an original in a ``.photoslibrary`` package has its id as file name. The
+    name of every other file says nothing certain: Photos can have a different
+    picture of the same name.
     """
+    path = PurePosixPath(file_path)
+    in_library = any(part.lower().endswith(".photoslibrary") for part in path.parts[:-1])
+    if in_library and ".." not in path.parts and _looks_like_uuid(path.stem):
+        return path.stem
+    return None
+
+
+def _filename_scan_block(safe_file_name: str, indent: str = "    ") -> str:
+    """Return an AppleScript fragment that takes the first photo of that filename."""
     i = indent
-    block = (
+    return (
         f'{i}set _results to (every media item whose filename = "{safe_file_name}")\n'
         f"{i}if (count of _results) is 0 then\n"
         f'{i}    error "Photo not found: {safe_file_name}"\n'
         f"{i}end if\n"
+        f"{i}set theItem to item 1 of _results\n"
     )
-    if strict:
-        block += (
-            f"{i}if (count of _results) > 1 then\n"
-            f'{i}    error "Ambiguous: multiple Photos items named {safe_file_name}"\n'
-            f"{i}end if\n"
-        )
-    block += f"{i}set theItem to item 1 of _results\n"
-    return block
 
 
-def _lookup_block(file_name: str, indent: str = "    ", *, strict_filename: bool = False) -> str:
-    """Return AppleScript that binds ``theItem`` to the matching media item.
+def _id_lookup_block(uuid: str, otherwise: str, indent: str = "    ") -> str:
+    """Return AppleScript that binds ``theItem`` to the media item with that id.
 
-    The tricky case is an Apple Photos *library* original, whose on-disk path
-    is ``.../originals/X/<UUID>.<ext>``. There the stem is the asset's
-    localIdentifier prefix — but Photos' ``filename`` property is the photo's
-    *original* import name (e.g. ``IMG_1234.HEIC``), so scanning for
-    ``<UUID>.<ext>`` never matches. A UUID stem is therefore resolved by
-    media-item id, trying in order:
+    It tries in order, and runs the script lines *otherwise* when nothing matches:
 
     1. ``<UUID>/L0/001`` — the full PHAsset localIdentifier; the form that
        resolves reliably across Photos versions (the bare UUID does not on
@@ -136,23 +132,10 @@ def _lookup_block(file_name: str, indent: str = "    ", *, strict_filename: bool
     2. the bare ``<UUID>`` — kept for versions where it works.
     3. ``every media item whose id begins with <UUID>`` — catches edited /
        burst renditions whose suffix is not ``/L0/001`` (best-effort; wrapped
-       so unsupported builds fall through).
-    4. a filename scan — only useful for genuine non-library paths.
-
-    Non-UUID stems go straight to the filename scan, avoiding the slow
-    AppleScript timeout that ``media item id`` incurs for an unknown id.
+       so unsupported builds fall through). They are renditions of the *same*
+       asset, so taking the first is safe.
     """
-    stem = PurePosixPath(file_name).stem
-    safe_file_name = _escape_applescript_string(file_name)
-    if not _looks_like_uuid(stem):
-        return _filename_scan_block(safe_file_name, indent, strict=strict_filename)
-
-    uuid = _escape_applescript_string(stem)
     i = indent
-    # The ``id begins with`` matches are renditions of the *same* asset, so
-    # taking the first is safe. Only the filename fallback can match *different*
-    # photos, so the strict ambiguity guard applies there alone.
-    scan = _filename_scan_block(safe_file_name, indent + "        ", strict=strict_filename)
     return (
         f"{i}set theItem to missing value\n"
         f"{i}try\n"
@@ -171,10 +154,32 @@ def _lookup_block(file_name: str, indent: str = "    ", *, strict_filename: bool
         f"{i}    if (count of _results) > 0 then\n"
         f"{i}        set theItem to item 1 of _results\n"
         f"{i}    else\n"
-        f"{scan}"
+        f"{otherwise}"
         f"{i}    end if\n"
         f"{i}end if\n"
     )
+
+
+def _lookup_block(file_name: str, indent: str = "    ") -> str:
+    """Return AppleScript that binds ``theItem`` to the matching media item.
+
+    The tricky case is an Apple Photos *library* original, whose on-disk path
+    is ``.../originals/X/<UUID>.<ext>``. There the stem is the asset's
+    localIdentifier prefix — but Photos' ``filename`` property is the photo's
+    *original* import name (e.g. ``IMG_1234.HEIC``), so scanning for
+    ``<UUID>.<ext>`` never matches. A UUID stem is therefore resolved by
+    media-item id first (:func:`_id_lookup_block`), then by a filename scan.
+
+    Non-UUID stems go straight to the filename scan, avoiding the slow
+    AppleScript timeout that ``media item id`` incurs for an unknown id.
+
+    The name can belong to another photo, so a deletion must not use this.
+    """
+    stem = PurePosixPath(file_name).stem
+    safe_file_name = _escape_applescript_string(file_name)
+    if not _looks_like_uuid(stem):
+        return _filename_scan_block(safe_file_name, indent)
+    return _id_lookup_block(stem, _filename_scan_block(safe_file_name, indent + "        "), indent)
 
 
 def _build_applescript(
@@ -291,8 +296,9 @@ def categorise_error(err: str) -> str:
 
     The browser only ever sees one of: ``platform_unsupported``,
     ``photos_timeout``, ``automation_denied``, ``accessibility_denied``,
-    ``photo_not_in_library``, ``photos_unavailable`` or ``photos_error``; ``osascript`` line/column
-    references stay server-side. The one copy of this mapping is shared by
+    ``photo_not_in_library``, ``not_in_photos_library`` (a file that is no
+    original of a Photos library), ``photos_unavailable`` or ``photos_error``;
+    ``osascript`` line/column references stay server-side. The one copy of this mapping is shared by
     the Review and Edit endpoints.
     """
     low = err.lower()
@@ -301,7 +307,9 @@ def categorise_error(err: str) -> str:
     # containing those words are never misclassified.
     if "photo not found" in low or _CODE_ONLY_2700_RE.match(low.strip()):
         return "photo_not_in_library"
-    if "ambiguous:" in low or "not deleted:" in low:
+    if low.startswith("not in a photos library:"):
+        return "not_in_photos_library"
+    if "not deleted:" in low:
         return "photos_error"
     # The question "... wants to control Photos" was answered with Don't Allow.
     if "(-1743)" in err:
@@ -775,8 +783,8 @@ def fetch_photos_membership(
     return _parse_membership_output(out), None
 
 
-def _build_delete_applescript(file_name: str) -> str:
-    """Build AppleScript that deletes the matching media item from Photos.
+def _build_delete_applescript(photo_id: str) -> str:
+    """Build AppleScript that deletes the media item with that id from Photos.
 
     Apple Photos.app's ``delete`` AppleScript verb is declared in the
     dictionary but has been broken since Catalina — it consistently
@@ -795,9 +803,8 @@ def _build_delete_applescript(file_name: str) -> str:
     The terminal/IDE running pyimgtag needs Accessibility permission
     (System Settings → Privacy & Security → Accessibility).
     """
-    # Deletion is unrecoverable, so refuse rather than guess when several
-    # different photos share the filename (the only ambiguous lookup path).
-    lookup = _lookup_block(file_name, strict_filename=True)
+    # By id only: a photo that merely has the same file name must stay.
+    lookup = _id_lookup_block(photo_id, f'            error "Photo not found: {photo_id}"\n')
 
     return (
         # The Info panel is a window of its own, in front of the main one.
@@ -870,26 +877,30 @@ def delete_from_photos(file_path: str) -> str | None:
 
     **macOS only.** Photos.app automatically routes the deletion to its
     *Recently Deleted* album, where it stays recoverable for 30 days —
-    this helper deliberately does **not** empty that bin. Photo lookup
-    mirrors :func:`reveal_in_photos` and :func:`write_to_photos`: UUID
-    stems try ``media item id`` first and fall back to a filename scan,
-    non-UUID stems go straight to the filename scan.
+    this helper deliberately does **not** empty that bin.
+
+    Unlike the other Photos helpers it never looks for a file name, because
+    another photo can have the same one. The library that is open in Photos
+    must have the id of the file.
 
     Args:
-        file_path: Full path to the image (only the basename is used for lookup).
+        file_path: Full path of an original in a ``.photoslibrary`` package.
 
     Returns:
         ``None`` on success, or an error message string on failure
-        (non-macOS host, ``osascript`` unavailable, photo not found, still
-        there afterwards, or any AppleScript error).
+        (not an original of a Photos library, non-macOS host, ``osascript``
+        unavailable, photo not found, still there afterwards, or any
+        AppleScript error).
     """
+    photo_id = photos_library_id(file_path)
+    if photo_id is None:
+        return PhotosError(f"Not in a Photos library: {file_path}")
     if not _IS_MACOS:
         return PhotosError("Apple Photos delete is only available on macOS")
     if not is_applescript_available():
         return PhotosError("osascript is not available on this system")
 
-    file_name = PurePosixPath(file_path).name
-    script = _build_delete_applescript(file_name)
+    script = _build_delete_applescript(photo_id)
     # The script itself waits up to 10 s. The rest is for a slow Photos.app
     # launch (cold start, big library), so that it is no spurious timeout.
     _out, err = _run_osascript(

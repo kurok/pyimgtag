@@ -6,6 +6,7 @@ import importlib
 import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -97,6 +98,7 @@ class TestEscapeApplescriptString:
 
 _UUID_STEM = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
 _UUID_FILE = f"{_UUID_STEM}.jpg"
+_LIBRARY_FILE = f"/p/Photos Library.photoslibrary/originals/A/{_UUID_FILE}"
 
 
 class TestBuildApplescript:
@@ -1009,45 +1011,16 @@ class TestUsePhotoscriptEnvVar:
 
 
 class TestBuildDeleteApplescript:
-    def test_uuid_stem_uses_media_item_id(self):
+    def test_the_photo_is_found_by_its_id_and_never_by_a_name(self):
+        """Two photos can share a file name, and the wrong one would be deleted."""
         from pyimgtag.applescript_writer import _build_delete_applescript
 
-        script = _build_delete_applescript(_UUID_FILE)
-        assert f'media item id "{_UUID_STEM}"' in script
-
-    def test_uuid_stem_has_filename_fallback(self):
-        from pyimgtag.applescript_writer import _build_delete_applescript
-
-        script = _build_delete_applescript(_UUID_FILE)
-        # UUID stems resolve by media-item id (full localIdentifier first),
-        # with an "id begins with" scan and a filename scan as fallbacks.
+        script = _build_delete_applescript(_UUID_STEM)
         assert f'media item id "{_UUID_STEM}/L0/001"' in script
+        assert f'media item id "{_UUID_STEM}"' in script
         assert f'whose id begins with "{_UUID_STEM}"' in script
-        assert f'filename = "{_UUID_FILE}"' in script
-
-    def test_non_uuid_stem_skips_media_item_id(self):
-        from pyimgtag.applescript_writer import _build_delete_applescript
-
-        script = _build_delete_applescript("IMG_1234.jpg")
-        assert 'media item id "' not in script
-        assert 'filename = "IMG_1234.jpg"' in script
-
-    def test_refuses_ambiguous_filename_match(self):
-        """Deletion is unrecoverable — a filename matching several photos must
-        error rather than delete an arbitrary one. Non-destructive lookups
-        (reveal) keep the take-first behaviour."""
-        from pyimgtag.applescript_writer import (
-            _build_delete_applescript,
-            _build_reveal_applescript,
-        )
-
-        del_uuid = _build_delete_applescript(_UUID_FILE)
-        del_named = _build_delete_applescript("IMG_1234.jpg")
-        assert "(count of _results) > 1" in del_uuid
-        assert "Ambiguous" in del_uuid
-        assert "(count of _results) > 1" in del_named
-        # Reveal stays lenient (selecting the wrong photo is harmless).
-        assert "Ambiguous" not in _build_reveal_applescript("IMG_1234.jpg")
+        assert f'error "Photo not found: {_UUID_STEM}"' in script
+        assert "filename" not in script
 
     def test_script_invokes_delete_on_photos(self):
         """The script must use the UI-scripting path: spotlight in Photos
@@ -1063,7 +1036,7 @@ class TestBuildDeleteApplescript:
         """
         from pyimgtag.applescript_writer import _build_delete_applescript
 
-        script = _build_delete_applescript("vacation.jpg")
+        script = _build_delete_applescript(_UUID_STEM)
         assert 'tell application "Photos"' in script
         # The bare ``delete`` verb is broken — must not be used.
         assert "delete theItem" not in script
@@ -1077,8 +1050,7 @@ class TestBuildDeleteApplescript:
         # 30-day undo window; the script must NOT empty that bin.
         assert "empty" not in script.lower()
 
-    @pytest.mark.parametrize("name", ["vacation.jpg", _UUID_FILE])
-    def test_the_script_looks_before_and_after_the_keystroke(self, name):
+    def test_the_script_looks_before_and_after_the_keystroke(self):
         """A keystroke reports nothing: the photo may still be there, and the row gone.
 
         Seen with macOS 27, where Photos ignored the old one (a typed ASCII
@@ -1086,7 +1058,7 @@ class TestBuildDeleteApplescript:
         """
         from pyimgtag.applescript_writer import _build_delete_applescript
 
-        script = _build_delete_applescript(name)
+        script = _build_delete_applescript(_UUID_STEM)
         before, after = script.split("key code 51 using command down")
         assert "if not chosen then error" in before
         assert "if not frontmost then error" in before
@@ -1103,21 +1075,61 @@ class TestBuildDeleteApplescript:
         assert "repeat with w in windows" in before
         assert "sheet 1 of window 1" not in script
 
-    def test_filename_with_quotes_escaped(self):
-        from pyimgtag.applescript_writer import _build_delete_applescript
 
-        script = _build_delete_applescript('say "hi".jpg')
-        assert '\\"' in script
+class TestPhotosLibraryId:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            f"/Users/me/Pictures/Photos Library.photoslibrary/originals/A/{_UUID_FILE}",
+            f"/Volumes/USB/Old.PhotosLibrary/originals/A/{_UUID_STEM.lower()}.heic",
+        ],
+    )
+    def test_an_original_of_a_library_has_one(self, path):
+        from pyimgtag.applescript_writer import photos_library_id
+
+        assert photos_library_id(path) == Path(path).stem
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/exports/IMG_1234.jpg",
+            f"/exports/{_UUID_FILE}",
+            "/p/Photos Library.photoslibrary/Masters/2015/IMG_1234.jpg",
+            f"/p/Photos Library.photoslibrary/derivatives/{_UUID_STEM}_1_105_c.jpeg",
+            f"/p/notes.photoslibrary.old/{_UUID_FILE}",
+            f"/p/My.photoslibrary/../exports/{_UUID_FILE}",
+            f"{_UUID_STEM}.photoslibrary",
+            _UUID_FILE,
+            "",
+        ],
+    )
+    def test_no_other_file_has_one(self, path):
+        from pyimgtag.applescript_writer import photos_library_id
+
+        assert photos_library_id(path) is None
 
 
 class TestDeleteFromPhotos:
     """Unit tests for the public ``delete_from_photos`` helper."""
 
+    @pytest.mark.parametrize("path", ["/exports/IMG_1234.jpg", f"/exports/{_UUID_FILE}"])
+    def test_photos_is_not_asked_about_a_file_outside_a_library(self, path):
+        from pyimgtag.applescript_writer import categorise_error, delete_from_photos
+
+        with (
+            patch("pyimgtag.applescript_writer._IS_MACOS", True),
+            patch("pyimgtag.applescript_writer.is_applescript_available", return_value=True),
+            patch("pyimgtag.applescript_writer.subprocess.run") as run,
+        ):
+            result = delete_from_photos(path)
+        run.assert_not_called()
+        assert categorise_error(result) == "not_in_photos_library"
+
     def test_returns_error_on_non_macos(self):
         from pyimgtag.applescript_writer import delete_from_photos
 
         with patch("pyimgtag.applescript_writer._IS_MACOS", False):
-            result = delete_from_photos("/path/photo.jpg")
+            result = delete_from_photos(_LIBRARY_FILE)
         assert result is not None
         assert "macOS" in result
 
@@ -1128,7 +1140,7 @@ class TestDeleteFromPhotos:
             patch("pyimgtag.applescript_writer._IS_MACOS", True),
             patch("pyimgtag.applescript_writer.is_applescript_available", return_value=False),
         ):
-            result = delete_from_photos("/path/photo.jpg")
+            result = delete_from_photos(_LIBRARY_FILE)
         assert result is not None
         assert "osascript" in result.lower()
 
@@ -1143,7 +1155,7 @@ class TestDeleteFromPhotos:
                 return_value=_make_completed_process(0),
             ),
         ):
-            assert delete_from_photos("/path/to/photo.jpg") is None
+            assert delete_from_photos(_LIBRARY_FILE) is None
 
     def test_failure_nonzero_exit_returns_error(self):
         from pyimgtag.applescript_writer import delete_from_photos
@@ -1156,7 +1168,7 @@ class TestDeleteFromPhotos:
                 return_value=_make_completed_process(1, stderr="Photos is not running."),
             ),
         ):
-            result = delete_from_photos("/path/to/photo.jpg")
+            result = delete_from_photos(_LIBRARY_FILE)
         assert result is not None
         assert "Photos is not running." in result
 
@@ -1171,7 +1183,7 @@ class TestDeleteFromPhotos:
                 side_effect=subprocess.TimeoutExpired(cmd="osascript", timeout=30),
             ),
         ):
-            result = delete_from_photos("/path/to/photo.jpg")
+            result = delete_from_photos(_LIBRARY_FILE)
         assert result is not None
         assert "timed out" in result.lower()
 
@@ -1186,12 +1198,11 @@ class TestDeleteFromPhotos:
                 side_effect=OSError("launch failed"),
             ),
         ):
-            result = delete_from_photos("/path/to/photo.jpg")
+            result = delete_from_photos(_LIBRARY_FILE)
         assert result is not None
         assert "launch failed" in result
 
-    def test_uses_basename_not_full_path(self):
-        """The script must reference just the filename, not the full path."""
+    def test_asks_for_the_id_of_the_original(self):
         from pyimgtag.applescript_writer import delete_from_photos
 
         captured: list[str] = []
@@ -1205,13 +1216,12 @@ class TestDeleteFromPhotos:
             patch("pyimgtag.applescript_writer.is_applescript_available", return_value=True),
             patch("pyimgtag.applescript_writer.subprocess.run", side_effect=fake_run),
         ):
-            delete_from_photos("/some/deep/path/vacation.jpg")
+            delete_from_photos(_LIBRARY_FILE)
 
         assert captured, "subprocess.run was not called"
         script = captured[0]
-        # "vacation" is not UUID-format — lookup goes via filename scan.
-        assert 'media item id "' not in script
-        assert 'filename = "vacation.jpg"' in script
+        assert f'media item id "{_UUID_STEM}/L0/001"' in script
+        assert ".jpg" not in script
         # The UI-scripting delete path spotlights the item then sends
         # Cmd+Delete via System Events — ``delete theItem`` is the
         # broken native verb and must NOT appear.
@@ -1699,7 +1709,7 @@ def test_public_functions_keep_their_timeouts_and_messages(func, timeout, messag
         patch.object(_aw, "is_applescript_available", return_value=True),
         patch("pyimgtag.applescript_writer.subprocess.run", side_effect=expired) as run,
     ):
-        err = getattr(_aw, func)("/lib/a.jpg")
+        err = getattr(_aw, func)(_LIBRARY_FILE)
     assert err == message
     assert isinstance(err, _aw.PhotosError) and err.category == "photos_timeout"
     assert run.call_args.kwargs["timeout"] == timeout

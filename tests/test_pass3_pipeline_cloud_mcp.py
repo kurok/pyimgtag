@@ -497,11 +497,6 @@ class TestApplescriptWriterPass3:
                 "photo_not_in_library",
             ),
             (
-                "AppleScript error (exit 1): Ambiguous: multiple Photos items "
-                "named macos_timeout.jpg (-2700)",
-                "photos_error",
-            ),
-            (
                 "AppleScript error (exit 1): 12:34: execution error: Can't get album (-2700)",
                 "photos_unavailable",
             ),

@@ -1,7 +1,10 @@
 """Edit page: bulk-delete photos marked ``cleanup_class='delete'`` from Photos.
 
 The page hosts a single destructive action — ask Apple Photos to delete
-every photo whose progress-DB row has ``cleanup_class='delete'``. Photos
+every photo whose progress-DB row has ``cleanup_class='delete'`` and whose
+file is an original of a Photos library. Any other marked file is left out,
+with its row: pyimgtag knows only its name, and Photos can have a different
+photo of that name. Photos
 moves them to *Recently Deleted* automatically, where they sit
 recoverable for 30 days, so the action is reversible. The UI still
 demands explicit confirmation (a checkbox the user must tick) before the
@@ -61,6 +64,9 @@ except ImportError:  # pragma: no cover — exercised in minimal envs only
 # How many recent per-photo events to retain for the live status panel.
 _RECENT_LIMIT = 25
 
+# How many file names ``GET /edit/api/marked`` returns per list.
+_MARKED_SAMPLE = 20
+
 
 @dataclass
 class _Job:
@@ -77,6 +83,7 @@ class _Job:
     done: int = 0
     ok: int = 0
     failed: int = 0
+    skipped: int = 0
     started_at: float | None = None
     finished_at: float | None = None
     last_error: str | None = None
@@ -110,6 +117,7 @@ def _snapshot(job: _Job) -> dict[str, Any]:
         "done": job.done,
         "ok": job.ok,
         "failed": job.failed,
+        "skipped": job.skipped,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
         "last_error": job.last_error,
@@ -117,8 +125,26 @@ def _snapshot(job: _Job) -> dict[str, Any]:
     }
 
 
+def _marked_rows(db: ProgressDB) -> tuple[list[dict], list[dict]]:
+    """Return the rows marked ``delete``: those Photos is asked about, and the rest."""
+    from pyimgtag.applescript_writer import photos_library_id
+
+    rows = db.get_images(
+        limit=10_000_000,  # effectively "all"
+        offset=0,
+        cleanup_class="delete",
+    )
+    targets: list[dict] = []
+    left_out: list[dict] = []
+    for row in rows:
+        (targets if photos_library_id(row["file_path"]) else left_out).append(row)
+    return targets, left_out
+
+
 def _run_job(db: ProgressDB, job: _Job) -> None:
     """Walk every ``cleanup_class='delete'`` row and ask Photos to delete it.
+
+    A row of :func:`_marked_rows` that is left out is only counted and listed.
 
     Runs in a worker thread. On success, the row is removed from
     ``processed_images``; on any AppleScript error the row stays put so
@@ -130,11 +156,7 @@ def _run_job(db: ProgressDB, job: _Job) -> None:
     from pyimgtag.applescript_writer import delete_from_photos
 
     try:
-        targets = db.get_images(
-            limit=10_000_000,  # effectively "all"
-            offset=0,
-            cleanup_class="delete",
-        )
+        targets, left_out = _marked_rows(db)
     except Exception as exc:  # noqa: BLE001 — surface any DB error to the UI
         logger.exception("edit job: failed to load delete targets")
         with _JOB_LOCK:
@@ -145,7 +167,14 @@ def _run_job(db: ProgressDB, job: _Job) -> None:
         raise RuntimeError("failed to load delete targets") from exc
 
     with _JOB_LOCK:
-        job.total = len(targets)
+        job.total = len(targets) + len(left_out)
+        job.skipped = job.done = len(left_out)
+        # First, so that they do not push the real results out of the list.
+        for row in left_out:
+            name = row.get("file_name") or row["file_path"]
+            job.recent.append(
+                {"file_name": name, "status": "skipped", "error": "not_in_photos_library"}
+            )
 
     for row in targets:
         path = row["file_path"]
@@ -300,16 +329,23 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
 
     @router.get("/api/marked")
     async def get_marked() -> dict:
-        """Return the count of cleanup=delete rows + a small filename sample.
+        """Return how many marked photos a run deletes and how many it leaves out.
 
-        The sample (first 20 file_names by path) is rendered in the
-        confirm card so the user can scan what's about to happen before
+        Each count comes with the first file names by path. The confirm card
+        shows them, so the user can scan what's about to happen before
         ticking the checkbox.
         """
-        total = db.count_images(cleanup_class="delete")
-        rows = db.get_images(limit=20, offset=0, cleanup_class="delete")
-        sample = [r.get("file_name") or r["file_path"] for r in rows]
-        return {"count": total, "sample": sample}
+
+        def names(rows: list[dict]) -> list[str]:
+            return [r.get("file_name") or r["file_path"] for r in rows[:_MARKED_SAMPLE]]
+
+        targets, left_out = _marked_rows(db)
+        return {
+            "count": len(targets),
+            "sample": names(targets),
+            "left_out": len(left_out),
+            "left_out_sample": names(left_out),
+        }
 
     @router.post("/api/run")
     async def run_job(body: _RunBody = Body(...)) -> Any:

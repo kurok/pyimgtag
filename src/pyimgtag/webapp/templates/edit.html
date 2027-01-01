@@ -52,6 +52,7 @@
     .ev-name{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;
              color:var(--text);flex:1;white-space:nowrap;overflow:hidden;
              text-overflow:ellipsis}
+    .ev-status.skipped{color:#b45309}
     .ev-err{font-size:11px;color:var(--danger);
             font-family:ui-monospace,'SF Mono',monospace}
     .state-pill{display:inline-block;padding:3px 10px;border-radius:12px;
@@ -80,12 +81,21 @@
   <div class="edit-card">
     <h2>Delete photos marked for cleanup</h2>
     <p>The summary below counts every row in this DB whose
-       <code>cleanup_class</code> is <code>delete</code>. Running the action
-       sends each one to Apple Photos for deletion.</p>
+       <code>cleanup_class</code> is <code>delete</code> and whose file is an
+       original of a Photos library. Running the action sends each one to
+       Apple Photos for deletion. Photos only finds those of the library that
+       is open in it.</p>
     <div class="summary-num zero" id="markedCount">…</div>
-    <p id="markedLabel">photos in this DB are marked <code>delete</code>.</p>
+    <p id="markedLabel">marked photos will be deleted from Photos.</p>
 
     <ul class="sample-list" id="sampleList"></ul>
+
+    <div id="leftOut" style="display:none;margin-top:12px">
+      <p style="color:#b45309"><strong id="leftOutCount"></strong>
+         pyimgtag knows only the file name, and Photos may have another photo
+         of that name. Delete such a file yourself, in Photos or in Finder.</p>
+      <ul class="sample-list" id="leftOutList"></ul>
+    </div>
 
     <div class="danger-note">
       <strong>Recoverable for 30 days.</strong> Photos.app moves deleted
@@ -97,7 +107,7 @@
 
     <div class="confirm-row">
       <input type="checkbox" id="confirmChk" onchange="updateRunButton()">
-      <label for="confirmChk">I understand and want to delete these photos.</label>
+      <label for="confirmChk" id="confirmText">I understand and want to delete these photos.</label>
     </div>
     <button class="btn btn-danger" id="runBtn" disabled onclick="runJob()">
       Delete <span id="runBtnCount">0</span> from Photos
@@ -156,6 +166,30 @@ let _pruneCount = 0;   // what the prune action actually deletes: disk_missing o
 let _polling = false;
 let _pollHandle = null;
 
+const ERROR_TEXT = {
+  not_in_photos_library: 'not an original of a Photos library, delete it yourself',
+};
+
+function photos(n, kind) { return n + ' ' + (kind || '') + (n === 1 ? 'photo' : 'photos'); }
+
+function leftOutText(n) { return photos(n, 'marked ') + (n === 1 ? ' is' : ' are') + ' left out'; }
+
+function showSample(id, names, total) {
+  const list = document.getElementById(id);
+  list.innerHTML = '';
+  for (const name of names) {
+    const li = document.createElement('li');
+    li.textContent = name;
+    list.appendChild(li);
+  }
+  if (names.length < total) {
+    const li = document.createElement('li');
+    li.style.color = 'var(--muted)';
+    li.textContent = '... and ' + (total - names.length) + ' more';
+    list.appendChild(li);
+  }
+}
+
 async function loadMarked() {
   try {
     const r = await fetch('{{ api_base }}/api/marked');
@@ -166,19 +200,15 @@ async function loadMarked() {
     if (_markedCount === 0) numEl.classList.add('zero');
     else numEl.classList.remove('zero');
     document.getElementById('runBtnCount').textContent = _markedCount;
-    const list = document.getElementById('sampleList');
-    list.innerHTML = '';
-    for (const name of (d.sample || [])) {
-      const li = document.createElement('li');
-      li.textContent = name;
-      list.appendChild(li);
-    }
-    if ((d.sample || []).length < _markedCount) {
-      const li = document.createElement('li');
-      li.style.color = 'var(--muted)';
-      li.textContent = '... and ' + (_markedCount - d.sample.length) + ' more';
-      list.appendChild(li);
-    }
+    showSample('sampleList', d.sample || [], _markedCount);
+    const leftOut = d.left_out || 0;
+    document.getElementById('leftOut').style.display = leftOut ? 'block' : 'none';
+    document.getElementById('leftOutCount').textContent =
+      leftOutText(leftOut) + ': not an original of a Photos library.';
+    showSample('leftOutList', d.left_out_sample || [], leftOut);
+    document.getElementById('confirmText').textContent =
+      'I understand and want to delete ' + photos(_markedCount) + ' from Photos.' +
+      (leftOut ? ' ' + leftOutText(leftOut) + '.' : '');
     updateRunButton();
   } catch (e) { /* leave the placeholder */ }
 }
@@ -206,19 +236,7 @@ async function loadDrift() {
     const numEl = document.getElementById('driftDeadCount');
     if (_driftCount === 0) numEl.classList.add('zero');
     else numEl.classList.remove('zero');
-    const list = document.getElementById('driftSample');
-    list.innerHTML = '';
-    for (const path of (d.sample || [])) {
-      const li = document.createElement('li');
-      li.textContent = path;
-      list.appendChild(li);
-    }
-    if ((d.sample || []).length < _driftCount) {
-      const li = document.createElement('li');
-      li.style.color = 'var(--muted)';
-      li.textContent = '... and ' + (_driftCount - d.sample.length) + ' more';
-      list.appendChild(li);
-    }
+    showSample('driftSample', d.sample || [], _driftCount);
     const noteEl = document.getElementById('driftProbeNote');
     if (noteEl) {
       if (d.photos_probe_error) {
@@ -336,7 +354,7 @@ async function pollStatus() {
     if (e.error) {
       const er = document.createElement('span');
       er.className = 'ev-err';
-      er.textContent = e.error;
+      er.textContent = ERROR_TEXT[e.error] || e.error;
       li.appendChild(er);
     }
     ev.appendChild(li);
@@ -348,7 +366,8 @@ async function pollStatus() {
     document.getElementById('finalSummary').textContent =
       d.state === 'error'
         ? 'Failed: ' + (d.last_error || 'unknown error')
-        : 'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed.';
+        : 'Finished: ' + (d.ok || 0) + ' deleted, ' + (d.failed || 0) + ' failed' +
+          (d.skipped ? ', ' + d.skipped + ' left out.' : '.');
     if (wasPolling) {
       loadMarked();
       loadDrift();
