@@ -93,90 +93,90 @@ class ImageDB:
             logger.debug("stat() failed for %s; recording size/mtime as 0: %s", file_path, e)
             size = 0
             mtime = 0.0
-        self._conn.execute(
-            """
-            INSERT INTO processed_images
-                (file_path, file_size, file_mtime, tags, scene_summary,
-                 processed_at, status, error_message,
-                 scene_category, emotional_tone, cleanup_class, has_text,
-                 text_summary, event_hint, significance,
-                 nearest_city, nearest_region, nearest_country, image_date,
-                 phash, gps_lat, gps_lon, media_type, duration_sec,
-                 nearest_country_code)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(file_path) DO UPDATE SET
-                file_size = excluded.file_size,
-                file_mtime = excluded.file_mtime,
-                tags = excluded.tags,
-                scene_summary = excluded.scene_summary,
-                processed_at = excluded.processed_at,
-                status = excluded.status,
-                error_message = excluded.error_message,
-                scene_category = excluded.scene_category,
-                emotional_tone = excluded.emotional_tone,
-                cleanup_class = excluded.cleanup_class,
-                has_text = excluded.has_text,
-                text_summary = excluded.text_summary,
-                event_hint = excluded.event_hint,
-                significance = excluded.significance,
-                nearest_city = excluded.nearest_city,
-                nearest_region = excluded.nearest_region,
-                nearest_country = excluded.nearest_country,
-                image_date = excluded.image_date,
-                phash = COALESCE(excluded.phash, CASE
-                    WHEN processed_images.file_size IS excluded.file_size
-                     AND processed_images.file_mtime IS excluded.file_mtime
-                    THEN processed_images.phash END),
-                width = CASE
-                    WHEN processed_images.phash = excluded.phash
-                      OR (processed_images.file_size IS excluded.file_size
-                     AND processed_images.file_mtime IS excluded.file_mtime)
-                    THEN processed_images.width END,
-                height = CASE
-                    WHEN processed_images.phash = excluded.phash
-                      OR (processed_images.file_size IS excluded.file_size
-                     AND processed_images.file_mtime IS excluded.file_mtime)
-                    THEN processed_images.height END,
-                gps_lat = excluded.gps_lat,
-                gps_lon = excluded.gps_lon,
-                media_type = excluded.media_type,
-                duration_sec = excluded.duration_sec,
-                nearest_country_code = excluded.nearest_country_code
-            """,
-            (
-                str(file_path),
-                size,
-                mtime,
-                json.dumps(result.tags),
-                result.scene_summary,
-                datetime.now(timezone.utc).isoformat(),
-                result.processing_status,
-                result.error_message,
-                result.scene_category,
-                result.emotional_tone,
-                result.cleanup_class,
-                1 if result.has_text else 0,
-                result.text_summary,
-                result.event_hint,
-                result.significance,
-                result.nearest_city,
-                result.nearest_region,
-                result.nearest_country,
-                result.image_date,
-                # ``run --dedup`` computes this; persisting it here means
-                # ``dedup scan`` has nothing left to hash for those photos.
-                result.phash,
-                # EXIF coordinates back the /map page; ``None`` for photos
-                # without GPS, which the map reports as "not on map".
-                result.gps_lat,
-                result.gps_lon,
-                # 'image' unless the pipeline aggregated keyframes for a clip.
-                getattr(result, "media_type", "image") or "image",
-                getattr(result, "duration_sec", None),
-                getattr(result, "nearest_country_code", None),
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO processed_images
+                    (file_path, file_size, file_mtime, tags, scene_summary,
+                     processed_at, status, error_message,
+                     scene_category, emotional_tone, cleanup_class, has_text,
+                     text_summary, event_hint, significance,
+                     nearest_city, nearest_region, nearest_country, image_date,
+                     phash, gps_lat, gps_lon, media_type, duration_sec,
+                     nearest_country_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file_path) DO UPDATE SET
+                    file_size = excluded.file_size,
+                    file_mtime = excluded.file_mtime,
+                    tags = excluded.tags,
+                    scene_summary = excluded.scene_summary,
+                    processed_at = excluded.processed_at,
+                    status = excluded.status,
+                    error_message = excluded.error_message,
+                    scene_category = excluded.scene_category,
+                    emotional_tone = excluded.emotional_tone,
+                    cleanup_class = excluded.cleanup_class,
+                    has_text = excluded.has_text,
+                    text_summary = excluded.text_summary,
+                    event_hint = excluded.event_hint,
+                    significance = excluded.significance,
+                    nearest_city = excluded.nearest_city,
+                    nearest_region = excluded.nearest_region,
+                    nearest_country = excluded.nearest_country,
+                    image_date = excluded.image_date,
+                    phash = COALESCE(excluded.phash, CASE
+                        WHEN processed_images.file_size IS excluded.file_size
+                         AND processed_images.file_mtime IS excluded.file_mtime
+                        THEN processed_images.phash END),
+                    width = CASE
+                        WHEN processed_images.phash = excluded.phash
+                          OR (processed_images.file_size IS excluded.file_size
+                         AND processed_images.file_mtime IS excluded.file_mtime)
+                        THEN processed_images.width END,
+                    height = CASE
+                        WHEN processed_images.phash = excluded.phash
+                          OR (processed_images.file_size IS excluded.file_size
+                         AND processed_images.file_mtime IS excluded.file_mtime)
+                        THEN processed_images.height END,
+                    gps_lat = excluded.gps_lat,
+                    gps_lon = excluded.gps_lon,
+                    media_type = excluded.media_type,
+                    duration_sec = excluded.duration_sec,
+                    nearest_country_code = excluded.nearest_country_code
+                """,
+                (
+                    str(file_path),
+                    size,
+                    mtime,
+                    json.dumps(result.tags),
+                    result.scene_summary,
+                    datetime.now(timezone.utc).isoformat(),
+                    result.processing_status,
+                    result.error_message,
+                    result.scene_category,
+                    result.emotional_tone,
+                    result.cleanup_class,
+                    1 if result.has_text else 0,
+                    result.text_summary,
+                    result.event_hint,
+                    result.significance,
+                    result.nearest_city,
+                    result.nearest_region,
+                    result.nearest_country,
+                    result.image_date,
+                    # ``run --dedup`` computes this; persisting it here means
+                    # ``dedup scan`` has nothing left to hash for those photos.
+                    result.phash,
+                    # EXIF coordinates back the /map page; ``None`` for photos
+                    # without GPS, which the map reports as "not on map".
+                    result.gps_lat,
+                    result.gps_lon,
+                    # 'image' unless the pipeline aggregated keyframes for a clip.
+                    getattr(result, "media_type", "image") or "image",
+                    getattr(result, "duration_sec", None),
+                    getattr(result, "nearest_country_code", None),
+                ),
+            )
 
     def get_stats(self) -> dict:
         """Return counts of processed images by status."""
@@ -193,8 +193,8 @@ class ImageDB:
         """Delete all rows from the processed_images table. Returns count deleted."""
         cur = self._conn.execute("SELECT COUNT(*) FROM processed_images")
         count = cur.fetchone()[0]
-        self._conn.execute("DELETE FROM processed_images")
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("DELETE FROM processed_images")
         return count
 
     def reset_by_status(self, status: str) -> int:
@@ -203,8 +203,8 @@ class ImageDB:
             "SELECT COUNT(*) FROM processed_images WHERE status = ?", (status,)
         )
         count = cur.fetchone()[0]
-        self._conn.execute("DELETE FROM processed_images WHERE status = ?", (status,))
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("DELETE FROM processed_images WHERE status = ?", (status,))
         return count
 
     _QUERY_SORTS: dict[str, str] = {
@@ -619,17 +619,17 @@ class ImageDB:
     def get_tag_counts(self) -> list[tuple[str, int]]:
         """Return (tag, count) pairs sorted by count descending.
 
-        Counts how many images have each distinct tag.
+        Counts how many images have each distinct tag. Spellings that differ only
+        in case are one tag, accented letters too, as for ``query --tag``.
 
         Returns:
             List of (tag_name, image_count) tuples.
         """
         rows = self._conn.execute(
-            "SELECT LOWER(value), COUNT(*) AS cnt "
+            f"SELECT {TEXT_LOWER_SQL}(value) AS tag, COUNT(DISTINCT file_path) AS cnt "  # nosec B608
             "FROM processed_images, json_each(tags) "
             "WHERE tags IS NOT NULL AND json_valid(tags) "
-            "GROUP BY LOWER(value) "
-            "ORDER BY cnt DESC, LOWER(value)"
+            "GROUP BY tag ORDER BY cnt DESC, tag"
         ).fetchall()
         return [(r[0], r[1]) for r in rows]
 
@@ -681,8 +681,9 @@ class ImageDB:
         """Rename a tag across all images.
 
         Replaces every occurrence of *old_tag* (case-insensitive) with *new_tag*
-        (lowercased). Images that already contain *new_tag* are de-duplicated so
-        the tag only appears once.
+        (lowercased). An image that already has *new_tag* keeps that one and only
+        loses *old_tag*. All other tags stay as they are. When the two differ only in
+        capitals, the tag stays, in small letters.
 
         Args:
             old_tag: The tag to rename.
@@ -699,14 +700,9 @@ class ImageDB:
                 tags_lower = [t.lower() for t in tags]
                 if old_lower not in tags_lower:
                     continue
-                new_tags: list[str] = []
-                seen: set[str] = set()
-                for t in tags:
-                    val = t.lower()
-                    replacement = new_lower if val == old_lower else val
-                    if replacement not in seen:
-                        seen.add(replacement)
-                        new_tags.append(replacement)
+                new_tags = [t for t in tags if t.lower() != old_lower]
+                if new_lower == old_lower or new_lower not in tags_lower:
+                    new_tags.insert(tags_lower.index(old_lower), new_lower)
                 self._write_tags(file_path, new_tags)
                 updated += 1
         return updated
@@ -1276,36 +1272,36 @@ class ImageDB:
         the model, so it is how a library processed before migration v14
         back-fills its coordinates.
         """
-        self._conn.execute(
-            """
-            UPDATE processed_images SET
-                scene_summary  = COALESCE(scene_summary,  ?),
-                scene_category = COALESCE(scene_category, ?),
-                emotional_tone = COALESCE(emotional_tone, ?),
-                cleanup_class  = COALESCE(cleanup_class,  ?),
-                has_text       = CASE WHEN has_text = 0 OR has_text IS NULL
-                                      THEN ? ELSE has_text END,
-                text_summary   = COALESCE(text_summary,   ?),
-                event_hint     = COALESCE(event_hint,     ?),
-                significance   = COALESCE(significance,   ?),
-                gps_lat        = COALESCE(gps_lat,        ?),
-                gps_lon        = COALESCE(gps_lon,        ?),
-                nearest_country_code = COALESCE(nearest_country_code, ?)
-            WHERE file_path = ?
-            """,
-            (
-                result.scene_summary,
-                result.scene_category,
-                result.emotional_tone,
-                result.cleanup_class,
-                1 if result.has_text else 0,
-                result.text_summary,
-                result.event_hint,
-                result.significance,
-                result.gps_lat,
-                result.gps_lon,
-                result.nearest_country_code,
-                str(file_path),
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                """
+                UPDATE processed_images SET
+                    scene_summary  = COALESCE(scene_summary,  ?),
+                    scene_category = COALESCE(scene_category, ?),
+                    emotional_tone = COALESCE(emotional_tone, ?),
+                    cleanup_class  = COALESCE(cleanup_class,  ?),
+                    has_text       = CASE WHEN has_text = 0 OR has_text IS NULL
+                                          THEN ? ELSE has_text END,
+                    text_summary   = COALESCE(text_summary,   ?),
+                    event_hint     = COALESCE(event_hint,     ?),
+                    significance   = COALESCE(significance,   ?),
+                    gps_lat        = COALESCE(gps_lat,        ?),
+                    gps_lon        = COALESCE(gps_lon,        ?),
+                    nearest_country_code = COALESCE(nearest_country_code, ?)
+                WHERE file_path = ?
+                """,
+                (
+                    result.scene_summary,
+                    result.scene_category,
+                    result.emotional_tone,
+                    result.cleanup_class,
+                    1 if result.has_text else 0,
+                    result.text_summary,
+                    result.event_hint,
+                    result.significance,
+                    result.gps_lat,
+                    result.gps_lon,
+                    result.nearest_country_code,
+                    str(file_path),
+                ),
+            )

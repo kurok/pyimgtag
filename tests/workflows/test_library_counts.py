@@ -68,7 +68,7 @@ def test_tags_list_counts_match_the_assignments(tmp_path: Path) -> None:
     document = run_cli("tags", "list", "--db", db, "--format", "json", home=tmp_path)
 
     assert (text.returncode, document.returncode) == (0, 0), text.stderr + document.stderr
-    expected = {"castle": 3, "beach": 1, "Óbidos": 1}
+    expected = {"castle": 3, "beach": 1, "óbidos": 1}
     rows = json.loads(document.stdout)
     assert {row["tag"]: row["count"] for row in rows} == expected
     assert [row["count"] for row in rows] == [3, 1, 1]

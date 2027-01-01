@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from pyimgtag.models import ImageResult
+from pyimgtag.progress_db import ProgressDB
 from tests.workflows.library import build_library, cli, copy_of, snapshot
 
 
@@ -69,6 +71,25 @@ def test_rename_is_what_later_queries_see(library, tmp_path: Path) -> None:
         name: ["fortress" if tag == "castle" else tag for tag in tags]
         for name, tags in castles.items()
     }
+
+
+@pytest.mark.workflow("CLI-33", case="success", kind="real")
+def test_rename_knows_accented_capitals_and_keeps_the_other_tags(tmp_path: Path) -> None:
+    """The list, the dry run, the change and the query mean the same photos."""
+    db = tmp_path / "progress.db"
+    stored = {"a.jpg": ["Porto", "Óbidos"], "b.jpg": ["óbidos", "Sea"], "c.jpg": ["Porto"]}
+    with ProgressDB(db) as progress:
+        for name, tags in stored.items():
+            progress.mark_done(tmp_path / name, ImageResult(str(tmp_path / name), name, tags=tags))
+
+    assert counts(tmp_path, db) == {"óbidos": 2, "porto": 2, "sea": 1}
+    assert tagged(tmp_path, db, "ÓBIDOS") == {name: stored[name] for name in ("a.jpg", "b.jpg")}
+    preview = cli(tmp_path, db, "tags", "rename", "óbidos", "town", "--dry-run")
+    assert "in 2 image(s)." in preview.stderr
+    renamed = cli(tmp_path, db, "tags", "rename", "óbidos", "town")
+    assert "in 2 image(s)." in renamed.stderr
+    assert tagged(tmp_path, db, "town") == {"a.jpg": ["Porto", "town"], "b.jpg": ["town", "Sea"]}
+    assert counts(tmp_path, db) == {"porto": 2, "town": 2, "sea": 1}
 
 
 @pytest.mark.workflow("CLI-33", case="safety", kind="real")

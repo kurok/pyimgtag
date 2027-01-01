@@ -130,9 +130,9 @@ def test_faces_apply_names_every_photo_that_it_could_not_write(library: Library)
     (library / "gone.jpg").unlink()
     (library / "gone.webp").unlink()
 
-    output = library.faces("--write-exif")
+    output = library.faces("--write-exif", code=1)
 
-    assert "Wrote person keywords to 1/4 image(s)." in output
+    assert "Wrote person keywords to 1/4 image(s); 3 failed." in output
     for name in ("broken.jpg", "gone.jpg", "gone.webp"):
         assert f"{name}: FAILED" in output
     assert (library / "broken.jpg").read_bytes() == b"not a picture"
@@ -140,6 +140,27 @@ def test_faces_apply_names_every_photo_that_it_could_not_write(library: Library)
 
 
 # --- events apply -----------------------------------------------------------
+
+
+@pytest.mark.workflow("CLI-28", case="safety", kind="real")
+def test_events_apply_fails_when_one_keyword_was_not_written(library: Library) -> None:
+    """A photo of Apple Photos is skipped on purpose, and that alone is no failure."""
+    picture(library / "good.jpg")
+    original = library / "Test.photoslibrary/originals/A/one.jpg"
+    original.parent.mkdir(parents=True)
+    picture(original)
+    library.seed(Photo("good.jpg"), Photo("Test.photoslibrary/originals/A/one.jpg"))
+    library.event("Trip", "good.jpg", "Test.photoslibrary/originals/A/one.jpg")
+    output = library.events("--write-keywords")
+    assert "wrote 1 keyword(s); 0 failed; 1 skipped." in output
+
+    (library / "broken.jpg").write_bytes(b"not a picture")
+    library.seed(Photo("broken.jpg"))
+    library.event("Other", "broken.jpg")
+    assert "would write 2 keyword(s)" in library.events("--write-keywords", "--dry-run")
+    output = library.events("--write-keywords", code=1)
+    assert "wrote 1 keyword(s); 1 failed; 1 skipped." in output
+    assert (library / "broken.jpg").read_bytes() == b"not a picture"
 
 
 @pytest.mark.workflow("CLI-28", case="success", kind="real")

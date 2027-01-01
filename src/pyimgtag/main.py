@@ -819,7 +819,12 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
         "--prune",
         action="store_true",
         default=False,
-        help="Delete rows whose backing file is gone from disk (disk_missing).",
+        help=(
+            "Delete rows whose file is gone from a folder that is still in use. A file "
+            "missing from a Photos library counts only when that library is open in "
+            "Photos, Photos does not know the photo, and Photos knows every photo of "
+            "that library that is in the database and on the disk."
+        ),
     )
     drift_p.add_argument(
         "--prune-photos-missing",
@@ -836,9 +841,11 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
         action="store_true",
         default=False,
         help=(
-            "Also delete rows whose folder is missing, empty or unreadable "
-            "(implies --prune). A drive that is not connected looks the same, "
-            "so use it only when the photos are really gone."
+            "Also delete rows whose folder is missing, empty or unreadable, and "
+            "rows missing from a Photos library that Photos could not confirm "
+            "(implies --prune). A drive that is not connected and a photo that is "
+            "only in iCloud look the same, so use it only when the photos are "
+            "really gone."
         ),
     )
 
@@ -950,7 +957,13 @@ def _add_faces_subcommand(subparsers: Any) -> None:
         help="Skip the first N persons, in the order they are listed",
     )
 
-    faces_apply = faces_sub.add_parser("apply", help="Write person keywords to image metadata")
+    faces_apply = faces_sub.add_parser(
+        "apply",
+        help="Write person keywords to image metadata",
+        description="Write person keywords to image metadata. Exits 1 when a write failed. "
+        "A photo that may be only in iCloud is skipped, which is no failure. A Photos library "
+        "that is not there, as when its drive is not connected, is one.",
+    )
     faces_apply.add_argument("--db", help=_DEFAULT_DB_HELP)
     faces_apply.add_argument(
         "--hierarchical-keywords",
@@ -1427,7 +1440,14 @@ def _add_events_subcommand(subparsers: Any) -> None:
     rename.add_argument("name", help="The new name")
     rename.add_argument("--db", help=_DEFAULT_DB_HELP)
 
-    apply_p = events_sub.add_parser("apply", help="Materialize events as albums")
+    apply_p = events_sub.add_parser(
+        "apply",
+        help="Materialize events as albums",
+        description="Materialize events as albums, folders or keywords. Exits 1 when an album, "
+        "a link, a copy or a keyword write failed. A photo that may be only in iCloud is "
+        "skipped, which is no failure. With --copy, a Photos library that is not there, as "
+        "when its drive is not connected, is one.",
+    )
     apply_p.add_argument("--db", help=_DEFAULT_DB_HELP)
     apply_target = apply_p.add_mutually_exclusive_group()
     apply_target.add_argument(

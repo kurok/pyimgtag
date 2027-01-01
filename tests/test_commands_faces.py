@@ -791,12 +791,101 @@ class TestHandleFacesApplyMore:
             assert rc == 1, flags
             assert "Wrote person keywords to 0/2" in capsys.readouterr().err
 
-    def test_one_failed_write_of_two_returns_0(self, tmp_path, capsys):
+    def test_one_failed_write_of_two_returns_1(self, tmp_path, capsys):
         rc = self._apply_to_two_photos(tmp_path, ["read-only", None], write_exif=True)
-        assert rc == 0
+        assert rc == 1
         err = capsys.readouterr().err
         assert "FAILED - read-only" in err
-        assert "Wrote person keywords to 1/2" in err
+        assert err.splitlines()[-1] == "Wrote person keywords to 1/2 image(s); 1 failed."
+
+    def _photos_on_and_off_the_disk(self, tmp_path):
+        """Two originals of a library and two ordinary files; one of each is missing."""
+        originals = tmp_path / "L.photoslibrary" / "originals" / "A"
+        originals.mkdir(parents=True)
+        drive = tmp_path / "drive"
+        drive.mkdir()
+        here, cloud = originals / "here.heic", originals / "cloud.heic"
+        plain, offloaded = drive / "plain.jpg", drive / "offloaded.jpg"
+        for path in (here, plain, drive / ".offloaded.jpg.icloud"):
+            path.write_bytes(b"x")
+        for path in (here, cloud, plain, offloaded):
+            self._setup_person_with_face(tmp_path, label=path.stem, image=str(path))
+        return tmp_path / "test.db", {str(here), str(plain)}
+
+    def test_photos_that_are_only_in_icloud_are_skipped(self, tmp_path, capsys):
+        db_path, here = self._photos_on_and_off_the_disk(tmp_path)
+        asked = []
+
+        def write(path, *_args):
+            asked.append(path)
+            return None if path in here else f"File not found: {path}"
+
+        args = _make_args(db=str(db_path), write_exif=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", write):
+            rc = _handle_faces_apply(args)
+        err = capsys.readouterr().err
+        assert rc == 0, err
+        assert set(asked) == here
+        assert "cloud.heic: skipped, it may be only in iCloud" in err
+        assert "offloaded.jpg: skipped, it may be only in iCloud" in err
+        assert err.splitlines()[-1] == "Wrote person keywords to 2/4 image(s); 2 skipped."
+
+    def test_an_ordinary_missing_file_is_a_failure(self, tmp_path, capsys):
+        db_path, here = self._photos_on_and_off_the_disk(tmp_path)
+        self._setup_person_with_face(tmp_path, image=str(tmp_path / "drive" / "gone.jpg"))
+
+        def write(path, *_args):
+            return None if path in here else f"File not found: {path}"
+
+        args = _make_args(db=str(db_path), sidecar_only=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", write):
+            assert _handle_faces_apply(args) == 1
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "Wrote person keywords to 2/5 image(s); 1 failed; 2 skipped."
+
+    @pytest.mark.parametrize("state", ["away", "empty"])
+    def test_a_library_that_is_away_is_a_failure(self, tmp_path, capsys, state):
+        """Its drive is not connected: nothing was written, and nothing is in iCloud."""
+        package = tmp_path / "L.photoslibrary"
+        if state == "empty":
+            package.mkdir()
+        for name in ("a.heic", "b.heic"):
+            self._setup_person_with_face(tmp_path, image=str(package / "originals" / "A" / name))
+        args = _make_args(db=str(tmp_path / "test.db"), write_exif=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", return_value="not found"):
+            assert _handle_faces_apply(args) == 1
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "Wrote person keywords to 0/2 image(s); 2 failed."
+
+    @pytest.mark.parametrize(
+        ("name", "flag", "written"),
+        [
+            ("a.heic", "sidecar_only", True),
+            ("a.nef", "write_exif", True),
+            ("a.heic", "write_exif", False),
+        ],
+    )
+    def test_a_sidecar_on_the_disk_is_written_without_its_photo(
+        self, tmp_path, capsys, name, flag, written
+    ):
+        """The keywords go to the .xmp file, which needs no photo."""
+        original = tmp_path / "L.photoslibrary" / "originals" / "A" / name
+        original.parent.mkdir(parents=True)
+        original.with_suffix(".xmp").write_text("x")
+        self._setup_person_with_face(tmp_path, image=str(original))
+        args = _make_args(db=str(tmp_path / "test.db"), **{flag: True})
+        with patch("pyimgtag.commands.faces._write_person_keywords", return_value=None) as write:
+            assert _handle_faces_apply(args) == 0
+        assert write.called == written
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last.startswith(f"Wrote person keywords to {int(written)}/1 image(s)")
+
+    def test_dry_run_does_not_count_what_it_would_skip(self, tmp_path, capsys):
+        db_path, _ = self._photos_on_and_off_the_disk(tmp_path)
+        args = _make_args(db=str(db_path), write_exif=True, dry_run=True)
+        assert _handle_faces_apply(args) == 0
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "[dry-run] Would write to 2 image(s); 2 skipped."
 
     def test_dry_run_summary_message(self, tmp_path, capsys):
         db_path = self._setup_person_with_face(tmp_path)

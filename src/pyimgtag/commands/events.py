@@ -562,11 +562,13 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
     import os
     import shutil
 
+    from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
+
     dry_run = bool(getattr(args, "dry_run", False))
     root = Path(args.export_dir).expanduser()
     if not dry_run:
         root.mkdir(parents=True, exist_ok=True)
-    made = linked = skipped = 0
+    made = linked = skipped = failed = 0
     # Two events can legitimately share a name -- consecutive days of one trip
     # both read "Lisbon — June 2024" -- and without this they would silently
     # merge into one folder holding both days.
@@ -579,6 +581,11 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
         taken: set[Path] = set()
         for source in sorted(db.event_paths(event["id"])):
             src = Path(source)
+            # A link can be made now and works again when the photo is back.
+            if args.copy and only_in_icloud(source):
+                print(f"  {src.name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
+                skipped += 1
+                continue
             abs_src = Path(os.path.abspath(src))
             dest, done = _album_entry(folder, abs_src, taken)
             taken.add(dest)
@@ -598,14 +605,16 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
                 linked += 1
             except OSError as exc:
                 print(f"  {src}: {exc}", file=sys.stderr)
-                skipped += 1
+                failed += 1
     verb = "copied" if args.copy else "linked"
     prefix = "[dry-run] Would create " if dry_run else ""
+    extra = f", {failed} failed" if failed else ""
     print(
-        f"{prefix}{made} folder(s) under {root}; {linked} photo(s) {verb}, {skipped} skipped.",
+        f"{prefix}{made} folder(s) under {root}; {linked} photo(s) {verb}, "
+        f"{skipped} skipped{extra}.",
         file=sys.stderr,
     )
-    return 0
+    return 1 if failed else 0
 
 
 def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
@@ -654,6 +663,7 @@ def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[
 
 
 def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
+    from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
     from pyimgtag.dedup_groups import is_photos_library_path
     from pyimgtag.exif_writer import (
         SUPPORTED_DIRECT_WRITE_EXTENSIONS,
@@ -679,15 +689,19 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
                 )
                 skipped += 1
                 continue
+            # Route RAW/unsupported extensions to XMP sidecars so we never
+            # corrupt proprietary RAW binaries.
+            to_sidecar = Path(path).suffix.lower() not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
+            if only_in_icloud(path, to_sidecar=to_sidecar):
+                print(f"  {Path(path).name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
+                skipped += 1
+                continue
             if args.dry_run:
                 written += 1
                 continue
             # merge=True: the event keyword joins the tags the run already
             # wrote rather than replacing somebody's whole keyword list.
-            # Route RAW/unsupported extensions to XMP sidecars so we never
-            # corrupt proprietary RAW binaries.
-            ext = Path(path).suffix.lower()
-            if ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS:
+            if to_sidecar:
                 error = write_xmp_sidecar(
                     path, keywords=[keyword], merge=True, hierarchical=hierarchical
                 )
@@ -703,4 +717,4 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
     prefix = "would write" if args.dry_run else "wrote"
     extra = f"; {skipped} skipped" if skipped else ""
     print(f"{prefix} {written} keyword(s); {failed} failed{extra}.", file=sys.stderr)
-    return 1 if failed and not written else 0
+    return 1 if failed else 0

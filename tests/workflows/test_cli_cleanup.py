@@ -229,6 +229,33 @@ def test_a_failed_photos_lookup_deletes_nothing(
     assert everything(album) == stored
 
 
+@pytest.mark.workflow("CLI-07", case="safety", kind="simulated")
+def test_photos_that_are_only_in_icloud_are_kept(
+    tmp_path: Path, model: FakeModel, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """Three originals leave the disk of a Mac; only one of the photos was deleted in Photos."""
+    album = Album(tmp_path)
+    album.photos = tmp_path / "Photos Library.photoslibrary"
+    ids = [f"{number:08d}-AAAA-4BBB-8CCC-DDDDDDDDDDDD" for number in range(1, 5)]
+    files = [album.photos / "originals" / "A" / f"{photo_id}.jpg" for photo_id in ids]
+    for number, path in enumerate(files, start=1):
+        save_photo(path, number)
+    expect(album.tag(model))
+    for path in files[1:]:
+        path.unlink()
+    (files[3].parent / f".{files[3].name}.icloud").write_bytes(b"x")
+
+    def prune(answer) -> str:
+        monkeypatch.setattr("pyimgtag.cleanup_drift.fetch_photos_membership", lambda: answer)
+        assert main(["cleanup-drift", "--prune", "--db", str(album.db)]) == 0
+        return capsys.readouterr().out
+
+    assert "0 deleted" in prune((set(), "timeout"))
+    assert len(images(album.db)) == 4
+    assert "1 deleted" in prune((set(ids[:2]), None))
+    assert sorted(images(album.db)) == [files[0].name, files[1].name, files[3].name]
+
+
 @pytest.mark.workflow("CLI-07", case="safety", kind="real")
 def test_an_emptied_library_is_not_forgotten(
     tmp_path: Path, model: FakeModel, no_photos_app: dict[str, str]

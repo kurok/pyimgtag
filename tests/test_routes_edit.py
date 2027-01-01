@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
@@ -139,7 +142,7 @@ class TestRunDriftPruneJob:
             ):
                 _run_drift_prune_job(db, job)
             # Only disk_missing rows are auto-pruned by the web job.
-            prune.assert_called_once_with(db, dead, only_missing=True, kept=[])
+            prune.assert_called_once_with(db, dead, still="disk_missing", kept=[], photos=None)
             assert job.state == "done"
             assert job.ok == 3
             assert job.done == report.dead_count
@@ -193,7 +196,9 @@ class TestRunDriftPruneJob:
                 patch("pyimgtag.cleanup_drift.prune_drift", return_value=1) as prune,
             ):
                 _run_drift_prune_job(db, job)
-            prune.assert_called_once_with(db, disk_missing, only_missing=True, kept=[])
+            prune.assert_called_once_with(
+                db, disk_missing, still="disk_missing", kept=[], photos=None
+            )
             assert job.state == "done"
             assert job.total == 1
             assert job.done == 1
@@ -642,6 +647,75 @@ def test_the_web_drift_probe_uses_a_short_timeout(tmp_path):
     assert seen and all(0 < t <= 60 for t in seen)
     assert seen == [routes_edit.WEB_DRIFT_PROBE_TIMEOUT_SECONDS]
     assert r.json()["photos_probe_error"] == "probe timed out"
+
+
+def _library_with_lost_files(tmp_path):
+    """Originals of a Photos library: one on the disk, one in iCloud, one deleted."""
+    paths = [_in_library(tmp_path, number) for number in range(3)]
+    paths[0].parent.mkdir(parents=True)
+    paths[0].write_bytes(b"x")
+    db, client = _edit_client(tmp_path)
+    for path in paths:
+        db.mark_done(path, ImageResult(str(path), path.name))
+    return db, client, [str(path) for path in paths]
+
+
+@pytest.mark.parametrize(
+    ("answer", "counts", "left"),
+    [
+        ((set(_IDS[:2]), None), (1, 1, 0, 0), [0, 1]),
+        ((set(), "timeout"), (0, 0, 2, 2), [0, 1, 2]),
+    ],
+)
+def test_the_page_keeps_photos_that_are_only_in_icloud(tmp_path, answer, counts, left):
+    """The panel counts them, and the prune job asks Photos before it deletes one."""
+    db, client, paths = _library_with_lost_files(tmp_path)
+    timeouts: list[int] = []
+
+    def probe(timeout):
+        timeouts.append(timeout)
+        return answer
+
+    _reset_job_for_tests()
+    with patch("pyimgtag.applescript_writer.fetch_photos_membership", probe):
+        panel = client.get("/edit/api/drift").json()
+        job = _Job(job_id="icloud", state="running")
+        _run_drift_prune_job(db, job)
+    assert (
+        panel["disk_missing"],
+        panel["in_icloud"],
+        panel["unreachable"],
+        panel["not_confirmed"],
+    ) == counts
+    assert (job.state, job.ok, job.last_error) == ("done", counts[0], answer[1])
+    assert list(db.iter_image_paths()) == [paths[i] for i in left]
+    assert timeouts == [routes_edit.WEB_DRIFT_PROBE_TIMEOUT_SECONDS] * 2
+
+
+def test_the_panel_and_the_prune_job_do_not_ask_photos_at_the_same_time(tmp_path):
+    """Two enumerations slow each other down until both hit the time limit."""
+    db, client, _paths = _library_with_lost_files(tmp_path)
+    asking, most = [], []
+    first_is_in = threading.Event()
+
+    def probe(timeout):
+        asking.append(1)
+        most.append(len(asking))
+        first_is_in.set()
+        time.sleep(0.3)
+        asking.pop()
+        return set(), "timeout"
+
+    _reset_job_for_tests()
+    job = _Job(job_id="busy", state="running")
+    with patch("pyimgtag.applescript_writer.fetch_photos_membership", probe):
+        panel = threading.Thread(target=client.get, args=("/edit/api/drift",))
+        panel.start()
+        assert first_is_in.wait(10)
+        _run_drift_prune_job(db, job)
+        panel.join(10)
+    assert most == [1, 1]
+    assert job.state == "done"
 
 
 def test_the_cli_drift_probe_keeps_its_long_default(tmp_path, monkeypatch):

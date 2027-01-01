@@ -78,25 +78,25 @@ class SearchDB:
             mtime: float | None = stat.st_mtime
         except OSError:
             size = mtime = None
-        self._conn.execute(
-            """INSERT INTO image_embeddings
-                   (file_path, model, dim, embedding, file_size, file_mtime, indexed_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(file_path) DO UPDATE SET
-                   model=excluded.model, dim=excluded.dim, embedding=excluded.embedding,
-                   file_size=excluded.file_size, file_mtime=excluded.file_mtime,
-                   indexed_at=excluded.indexed_at""",
-            (
-                str(file_path),
-                model,
-                int(embedding.shape[-1]),
-                self._to_blob(embedding),
-                size,
-                mtime,
-                datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                """INSERT INTO image_embeddings
+                       (file_path, model, dim, embedding, file_size, file_mtime, indexed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(file_path) DO UPDATE SET
+                       model=excluded.model, dim=excluded.dim, embedding=excluded.embedding,
+                       file_size=excluded.file_size, file_mtime=excluded.file_mtime,
+                       indexed_at=excluded.indexed_at""",
+                (
+                    str(file_path),
+                    model,
+                    int(embedding.shape[-1]),
+                    self._to_blob(embedding),
+                    size,
+                    mtime,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                ),
+            )
 
     def get_embedding(self, file_path: Path | str) -> np.ndarray | None:
         """The stored vector for *file_path*, or None when it is not indexed.
@@ -126,11 +126,11 @@ class SearchDB:
 
     def clear_embeddings(self, model: str | None = None) -> int:
         """Delete every embedding (or every one for *model*); returns the row count."""
-        if model is None:
-            cur = self._conn.execute("DELETE FROM image_embeddings")
-        else:
-            cur = self._conn.execute("DELETE FROM image_embeddings WHERE model = ?", (model,))
-        self._conn.commit()
+        with self._conn:
+            if model is None:
+                cur = self._conn.execute("DELETE FROM image_embeddings")
+            else:
+                cur = self._conn.execute("DELETE FROM image_embeddings WHERE model = ?", (model,))
         return int(cur.rowcount or 0)
 
     def embedding_stats(self) -> dict[str, int | str | None]:

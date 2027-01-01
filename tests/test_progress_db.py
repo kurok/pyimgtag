@@ -1262,6 +1262,74 @@ class TestRenameTag:
             assert count == 0
 
 
+class TestTagsWithCapitalsAndAccents:
+    """Counts and changes know a tag by the rule of ``query --tag``."""
+
+    @pytest.fixture()
+    def db(self, tmp_path):
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            for name, tags in {
+                "a.jpg": ["Óbidos", "castle"],
+                "b.jpg": ["óbidos", "Porto"],
+                "c.jpg": ["ÓBIDOS", "óbidos"],
+            }.items():
+                img = _make_image(tmp_path, name)
+                db.mark_done(img, ImageResult(file_path=str(img), file_name=name, tags=tags))
+            yield db
+
+    @staticmethod
+    def _tags(db) -> dict[str, list[str]]:
+        return {row["file_name"]: row["tags_list"] for row in db.query_images()}
+
+    def test_one_tag_is_counted_once_per_photo(self, db):
+        assert db.get_tag_counts() == [("óbidos", 3), ("castle", 1), ("porto", 1)]
+        assert len(db.query_images(tag="Óbidos")) == 3
+
+    def test_insights_count_the_same_way(self, db):
+        content = db.get_insights()["content"]
+        assert content["unique_tags"] == 3
+        assert content["top_tags"][0] == {"value": "óbidos", "count": 3}
+
+    def test_rename_changes_as_many_photos_as_were_counted(self, db):
+        assert db.rename_tag("ÓBIDOS", "town") == 3
+        assert self._tags(db) == {
+            "a.jpg": ["town", "castle"],
+            "b.jpg": ["town", "Porto"],
+            "c.jpg": ["town"],
+        }
+
+    def test_merge_and_delete_keep_the_other_tags(self, db):
+        assert db.merge_tags("castle", "ÓBIDOS") == 1
+        assert db.delete_tag("óbidos") == 3
+        assert self._tags(db) == {"a.jpg": [], "b.jpg": ["Porto"], "c.jpg": []}
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (["Porto", "castle"], ["Porto", "fortress"]),
+            (["castle", "Fortress"], ["Fortress"]),
+            (["Fortress", "castle", "Castle"], ["Fortress"]),
+            (["Castle", "Sea", "castle", "sea"], ["fortress", "Sea", "sea"]),
+        ],
+    )
+    def test_rename_leaves_the_other_tags_as_they_are(self, tmp_path, before, after):
+        with ProgressDB(db_path=tmp_path / "other.db") as db:
+            img = _make_image(tmp_path, "x.jpg")
+            db.mark_done(img, ImageResult(file_path=str(img), file_name="x.jpg", tags=before))
+            assert db.rename_tag("castle", "fortress") == 1
+            assert self._tags(db) == {"x.jpg": after}
+
+    @pytest.mark.parametrize("new", ["castle", "CASTLE"])
+    def test_rename_to_another_spelling_keeps_the_tag(self, tmp_path, new):
+        """The commands refuse this, but a caller of the method must not lose the tag."""
+        with ProgressDB(db_path=tmp_path / "other.db") as db:
+            img = _make_image(tmp_path, "x.jpg")
+            tags = ["Sea", "Castle", "castle"]
+            db.mark_done(img, ImageResult(file_path=str(img), file_name="x.jpg", tags=tags))
+            assert db.rename_tag("Castle", new) == 1
+            assert self._tags(db) == {"x.jpg": ["Sea", "castle"]}
+
+
 class TestDeleteTag:
     def _populate(self, db: ProgressDB, tmp_path) -> None:
         data = [

@@ -9,10 +9,12 @@ out to ``osascript`` and runs identically on Linux CI runners.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import pytest
 
+from pyimgtag.applescript_writer import _parse_membership_output
 from pyimgtag.cleanup_drift import (
     CAT_DISK_MISSING,
     CAT_PHOTOS_MISSING,
@@ -385,3 +387,374 @@ class TestTerminalPolish:
         return argparse.Namespace(
             db=str(db_path), dry_run=True, prune=False, prune_photos_missing=False
         )
+
+
+def _photo_id(number: int) -> str:
+    return f"{number:08d}-AAAA-4BBB-8CCC-DDDDDDDDDDDD"
+
+
+class _Library:
+    """A Photos library package with two originals on the disk and some that are not."""
+
+    def __init__(self, root: Path, name: str = "Photos Library") -> None:
+        self.package = root / f"{name}.photoslibrary"
+        self.folder = self.package / "originals" / "A"
+        self.folder.mkdir(parents=True)
+
+    def original(self, number: int, *, on_disk: bool = False) -> str:
+        path = self.folder / f"{_photo_id(number)}.heic"
+        if on_disk:
+            path.write_bytes(b"x")
+        return str(path)
+
+
+def _answer(*numbers: int) -> tuple[set[str], str | None]:
+    """What the probe returns for an open library with these photos."""
+    lines = "".join(f"{_photo_id(n)}/L0/001\tIMG_{n}.HEIC\n" for n in numbers)
+    return _parse_membership_output(lines), None
+
+
+def _store(db_path: Path, paths: list[str]) -> None:
+    with ProgressDB(db_path=db_path) as db:
+        for path in paths:
+            db.mark_done(
+                Path(path),
+                ImageResult(file_path=path, file_name=Path(path).name, processing_status="ok"),
+            )
+
+
+def _after_prune(
+    db_path: Path, answer: tuple[set[str], str | None]
+) -> tuple[DriftReport, set[str]]:
+    """Scan and prune as ``cleanup-drift --prune`` does; the report and what is left."""
+    with ProgressDB(db_path=db_path) as db:
+        report = scan_drift(db, fetch_membership=lambda: answer)
+        prune_drift(db, report.disk_missing_paths, still=CAT_DISK_MISSING, photos=report.photos)
+        return report, set(db.iter_image_paths())
+
+
+class TestPhotosThatAreOnlyInICloud:
+    """A file that macOS took off the disk is not a file that is gone."""
+
+    def test_an_original_that_photos_knows_is_kept(self, tmp_path: Path) -> None:
+        library = _Library(tmp_path)
+        here, cloud, gone = (
+            library.original(1, on_disk=True),
+            library.original(2),
+            library.original(3),
+        )
+        _store(tmp_path / "t.db", [here, cloud, gone])
+        report, left = _after_prune(tmp_path / "t.db", _answer(1, 2))
+        assert left == {here, cloud}
+        assert (report.in_icloud, report.disk_missing, report.present) == (1, 1, 1)
+
+    @pytest.mark.parametrize("error", ["timeout", "applescript_failed", "platform_unsupported"])
+    def test_without_an_answer_of_photos_nothing_of_a_library_is_gone(
+        self, tmp_path: Path, error: str
+    ) -> None:
+        library = _Library(tmp_path)
+        here, lost = library.original(1, on_disk=True), library.original(2)
+        _store(tmp_path / "t.db", [here, lost])
+        report, left = _after_prune(tmp_path / "t.db", (set(), error))
+        assert left == {here, lost}
+        assert report.disk_missing == 0
+        assert report.unreachable_paths == report.not_confirmed_paths == [lost]
+
+    def test_the_answer_says_nothing_about_a_second_library(self, tmp_path: Path) -> None:
+        opened, other = _Library(tmp_path), _Library(tmp_path, "Old")
+        known, elsewhere, lost = (
+            opened.original(1, on_disk=True),
+            other.original(5, on_disk=True),
+            other.original(6),
+        )
+        _store(tmp_path / "t.db", [known, elsewhere, lost])
+        report, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {known, elsewhere, lost}
+        assert report.not_confirmed_paths == [lost]
+
+    def test_a_copy_of_the_open_library_makes_the_answer_unclear(self, tmp_path: Path) -> None:
+        """Both have the same ids, so nobody can say which one Photos has open."""
+        opened, copy = _Library(tmp_path), _Library(tmp_path, "Copy")
+        paths = [opened.original(1, on_disk=True), copy.original(1, on_disk=True)]
+        lost = [opened.original(2), copy.original(2)]
+        _store(tmp_path / "t.db", paths + lost)
+        report, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {*paths, *lost}
+        assert set(report.not_confirmed_paths) == set(lost)
+
+    def test_a_library_that_moved_does_not_make_the_answer_unclear(self, tmp_path: Path) -> None:
+        opened = _Library(tmp_path)
+        here, gone = opened.original(1, on_disk=True), opened.original(2)
+        moved = tmp_path / "Moved.photoslibrary" / "originals" / "A" / f"{_photo_id(1)}.heic"
+        _store(tmp_path / "t.db", [here, gone, str(moved)])
+        report, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, str(moved)}
+        # The package is away, as on a drive that is not connected: --prune-unreachable
+        # can still delete the rows of the old place, although Photos knows the photo.
+        assert report.unreachable_paths == [str(moved)]
+        assert report.not_confirmed_paths == []
+
+    def test_one_unknown_photo_on_the_disk_makes_the_answer_incomplete(
+        self, tmp_path: Path
+    ) -> None:
+        """An older copy is open, or AppleScript left photos out: the answer proves nothing."""
+        library = _Library(tmp_path)
+        here = [library.original(n, on_disk=True) for n in range(1, 6)]
+        lost = [library.original(n) for n in range(6, 9)]
+        _store(tmp_path / "t.db", here + lost)
+        report, left = _after_prune(tmp_path / "t.db", _answer(1, 2, 3, 4))
+        assert left == {*here, *lost}
+        assert report.not_confirmed_paths == lost
+        assert report.photos is not None
+        assert report.photos.incomplete == {str(library.package)}
+
+        # 30 days later it has left Recently Deleted, and the disk.
+        Path(here[4]).unlink()
+        _, left = _after_prune(tmp_path / "t.db", _answer(1, 2, 3, 4))
+        assert left == set(here[:4])
+
+    def test_an_original_that_cannot_be_checked_makes_the_answer_incomplete(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = _Library(tmp_path)
+        here, locked, lost = (
+            library.original(1, on_disk=True),
+            library.original(2),
+            library.original(3),
+        )
+        _store(tmp_path / "t.db", [here, locked, lost])
+        real = os.stat
+
+        def stat(path, *args, **kwargs):
+            if str(path) == locked:
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr("pyimgtag.cleanup_drift.os.stat", stat)
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, locked, lost}
+
+    def test_two_spellings_of_one_library_are_one_library(self, tmp_path: Path) -> None:
+        """As on a disk that takes capitals and small letters as the same."""
+        library = _Library(tmp_path)
+        here, gone = library.original(1, on_disk=True), library.original(2)
+        also = tmp_path / "PHOTOS LIBRARY.PHOTOSLIBRARY"
+        if not also.exists():
+            pytest.skip("this disk tells capitals and small letters apart")
+        spelled = [str(also / Path(path).relative_to(library.package)) for path in (here, gone)]
+        _store(tmp_path / "t.db", [here, gone, *spelled])
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, spelled[0]}
+
+    def test_an_unknown_photo_under_another_path_of_the_library_counts(
+        self, tmp_path: Path
+    ) -> None:
+        library = _Library(tmp_path)
+        link = tmp_path / "Link.photoslibrary"
+        try:
+            link.symlink_to(library.package, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"this system cannot create symbolic links here: {exc}")
+        here, unknown, lost = (
+            library.original(1, on_disk=True),
+            library.original(2, on_disk=True),
+            library.original(3),
+        )
+        through_link = str(link / Path(unknown).relative_to(library.package))
+        _store(tmp_path / "t.db", [here, through_link, lost])
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, through_link, lost}
+
+    def test_two_paths_of_one_library_are_one_library(self, tmp_path: Path) -> None:
+        library = _Library(tmp_path)
+        link = tmp_path / "Link.photoslibrary"
+        try:
+            link.symlink_to(library.package, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"this system cannot create symbolic links here: {exc}")
+        here, gone = library.original(1, on_disk=True), library.original(2)
+        also = [str(link / Path(path).relative_to(library.package)) for path in (here, gone)]
+        _store(tmp_path / "t.db", [here, gone, *also])
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, also[0]}
+
+    def test_a_file_without_an_id_as_name_cannot_be_confirmed(self, tmp_path: Path) -> None:
+        """Older libraries keep originals under their own names, which are not unique."""
+        library = _Library(tmp_path)
+        here = library.original(1, on_disk=True)
+        masters = library.package / "Masters" / "2015"
+        masters.mkdir(parents=True)
+        (masters / "IMG_8.JPG").write_bytes(b"x")
+        lost = str(masters / "IMG_9.JPG")
+        _store(tmp_path / "t.db", [here, lost])
+        report, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, lost}
+        assert report.not_confirmed_paths == [lost]
+
+    def test_an_emptied_folder_of_the_open_library(self, tmp_path: Path) -> None:
+        """Every original of the folder is in iCloud: known ones are not unreachable."""
+        library = _Library(tmp_path)
+        elsewhere = library.package / "originals" / "B" / f"{_photo_id(1)}.heic"
+        elsewhere.parent.mkdir()
+        elsewhere.write_bytes(b"x")
+        cloud, unknown = library.original(2), library.original(3)
+        _store(tmp_path / "t.db", [str(elsewhere), cloud, unknown])
+        report, left = _after_prune(tmp_path / "t.db", _answer(1, 2))
+        assert left == {str(elsewhere), cloud, unknown}
+        assert report.in_icloud == 1
+        # As before: an empty folder proves nothing.
+        assert report.unreachable_paths == [unknown]
+
+    @pytest.mark.parametrize("neighbour", [True, False])
+    def test_a_file_with_an_icloud_placeholder_is_kept(
+        self, tmp_path: Path, neighbour: bool
+    ) -> None:
+        folder = tmp_path / "photos"
+        folder.mkdir()
+        if neighbour:
+            (folder / "other.jpg").write_bytes(b"x")
+        (folder / ".cloud.jpg.icloud").write_bytes(b"x")
+        cloud = str(folder / "cloud.jpg")
+        _store(tmp_path / "t.db", [cloud])
+        report, left = _after_prune(tmp_path / "t.db", (set(), "platform_unsupported"))
+        assert left == {cloud}
+        assert (report.in_icloud, report.unreachable) == (1, 0)
+
+    def test_the_last_look_before_the_delete_sees_a_new_placeholder(self, tmp_path: Path) -> None:
+        folder = tmp_path / "photos"
+        folder.mkdir()
+        (folder / "other.jpg").write_bytes(b"x")
+        cloud = str(folder / "cloud.jpg")
+        _store(tmp_path / "t.db", [cloud])
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            report = scan_drift(db, fetch_membership=lambda: (set(), "platform_unsupported"))
+            assert report.disk_missing_paths == [cloud]
+            (folder / ".cloud.jpg.icloud").write_bytes(b"x")
+            kept: list[str] = []
+            deleted = prune_drift(db, report.disk_missing_paths, still=CAT_DISK_MISSING, kept=kept)
+            assert (deleted, kept) == (0, [cloud])
+
+    def test_a_prune_without_the_answer_of_photos_keeps_a_library(self, tmp_path: Path) -> None:
+        library = _Library(tmp_path)
+        here, gone = library.original(1, on_disk=True), library.original(2)
+        _store(tmp_path / "t.db", [here, gone])
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            kept: list[str] = []
+            assert prune_drift(db, [gone], still=CAT_DISK_MISSING, kept=kept) == 0
+            assert kept == [gone]
+
+
+class TestICloudInTheCommand:
+    def _run(
+        self, db_path: Path, monkeypatch: pytest.MonkeyPatch, answer: object, *flags: str
+    ) -> int:
+        from pyimgtag.main import main
+
+        monkeypatch.setattr("pyimgtag.cleanup_drift.fetch_photos_membership", lambda: answer)
+        return main(["cleanup-drift", "--db", str(db_path), *flags])
+
+    def test_what_is_kept_is_counted_and_explained(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened, other = _Library(tmp_path), _Library(tmp_path, "Old")
+        paths = [
+            opened.original(1, on_disk=True),
+            opened.original(2),
+            opened.original(3),
+            other.original(5, on_disk=True),
+            other.original(6),
+        ]
+        _store(tmp_path / "t.db", paths)
+        answer = _answer(1, 2)
+
+        assert self._run(tmp_path / "t.db", monkeypatch, answer) == 0
+        shown = capsys.readouterr()
+        assert "1 would delete" in shown.out
+        assert paths[2] in shown.out and paths[1] not in shown.out
+        assert "1 row(s) kept: the file is not on this Mac" in shown.err
+        assert "1 row(s) kept: the file is missing from a Photos library" in shown.err
+        assert f"  {other.package}\n" in shown.err
+        assert "cannot be read" not in shown.err
+
+        assert self._run(tmp_path / "t.db", monkeypatch, answer, "--prune") == 0
+        assert "1 deleted" in capsys.readouterr().out
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            assert set(db.iter_image_paths()) == {*paths} - {paths[2]}
+
+    def test_an_incomplete_answer_is_explained(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = _Library(tmp_path)
+        paths = [library.original(1, on_disk=True), library.original(2, on_disk=True)]
+        _store(tmp_path / "t.db", [*paths, library.original(3)])
+        assert self._run(tmp_path / "t.db", monkeypatch, _answer(1), "--prune") == 0
+        shown = capsys.readouterr()
+        assert "0 deleted" in shown.out
+        assert "note: 1 row(s) kept: the file is missing from a Photos library" in shown.err
+        assert "every photo of that library that is in the database and on the disk" in shown.err
+        assert "If this stays, Photos may never list some photos" in shown.err
+        assert (
+            "Recently Deleted stay on the disk for up to 30 days, so try again later" in shown.err
+        )
+        assert f"  {library.package}\n" in shown.err
+        assert "Open that library in Photos" not in shown.err
+
+    def test_prune_unreachable_never_deletes_what_photos_has(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened, other = _Library(tmp_path), _Library(tmp_path, "Old")
+        here, cloud, lost = (
+            opened.original(1, on_disk=True),
+            opened.original(2),
+            other.original(6),
+        )
+        _store(tmp_path / "t.db", [here, cloud, lost])
+        (other.folder / "something").write_bytes(b"x")
+        assert self._run(tmp_path / "t.db", monkeypatch, _answer(1, 2), "--prune-unreachable") == 0
+        assert "1 deleted" in capsys.readouterr().out
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            assert set(db.iter_image_paths()) == {here, cloud}
+
+    @pytest.mark.parametrize(
+        "window", ["file back", "library away", "subfolder away", "subfolder empty", "folder back"]
+    )
+    def test_prune_unreachable_looks_again_before_the_delete(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        window: str,
+    ) -> None:
+        """A long scan, and then the person connects or disconnects a drive."""
+        library = _Library(tmp_path)
+        here, cloud = library.original(1, on_disk=True), library.original(2)
+        # The rest of the library stays when only one of its folders goes away.
+        (library.package / "database").mkdir()
+        away = tmp_path / "drive" / "x.jpg"
+        _store(tmp_path / "t.db", [here, cloud, str(away)])
+
+        def scan_then_change(db, **_options):
+            report = scan_drift(db, fetch_membership=lambda: (set(), "timeout"))
+            assert report.unreachable_paths == [cloud, str(away)]
+            if window == "file back":
+                Path(cloud).write_bytes(b"x")
+            elif window == "library away":
+                library.package.rename(tmp_path / "gone")
+            elif window == "subfolder away":
+                Path(cloud).parent.rename(tmp_path / "gone")
+            elif window == "subfolder empty":
+                Path(here).unlink()
+            else:
+                away.parent.mkdir()
+                away.write_bytes(b"x")
+            return report
+
+        monkeypatch.setattr("pyimgtag.commands.cleanup_drift.scan_drift", scan_then_change)
+        assert self._run(tmp_path / "t.db", monkeypatch, None, "--prune-unreachable") == 0
+
+        shown = capsys.readouterr()
+        kept = str(away) if window == "folder back" else cloud
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            assert set(db.iter_image_paths()) == {here, kept}
+        assert "1 deleted" in shown.out
+        assert "note: 1 row(s) kept: something changed after the scan" in shown.err
