@@ -429,3 +429,25 @@ def test_an_emptied_page_is_left_in_a_few_requests(page: Page, tmp_path: Path, b
         # However far the page was from the first: Next asks for the page and the row
         # before it, then for the page it was on, then for the first one.
         assert len(requests) <= 4, requests
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("button", ["Previous", "Next"])
+def test_the_keyboard_keeps_its_place_when_the_pager_goes_away(
+    page: Page, tmp_path: Path, button: str
+) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=5")
+        _button(page, "Next").click()
+        _expect_page(page, 6, 10)
+        # Everything now fits on one page.
+        page.locator("#f_limit").fill("100")
+        _button(page, button).focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#count")).to_have_text("15 results")
+        expect(page.get_by_role("navigation", name="Result pages")).to_be_hidden()
+        expect(page.locator("#count")).to_be_focused()
+        # The next Tab goes on into the results, not back to the top of the page.
+        page.keyboard.press("Tab")
+        expect(_files(page).first).to_be_focused()

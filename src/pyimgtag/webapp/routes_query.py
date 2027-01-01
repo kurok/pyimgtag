@@ -141,7 +141,7 @@ __NAV__
   </div>
 </div>
 <div id="hover-thumb"></div>
-<div id="count" role="status"></div>
+<div id="count" role="status" tabindex="-1"></div>
 <nav id="pager" class="pager" aria-label="Result pages" hidden>
   <button type="button" id="prevPage" class="btn btn-secondary btn-sm"
           onclick="search(Math.max(0, shown.offset - shown.size))">Previous</button>
@@ -171,9 +171,11 @@ function showPager(hasPrevious, hasNext) {
   document.getElementById('pager').hidden = !(hasPrevious || hasNext);
   prev.disabled = !hasPrevious;
   next.disabled = !hasNext;
-  // A button that goes off would lose the keyboard's place.
-  if (focused === next && !hasNext && hasPrevious) prev.focus();
-  else if (focused === prev && !hasPrevious && hasNext) next.focus();
+  // A button that goes off or away would lose the keyboard's place.
+  if (focused !== prev && focused !== next) return;
+  if (!hasPrevious && !hasNext) document.getElementById('count').focus();
+  else if (focused === next && !hasNext) prev.focus();
+  else if (focused === prev && !hasPrevious) next.focus();
 }
 
 // Zero matches and nothing to match are different answers.
