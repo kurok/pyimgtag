@@ -169,10 +169,15 @@ def test_a_second_watch_is_refused_and_a_killed_one_is_replaced(
         watch.until("tagged 2")
         refused = run_cli(*again, home=album.home)
         assert refused.returncode == 1
-        assert f"another pyimgtag watch (pid {watch.process.pid})" in refused.stderr
+        # Not the pid of Popen: in a virtual environment on Windows that is a
+        # launcher, and the watch is its child.
+        holder = lock_file(album).read_text(encoding="utf-8")
+        assert holder.isdecimal()
+        assert f"another pyimgtag watch (pid {holder})" in refused.stderr
         watch.cycles(2)  # the first one goes on
         watch.process.kill()
-        watch.process.wait(60)
+        # Ends when nobody has the pipes open any more, so also not the child.
+        watch.process.communicate(timeout=60)
     assert lock_file(album).exists()
 
     replaced = run_cli(*again, home=album.home)
