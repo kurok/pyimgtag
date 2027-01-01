@@ -11,7 +11,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG  # noqa: E402
+from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH  # noqa: E402
 from pyimgtag.models import ImageResult  # noqa: E402
 from pyimgtag.progress_db import ProgressDB  # noqa: E402
 from pyimgtag.webapp.routes_dedup import build_dedup_router, render_dedup_html  # noqa: E402
@@ -275,6 +275,59 @@ def test_api_undo_restores_the_moved_copies(tmp_path):
     group = db.get_dedup_group(group_id)
     assert group["resolved_at"] is None
     assert all(m["action"] is None for m in group["members"])
+    db.close()
+
+
+def test_api_undo_names_a_spare_copy_and_keeps_the_record_of_a_different_one(tmp_path):
+    db, small, _ = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    client = _client(db)
+    client.post(
+        "/dedup/api/apply",
+        json={"group_ids": [group_id], "move_to": str(tmp_path / "quarantine")},
+    )
+    moved = next(m for m in db.get_dedup_group(group_id)["members"] if m["file_path"] == small)
+    copy = Path(moved["moved_to"])
+
+    Path(small).write_bytes(b"a newer photo of the same name")
+    body = client.post("/dedup/api/undo", json={"group_id": group_id}).json()
+    assert body["leftover"] == []
+    assert f"the copy stays at {copy}" in body["errors"][0]
+    assert db.get_dedup_group(group_id)["resolved_at"] is not None
+
+    Path(small).write_bytes(copy.read_bytes())  # the original itself is back
+    body = client.post("/dedup/api/undo", json={"group_id": group_id}).json()
+    assert body["leftover"] == [str(copy)]
+    assert body["errors"] == []
+    assert copy.exists()
+    assert db.get_dedup_group(group_id)["resolved_at"] is None
+    db.close()
+
+
+def test_api_undo_names_the_copies_that_are_in_the_trash(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    db.record_dedup_action(group_id, small, ACTION_TRASH)
+    Path(small).unlink()  # what the trash does, without the real one
+    db.mark_dedup_resolved(group_id, big)
+
+    body = _client(db).post("/dedup/api/undo", json={"group_id": group_id}).json()
+
+    assert body["trashed"] == ["small.jpg"]
+    assert body["restored"] == 0
+    db.close()
+
+
+def test_api_undo_does_not_count_a_trash_that_never_happened(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    db.record_dedup_action(group_id, small, ACTION_TRASH)  # recorded, then stopped
+    db.mark_dedup_resolved(group_id, big)
+
+    body = _client(db).post("/dedup/api/undo", json={"group_id": group_id}).json()
+
+    assert body["trashed"] == []
+    assert Path(small).exists()
     db.close()
 
 

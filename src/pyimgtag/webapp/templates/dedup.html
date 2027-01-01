@@ -78,6 +78,9 @@
 <script>
 const DEFAULT_QUARANTINE = {{ default_quarantine | tojson }};
 let GROUPS = [];
+// What the user chose, kept across re-renders so a failed apply loses nothing.
+const PICKS = {};
+let lastDir = DEFAULT_QUARANTINE;
 
 function fmtBytes(n) {
   n = n || 0;
@@ -98,6 +101,9 @@ function esc(s) {
 }
 
 function keptPath(group) {
+  // The choice itself first: a plan that failed to load has no radio to read.
+  const pick = PICKS[group.id];
+  if (group.members.some(m => m.file_path === pick)) return pick;
   const chosen = document.querySelector('input[name="keep-' + group.id + '"]:checked');
   return chosen ? chosen.value : group.best_path;
 }
@@ -114,7 +120,8 @@ function copyCard(group, m) {
   }
   if (m.photos_library) badges.push('<span class="badge badge-photos">Photos original</span>');
   if (m.action) badges.push('<span class="badge badge-photos">' + esc(m.action) + '</span>');
-  const checked = m.is_best ? ' checked' : '';
+  const pick = isActed(group) ? undefined : PICKS[group.id];
+  const checked = (pick ? m.file_path === pick : m.is_best) ? ' checked' : '';
   const disabled = isActed(group) ? ' disabled' : '';
   return '<div class="copy' + (m.is_best ? ' best' : '') + '">' +
     '<img loading="lazy" alt="' + esc(baseName(m.file_path)) + '" ' +
@@ -168,10 +175,11 @@ function render(doc) {
 }
 
 function askQuarantine(title, sub, onDir) {
-  const field = '<input class="inp" id="modal-dir" value="' + esc(DEFAULT_QUARANTINE) + '">';
+  const field = '<input class="inp" id="modal-dir" value="' + esc(lastDir) + '">';
   openModal(title, sub, field, 'Move copies', 'btn-primary', () => {
     const dir = (document.getElementById('modal-dir').value || '').trim();
     if (!dir) return;
+    lastDir = dir;
     closeModal();
     onDir(dir);
   });
@@ -180,11 +188,16 @@ function askQuarantine(title, sub, onDir) {
 let _busy = false;
 
 async function postJSON(url, body) {
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+  } catch (_) {
+    return {error: 'Cannot reach the pyimgtag server. Is it still running?'};
+  }
   let data = {};
   try { data = await r.json(); } catch (_) {}
   if (!r.ok && !data.error && !(data.errors && data.errors.length)) {
@@ -254,14 +267,36 @@ function applyAll() {
     dir => applyIds(ids, dir));
 }
 
+// One banner for everything an undo could not do: none of it may hide the rest.
+function showUndo(id, res) {
+  const problems = (res.errors || []).slice();
+  if (res.error) problems.push(ERROR_MESSAGES[res.error] || res.error);
+  const left = res.leftover || [];
+  if (left.length) {
+    problems.push('a file is already in the original place and was left as it is; ' +
+                  'the quarantined copy is still at ' + left.join(' · '));
+  }
+  const trashed = res.trashed || [];
+  if (trashed.length) {
+    problems.push(trashed.join(', ') + (trashed.length === 1 ? ' was' : ' were') +
+                  ' sent to the Trash and must be restored from there by hand');
+  }
+  const restored = res.restored || 0;
+  if (problems.length) {
+    const back = restored ? ['restored ' + restored + (restored === 1 ? ' copy' : ' copies')] : [];
+    setBanner('err', 'Group ' + id + ': ' + back.concat(problems).join(' · '));
+  } else if (restored) {
+    setBanner('ok', 'Restored Group ' + id + ' from quarantine.');
+  } else {
+    setBanner('ok', 'Group ' + id + ': undone; no file had to be moved back.');
+  }
+}
+
 async function undoGroup(id) {
   if (_busy) return;
   _busy = true;
   try {
-    const res = await postJSON('{{ api_base }}/api/undo', {group_id: id});
-    if (!showErrors(res)) {
-      setBanner('ok', 'Restored Group ' + id + ' from quarantine.');
-    }
+    showUndo(id, await postJSON('{{ api_base }}/api/undo', {group_id: id}));
     await load();
   } finally {
     _busy = false;
@@ -271,10 +306,23 @@ async function undoGroup(id) {
 async function load() {
   const prefer = document.getElementById('preferSel').value;
   const incl = document.getElementById('inclResolved').checked ? 1 : 0;
-  const r = await fetch('{{ api_base }}/api/groups?include_resolved=' + incl + '&prefer=' + encodeURIComponent(prefer));
-  if (!r.ok) return;
-  render(await r.json());
+  let doc;
+  try {
+    doc = await apiFetch('{{ api_base }}/api/groups?include_resolved=' + incl +
+                         '&prefer=' + encodeURIComponent(prefer));
+  } catch (err) {
+    // The plan is no longer on the screen, so nothing of it may be applied.
+    GROUPS = [];
+    document.getElementById('applyAllBtn').style.display = 'none';
+    showLoadError(document.getElementById('content'), err.message, retryFor(err, load));
+    return;
+  }
+  render(doc);
 }
+document.getElementById('content').addEventListener('change', (e) => {
+  const name = e.target.name || '';
+  if (name.startsWith('keep-')) PICKS[name.slice(5)] = e.target.value;
+});
 load();
 </script>
 </body>

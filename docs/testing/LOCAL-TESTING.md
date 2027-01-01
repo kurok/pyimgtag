@@ -202,6 +202,26 @@ python scripts/workflows/immich_live.py
 PYIMGTAG_SEARCH_MODEL_DIR=/path/to/copy python -m pytest tests/local/test_mcp_search_models.py --override-ini='addopts='
 ```
 
+## Browser workflows
+
+`tests/e2e/workflows/` drives the web pages in headless Chromium. Each test seeds its own small library with real image files, starts its own dashboard on a free port and refuses every request that would leave the computer. The tests need no running server and can run in parallel. The other files in `tests/e2e/` need one and share it: see `scripts/test-smoke-local.sh`.
+
+On a Mac, the `/edit` page asks the real Apple Photos library about the photos in the database, and the smoke tests open it. `scripts/test-smoke-local.sh` therefore starts the dashboard without `osascript` on its `PATH`. Do the same if you start a server for these tests yourself, or point them at a server only on a computer without a Photos library of your own.
+
+```zsh
+pip install -e '.[review,e2e]'
+python -m playwright install chromium
+python -m pytest tests/e2e/workflows --override-ini='addopts=' -n 4
+```
+
+| Variable | Effect |
+|---|---|
+| `PYIMGTAG_E2E_SEARCH_MODEL_DIR` | A directory with the CLIP search files. Without it, and without the `[search]` extra, the test with the real model is skipped |
+| `PYIMGTAG_E2E_ARTIFACTS` | Where to save screenshots and traces. The default is `tests/e2e/artifacts/` |
+| `PYIMGTAG_E2E_KEEP=1` | Keep the screenshot and trace of passing tests too |
+
+The child processes get a `PATH` without `osascript` and a home directory of their own, so a run on a Mac does not reach the Photos library.
+
 ## How to create or replace the macOS VM
 
 Create a clean base and a dedicated working guest in the private test directory. Use a local Apple silicon Mac with Tart, Docker Desktop, Git and Python 3. The scripts look for Homebrew Tart at `/opt/homebrew/bin/tart` and the Docker CLI at `$HOME/.docker/bin/docker` before trying PATH. The local setup used Tart 2.41.1.

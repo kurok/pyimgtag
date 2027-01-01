@@ -1,10 +1,14 @@
-"""Give every test process its own home directory.
+"""Give every test process its own home directory, and no web browser.
 
 pyimgtag keeps its database, thumbnails and models in ``~/.cache/pyimgtag``, and
 it computes some of these paths when it is imported. ``tests/conftest.py``
 therefore calls :func:`isolate_home` before any test module is loaded, in the
 main process and again in every xdist worker. Child processes inherit the
 variables.
+
+Several commands open the default browser unless told not to. ``BROWSER`` makes
+``webbrowser.open`` start a Python that does nothing instead, in the tests and
+in every program they start. Playwright does not read it.
 """
 
 from __future__ import annotations
@@ -35,6 +39,17 @@ def isolate_home() -> None:
     os.environ["PYIMGTAG_NO_UPDATE_CHECK"] = "1"
     # A database named in the developer's shell is as off limits as the default one.
     os.environ.pop("PYIMGTAG_DB", None)
+    os.environ["BROWSER"] = _no_browser()
+
+
+def _no_browser() -> str:
+    """A ``BROWSER`` value that works on every platform and shows nothing.
+
+    The command has to succeed, or ``webbrowser`` goes on to the next one. It is
+    split like a POSIX shell line, hence the forward slashes, and must hold
+    neither ``;`` nor ``:`` besides a drive letter, which separate choices.
+    """
+    return f'"{Path(sys.executable).as_posix()}" -I -S -c pass %s'
 
 
 def _playwright_browsers() -> Path:

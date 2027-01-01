@@ -127,7 +127,7 @@ function renderChart(rows, onPick, selected, labelFor) {
     if (row.period === selected) bar.classList.add('sel');
     const label = labelFor(row, i);
     if (label) bar.appendChild(el('span', 'yr', label));
-    bar.addEventListener('click', () => onPick(row.period));
+    makeActivatable(bar, barTitle(row), () => onPick(row.period));
     chart.appendChild(bar);
   }
   return chart;

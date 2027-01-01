@@ -55,7 +55,8 @@
   (<code>PYIMGTAG_MAP_TILES_ATTRIBUTION</code> sets the credit line). Leaflet itself is
   vendored into the package, so the UI works with no internet beyond the tiles.
 </p>
-<div class="lightbox" id="lightbox">
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer"
+     tabindex="-1">
   <img id="lightbox-img" alt="">
   <div class="cap" id="lightbox-cap"></div>
 </div>
@@ -86,6 +87,10 @@ function wrapLon(v) {
   return ((v + 180) % 360 + 360) % 360 - 180;
 }
 
+// Where Leaflet's square world ends. Markers beyond it are drawn on the edge,
+// and getBounds() never reaches the poles themselves.
+const EDGE_LAT = 85.0511;
+
 // Leaflet reports the visible rectangle; the API wants "lat1,lon1,lat2,lon2".
 // getBounds() runs past ±180 once the viewport is wider than one copy of the
 // world, so: a viewport at least a full turn wide becomes the whole planet,
@@ -96,8 +101,8 @@ function currentBbox() {
   const b = map.getBounds();
   const sw = b.getSouthWest();
   const ne = b.getNorthEast();
-  const lat1 = Math.max(-90, Math.min(90, sw.lat));
-  const lat2 = Math.max(-90, Math.min(90, ne.lat));
+  const lat1 = sw.lat <= -EDGE_LAT ? -90 : Math.min(90, sw.lat);
+  const lat2 = ne.lat >= EDGE_LAT ? 90 : Math.max(-90, ne.lat);
   let lon1 = sw.lng;
   let lon2 = ne.lng;
   if (lon2 - lon1 >= 360) {
@@ -171,6 +176,13 @@ async function loadClusters() {
     });
     const marker = L.marker([c.lat, c.lon], {icon: icon, title: c.count + ' photos'});
     marker.on('click', () => onClusterClick(c, zoom));
+    // Leaflet makes a marker focusable but does not click it from the keyboard.
+    marker.on('keypress', (e) => {
+      const key = e.originalEvent.key;
+      if (key !== 'Enter' && key !== ' ') return;
+      e.originalEvent.preventDefault();
+      onClusterClick(c, zoom);
+    });
     marker.addTo(map);
     markers.push(marker);
   }
@@ -230,7 +242,7 @@ async function openPopover(cluster, zoom) {
     img.src = '/review/thumbnail?path=' + encodeURIComponent(row.file_path) + '&size=200';
     img.alt = row.file_name || '';
     img.title = row.file_name || '';
-    img.addEventListener('click', () => openLightbox(row));
+    makeActivatable(img, 'Open ' + (row.file_name || 'photo'), () => openLightbox(row, img));
     grid.appendChild(img);
   }
   wrap.appendChild(grid);
@@ -242,24 +254,38 @@ async function openPopover(cluster, zoom) {
   popup.setContent(wrap);
 }
 
-function openLightbox(row) {
+// Focus moves to the viewer when it opens and back to the thumbnail after.
+let opener = null;
+
+function openLightbox(row, from) {
+  opener = from;
   const box = document.getElementById('lightbox');
   document.getElementById('lightbox-img').src =
     '/review/original?path=' + encodeURIComponent(row.file_path);
   document.getElementById('lightbox-cap').textContent = row.file_path;
   box.classList.add('open');
+  box.focus();
 }
 
-document.getElementById('lightbox').addEventListener('click', () => {
-  document.getElementById('lightbox').classList.remove('open');
+function closeLightbox() {
+  const box = document.getElementById('lightbox');
+  if (!box.classList.contains('open')) return;
+  box.classList.remove('open');
   document.getElementById('lightbox-img').src = '';
-});
+  if (opener && opener.isConnected) opener.focus();
+}
+
+document.getElementById('lightbox').addEventListener('click', closeLightbox);
 document.addEventListener('keydown', (e) => {
+  const box = document.getElementById('lightbox');
+  if (!box.classList.contains('open')) return;
   if (e.key === 'Escape') {
-    document.getElementById('lightbox').classList.remove('open');
-    document.getElementById('lightbox-img').src = '';
+    e.stopPropagation();
+    closeLightbox();
   }
-});
+  // The viewer has no controls of its own: Tab stays on it.
+  if (e.key === 'Tab') e.preventDefault();
+}, true);
 
 document.getElementById('gridBtn').addEventListener('click', () => {
   window.location.href = '/query?bbox=' + encodeURIComponent(currentBbox());

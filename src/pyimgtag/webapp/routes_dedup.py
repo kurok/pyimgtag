@@ -171,10 +171,21 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
 
 
 def _undo_group(db: ProgressDB, group: dict) -> dict:
-    """Move a group's quarantined copies back and clear its records."""
+    """Move a group's quarantined copies back and clear its records.
+
+    ``leftover`` lists quarantine copies that stay where they are because the
+    original is already in its place. ``trashed`` names the copies that
+    are in the OS Trash, which only the user can restore.
+    """
     restored = 0
     errors: list[str] = []
     lost: list[str] = []
+    leftover: list[str] = []
+    trashed = [
+        Path(m["file_path"]).name
+        for m in group["members"]
+        if m.get("action") == ACTION_TRASH and not action_never_completed(m)
+    ]
     for member in group["members"]:
         if member.get("action") != ACTION_MOVE or not member.get("moved_to"):
             continue
@@ -182,11 +193,14 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
         target = Path(member["file_path"])
         if target.exists():
             # Never overwrite what is there: the original, or a newer photo.
-            if source.exists() and not is_leftover_of(source, target):
+            if source.exists() and is_leftover_of(source, target):
+                # Nothing is missing, but say where the spare copy stays.
+                leftover.append(str(source))
+            elif source.exists():
                 errors.append(
                     f"{target.name}: another file has this name now; the copy stays at {source}"
                 )
-            elif not source.exists() and not is_recorded_original(member):
+            elif not is_recorded_original(member):
                 errors.append(
                     f"{target.name}: another file has this name now, and the copy {source} is not "
                     "reachable. Connect its drive and undo again; if that copy is gone for good, "
@@ -220,7 +234,12 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
         restored += 1
     if not errors:
         db.undo_dedup_group(group["id"])
-    return {"restored": restored, "errors": errors + lost}
+    return {
+        "restored": restored,
+        "errors": errors + lost,
+        "leftover": leftover,
+        "trashed": trashed,
+    }
 
 
 def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:

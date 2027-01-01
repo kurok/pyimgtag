@@ -60,12 +60,13 @@ __NAV__
   <span class="page-meta">Occasions and trips, clustered from capture time and place</span>
 </div>
 <div id="summary"></div>
+<div id="rename-error"></div>
 <div id="cards"></div>
 
-<div id="detail" role="dialog" aria-modal="true"
-     onclick="if (event.target === this) this.classList.remove('open')">
+<div id="detail" role="dialog" aria-modal="true" aria-labelledby="detail-title"
+     onclick="if (event.target === this) closeDetail()">
   <button id="detail-close" type="button" aria-label="Close"
-          onclick="document.getElementById('detail').classList.remove('open')">&times;</button>
+          onclick="closeDetail()">&times;</button>
   <div id="detail-title"></div>
   <div id="detail-grid"></div>
 </div>
@@ -110,7 +111,7 @@ async function load() {
     cover.loading = 'lazy';
     cover.alt = '';
     if (ev.cover) cover.src = thumbFor(ev.cover, 400);
-    cover.onclick = () => openDetail(ev);
+    makeActivatable(cover, 'Open ' + ev.name, () => openDetail(ev, cover));
 
     const body = document.createElement('div');
     body.className = 'ev-body';
@@ -146,19 +147,69 @@ async function load() {
   }
 }
 
-async function rename(id, el) {
-  const value = el.textContent.trim();
-  if (!value || value === el.dataset.original) { el.textContent = el.dataset.original; return; }
-  const res = await fetch(API + '/api/events/' + id + '/name', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name: value}),
-  });
-  if (res.ok) { el.dataset.original = value; }
-  else { el.textContent = el.dataset.original; }
+// Each event has its own place for an error, so one failure does not hide another.
+function errorSlot(id) {
+  let slot = document.getElementById('rename-error-' + id);
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = 'rename-error-' + id;
+    document.getElementById('rename-error').appendChild(slot);
+  }
+  return slot;
 }
 
-async function openDetail(ev) {
+// Per event, the number of the latest rename sent and of the latest one saved,
+// so that a late answer cannot undo what a newer one did.
+const sent = {};
+const saved = {};
+
+async function rename(id, el, typed) {
+  const value = (typed === undefined ? el.textContent : typed).trim();
+  if (!value || value === el.dataset.original) { el.textContent = el.dataset.original; return; }
+  const errors = errorSlot(id);
+  // What the field shows now; anything typed during the request differs from it.
+  const shown = el.textContent;
+  const turn = sent[id] = (sent[id] || 0) + 1;
+  try {
+    await apiFetch(API + '/api/events/' + id + '/name', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: value}),
+    });
+  } catch (err) {
+    if (turn !== sent[id]) return;  // a newer rename has taken its place
+    // The former name stays; the typed one is kept for another try.
+    if (el.textContent === shown) el.textContent = el.dataset.original;
+    showLoadError(errors, 'Could not rename to "' + value + '": ' + err.message,
+                  retryFor(err, () => rename(id, el, value)));
+    return;
+  }
+  if (turn < (saved[id] || 0)) return;  // a newer name is already saved
+  saved[id] = turn;
+  const former = el.dataset.original;
+  el.dataset.original = value;
+  el.closest('.ev').querySelector('.ev-cover').setAttribute('aria-label', 'Open ' + value);
+  if (turn !== sent[id]) {
+    // Saved late. A newer request carries what was typed since, and keeps its error.
+    if (el.textContent === former) el.textContent = value;
+    return;
+  }
+  errors.replaceChildren();
+  if (el.textContent === shown) el.textContent = value;
+  // Typed meanwhile and already left: the field's own save saw the former name.
+  else if (document.activeElement !== el) rename(id, el);
+}
+
+// Focus moves into the dialog when it opens and back to the cover when it closes.
+let opener = null;
+
+function closeDetail() {
+  document.getElementById('detail').classList.remove('open');
+  if (opener && opener.isConnected) opener.focus();
+  opener = null;
+}
+
+async function openDetail(ev, cover) {
   const res = await fetch(API + '/api/events/' + ev.id);
   const detail = await res.json();
   document.getElementById('detail-title').textContent = detail.name;
@@ -171,11 +222,19 @@ async function openDetail(ev) {
     img.src = thumbFor(path, 300);
     grid.appendChild(img);
   }
+  opener = cover;
   document.getElementById('detail').classList.add('open');
+  document.getElementById('detail-close').focus();
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') document.getElementById('detail').classList.remove('open');
+  if (!document.getElementById('detail').classList.contains('open')) return;
+  if (e.key === 'Escape') closeDetail();
+  // Close is the only control in the dialog: Tab stays on it.
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    document.getElementById('detail-close').focus();
+  }
 });
 load();
 </script>
