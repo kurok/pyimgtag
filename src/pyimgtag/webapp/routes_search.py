@@ -99,12 +99,12 @@ __NAV__
 
 <div id="status"></div>
 <div id="grid"></div>
-<div id="lightbox" onclick="if (event.target === this) this.classList.remove('open')">
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer"
+     onclick="if (event.target === this) closeLightbox()">
   <img id="lightbox-img" alt="">
   <div id="lb-actions">
     <button id="lb-similar" class="btn btn-primary">More like this</button>
-    <button class="btn btn-secondary"
-            onclick="document.getElementById('lightbox').classList.remove('open')">Close</button>
+    <button class="btn btn-secondary" onclick="closeLightbox()">Close</button>
   </div>
 </div>
 
@@ -114,6 +114,26 @@ const grid = document.getElementById('grid');
 const statusEl = document.getElementById('status');
 
 function val(id) { return document.getElementById(id).value.trim(); }
+
+// Focus moves into the viewer when it opens and back to the result that
+// opened it when it closes.
+let opener = null;
+
+function closeLightbox() {
+  document.getElementById('lightbox').classList.remove('open');
+  if (opener && opener.isConnected) opener.focus();
+}
+
+window.addEventListener('keydown', e => {
+  const box = document.getElementById('lightbox');
+  if (!box.classList.contains('open')) return;
+  if (e.key === 'Escape') closeLightbox();
+  if (e.key !== 'Tab') return;
+  // Two buttons: Tab goes from one to the other and stays in the viewer.
+  e.preventDefault();
+  const [similar, close] = box.querySelectorAll('button');
+  (document.activeElement === similar ? close : similar).focus();
+});
 
 // Set when the page is showing "photos like this one" rather than a text
 // query; cleared as soon as the user types a description instead.
@@ -186,11 +206,13 @@ async function runSearch() {
       '<div class="card-meta"><div class="card-score">' + hit.score.toFixed(3) + '</div>' +
       '<div class="card-name"></div></div>';
     card.querySelector('.card-name').textContent = name;
-    card.onclick = () => {
+    makeActivatable(card, 'Open ' + name, () => {
+      opener = card;
       document.getElementById('lightbox-img').src = thumb.replace('size=400', 'size=1400');
       document.getElementById('lb-similar').onclick = () => searchSimilarTo(hit.file_path);
       document.getElementById('lightbox').classList.add('open');
-    };
+      document.getElementById('lb-similar').focus();
+    });
     grid.appendChild(card);
   }
   if (!hits.length) {

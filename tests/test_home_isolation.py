@@ -181,3 +181,44 @@ def test_the_temporary_home_is_a_full_path(tmp_path: Path) -> None:
     home, database = proc.stdout.splitlines()
     assert Path(home).is_relative_to((tmp_path / "real").resolve())
     assert database == "None"
+
+
+#: Run in a grandchild: open a page, but only once it is sure that nothing real
+#: would start.
+_OPEN_A_PAGE = """
+import sys, webbrowser
+from pathlib import Path
+
+chosen = webbrowser.get()
+if not (
+    type(chosen) is webbrowser.GenericBrowser
+    and Path(chosen.name) == Path(sys.executable)
+    and chosen.args[-3:] == ["-c", "pass", "%s"]
+):
+    sys.exit(f"a real browser would open: {type(chosen).__name__}")
+# The command on its own first: had it failed, open() would try a real browser.
+if not chosen.open("http://127.0.0.1:9/"):
+    sys.exit("the stand-in command does not run")
+print(webbrowser.open("http://127.0.0.1:9/"))
+"""
+
+
+def test_a_child_process_that_opens_a_page_starts_no_browser() -> None:
+    # Without the developer's own BROWSER: the isolation alone has to do it.
+    env = {key: value for key, value in os.environ.items() if key != "BROWSER"}
+    code = (
+        "import subprocess, sys; from tests.home_isolation import isolate_home; isolate_home();"
+        "sys.exit(subprocess.run([sys.executable, '-c', sys.argv[1]]).returncode)"
+    )
+    proc = subprocess.run(  # nosec B603 — fixed interpreter and code
+        [sys.executable, "-c", code, _OPEN_A_PAGE],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "True"

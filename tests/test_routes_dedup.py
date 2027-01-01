@@ -11,7 +11,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG  # noqa: E402
+from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH  # noqa: E402
 from pyimgtag.models import ImageResult  # noqa: E402
 from pyimgtag.progress_db import ProgressDB  # noqa: E402
 from pyimgtag.webapp.routes_dedup import build_dedup_router, render_dedup_html  # noqa: E402
@@ -261,6 +261,33 @@ def test_api_undo_restores_the_moved_copies(tmp_path):
     group = db.get_dedup_group(group_id)
     assert group["resolved_at"] is None
     assert all(m["action"] is None for m in group["members"])
+    db.close()
+
+
+def test_api_undo_names_the_copies_that_are_in_the_trash(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    db.record_dedup_action(group_id, small, ACTION_TRASH)
+    Path(small).unlink()  # what the trash does, without the real one
+    db.mark_dedup_resolved(group_id, big)
+
+    body = _client(db).post("/dedup/api/undo", json={"group_id": group_id}).json()
+
+    assert body["trashed"] == ["small.jpg"]
+    assert body["restored"] == 0
+    db.close()
+
+
+def test_api_undo_does_not_count_a_trash_that_never_happened(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    db.record_dedup_action(group_id, small, ACTION_TRASH)  # recorded, then stopped
+    db.mark_dedup_resolved(group_id, big)
+
+    body = _client(db).post("/dedup/api/undo", json={"group_id": group_id}).json()
+
+    assert body["trashed"] == []
+    assert Path(small).exists()
     db.close()
 
 

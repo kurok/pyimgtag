@@ -15,6 +15,9 @@ Each test uses the ``page`` fixture below (instead of pytest-playwright's
 default) so the same hooks are wired up consistently. Failures
 automatically write a screenshot + trace to
 ``tests/e2e/artifacts/<test-id>/`` so CI can upload them.
+
+``PYIMGTAG_E2E_ARTIFACTS=DIR`` writes them to *DIR* instead, and
+``PYIMGTAG_E2E_KEEP=1`` keeps them for passing tests too.
 """
 
 from __future__ import annotations
@@ -50,7 +53,13 @@ BASE_URL = os.environ.get("BASE_URL") or (
     f"http://{os.environ.get('HOST', '127.0.0.1')}:{os.environ.get('PORT', '8000')}"
 )
 
-ARTIFACT_DIR = Path(__file__).parent / "artifacts"
+ARTIFACT_DIR = Path(os.environ.get("PYIMGTAG_E2E_ARTIFACTS") or Path(__file__).parent / "artifacts")
+KEEP_ARTIFACTS = os.environ.get("PYIMGTAG_E2E_KEEP") == "1"
+
+
+def _wants_artifacts(request: pytest.FixtureRequest) -> bool:
+    report = getattr(request.node, "rep_call", None)
+    return KEEP_ARTIFACTS or bool(report and report.failed)
 
 
 def _wait_for_health(url: str, timeout: float = 30.0) -> None:
@@ -105,11 +114,8 @@ def context(browser: Browser, request: pytest.FixtureRequest) -> Iterator[Browse
     ctx = browser.new_context(viewport={"width": 1440, "height": 900})
     ctx.tracing.start(screenshots=True, snapshots=True, sources=True)
     yield ctx
-    failed = (
-        hasattr(request.node, "rep_call") and request.node.rep_call.failed  # type: ignore[attr-defined]
-    )
     trace_path = artefact_dir / "trace.zip"
-    if failed:
+    if _wants_artifacts(request):
         artefact_dir.mkdir(parents=True, exist_ok=True)
         ctx.tracing.stop(path=str(trace_path))
     else:
@@ -147,10 +153,7 @@ def page(context: BrowserContext, request: pytest.FixtureRequest) -> Iterator[Pa
 
     yield p
 
-    failed = (
-        hasattr(request.node, "rep_call") and request.node.rep_call.failed  # type: ignore[attr-defined]
-    )
-    if failed:
+    if _wants_artifacts(request):
         artefact_dir = ARTIFACT_DIR / request.node.name
         artefact_dir.mkdir(parents=True, exist_ok=True)
         try:

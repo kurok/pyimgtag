@@ -155,17 +155,32 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
 
 
 def _undo_group(db: ProgressDB, group: dict) -> dict:
-    """Move a group's quarantined copies back and clear its records."""
+    """Move a group's quarantined copies back and clear its records.
+
+    ``leftover`` lists quarantine copies that stay where they are because a
+    file is already in the original's place. ``trashed`` names the copies that
+    are in the OS Trash, which only the user can restore.
+    """
     restored = 0
     errors: list[str] = []
     lost: list[str] = []
+    leftover: list[str] = []
+    trashed = [
+        Path(m["file_path"]).name
+        for m in group["members"]
+        if m.get("action") == ACTION_TRASH and not action_never_completed(m)
+    ]
     for member in group["members"]:
         if member.get("action") != ACTION_MOVE or not member.get("moved_to"):
             continue
         source = Path(member["moved_to"])
         target = Path(member["file_path"])
         if target.exists():
-            continue  # the original is in place; never overwrite it
+            # Something is in the original's place: never overwrite it, and
+            # say where the quarantined copy stays.
+            if source.exists():
+                leftover.append(str(source))
+            continue
         if not source.exists() and not source.parent.is_dir():
             # Unplugged or unmounted quarantine: keep the record for later.
             errors.append(
@@ -192,7 +207,12 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
         restored += 1
     if not errors:
         db.undo_dedup_group(group["id"])
-    return {"restored": restored, "errors": errors + lost}
+    return {
+        "restored": restored,
+        "errors": errors + lost,
+        "leftover": leftover,
+        "trashed": trashed,
+    }
 
 
 def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:

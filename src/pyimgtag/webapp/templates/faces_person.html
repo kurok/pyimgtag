@@ -213,7 +213,7 @@ function renderFaces(faces) {
       : 'Click to unassign';
     img.addEventListener('mouseenter', () => showPreview(f.id, img.getBoundingClientRect()));
     img.addEventListener('mouseleave', () => { _preview.style.display = 'none'; });
-    img.addEventListener('click', async () => {
+    makeActivatable(img, 'Unassign face', async () => {
       _preview.style.display = 'none';
       img.style.opacity = '0.3';
       try {
@@ -413,7 +413,7 @@ function renderCandidates(faces) {
     img.title = 'Click to add to this person';
     img.addEventListener('mouseenter', () => showPreview(f.id, img.getBoundingClientRect()));
     img.addEventListener('mouseleave', () => { _preview.style.display = 'none'; });
-    img.addEventListener('click', () => assignCandidate(f.id, img));
+    makeActivatable(img, 'Assign face', () => assignCandidate(f.id, img));
     grid.appendChild(img);
   });
 }

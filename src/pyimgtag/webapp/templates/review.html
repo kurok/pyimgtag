@@ -311,6 +311,7 @@ function renderGrid(items) {
   for (const img of items) {
     const wrap = document.createElement('div');
     wrap.className = 'img-card';
+    wrap.dataset.path = img.file_path;
 
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'img-thumb-wrap';
@@ -474,11 +475,22 @@ async function removeTag(img, tag, container) {
     img.tags = prev;
     alert('Failed to remove tag: ' + err.message);
   }
+  redrawTags(container, img);
+}
+
+// Saving rebuilds the chips and the input: keep the keyboard in the input, and
+// after a failed save keep what was typed there for another try.
+function redrawTags(container, img, unsaved) {
+  const hadFocus = container.contains(document.activeElement);
   renderTags(container, img);
+  const inp = container.querySelector('.tag-input');
+  if (unsaved) inp.value = unsaved;
+  if (hadFocus) inp.focus();
 }
 
 async function addTag(img, tag, container) {
   const prev = (img.tags || []).slice();
+  let unsaved = '';
   img.tags = [...new Set([...prev, tag])];
   try {
     const updated = await apiFetch('{{ api_base }}/api/images/tags', {
@@ -488,12 +500,14 @@ async function addTag(img, tag, container) {
     if (updated && Array.isArray(updated.tags)) img.tags = updated.tags;
   } catch (err) {
     img.tags = prev;
+    unsaved = tag;
     alert('Failed to add tag: ' + err.message);
   }
-  renderTags(container, img);
+  redrawTags(container, img, unsaved);
 }
 
 async function setCleanup(img, val) {
+  const pressed = document.activeElement;
   try {
     await apiFetch('{{ api_base }}/api/images/cleanup', {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
@@ -503,7 +517,15 @@ async function setCleanup(img, val) {
     alert('Failed to update: ' + err.message);
     return;
   }
-  load();
+  await load();
+  // The grid was rebuilt: give the keyboard back the button it was on.
+  if (pressed && pressed.isConnected === false && document.activeElement === document.body) {
+    const card = [...document.querySelectorAll('#grid .img-card')]
+      .find(c => c.dataset.path === img.file_path);
+    const button = card && [...card.querySelectorAll('.img-btn')]
+      .find(b => b.textContent === pressed.textContent);
+    if (button) button.focus();
+  }
 }
 
 loadStats();
