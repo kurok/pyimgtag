@@ -250,6 +250,20 @@ def _has_actions(db: ProgressDB, group_id: int) -> bool:
     return bool(group and any(m.get("action") for m in group["members"]))
 
 
+def _why_still_there(group_id: int, member: dict) -> str:
+    """Explain a file that an earlier run has recorded as moved or trashed."""
+    copy = member.get("moved_to")
+    if member.get("action") == ACTION_TRASH:
+        return "the file there now is another one, so it stays; the copy went to the trash"
+    if copy and os.path.exists(copy):
+        return f"the file there now is another one, so it stays; the copy is at {copy}"
+    return (
+        f"the file there now is another one, so it stays; the copy {copy} is not reachable. "
+        "Connect its drive, or, if it is gone for good, run 'pyimgtag dedup undo --group "
+        f"{group_id} --forget-missing'"
+    )
+
+
 def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan loop, one action switch
     """Print the resolution plan and, when asked, carry it out."""
     try:
@@ -326,9 +340,18 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                 if done in (ACTION_MOVE, ACTION_TRASH):
                     # Acted on by an earlier run that stopped part-way.
                     _say(f"{prefix}  already {done}: {path}")
+                    if os.path.exists(path):
+                        _say(f"       {_why_still_there(group['id'], member)}", file=sys.stderr)
                     group_acted = True
                     continue
-                if is_photos_library_path(path):
+                in_photos = is_photos_library_path(path)
+                if check is not None and (in_photos or args.delete or args.move_to):
+                    problem = check.problem(member)
+                    if problem:
+                        _say(f"  left in place: {path}\n       {problem}", file=sys.stderr)
+                        errors += 1
+                        continue
+                if in_photos:
                     _say(f"{prefix}  tag  {path}  (Apple Photos original — never touched on disk)")
                     if acting:
                         err = _apply_photos_tag(path, bool(args.write_back))
@@ -338,13 +361,6 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                             continue
                         db.record_dedup_action(group["id"], path, ACTION_TAG)
                         group_acted = True
-                    continue
-                problem = None
-                if check is not None and (args.delete or args.move_to):
-                    problem = check.problem(member)
-                if problem:
-                    _say(f"  left in place: {path}\n       {problem}", file=sys.stderr)
-                    errors += 1
                     continue
                 if args.delete:
                     _say(f"{prefix}  trash {path}")

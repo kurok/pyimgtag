@@ -127,6 +127,10 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
                 acted = True  # done by an earlier run that stopped part-way
                 continue
             db.clear_dedup_action(group["id"], path)
+        problem = check.problem(member)
+        if problem:
+            errors.append(f"{Path(path).name}: left in place, {problem}")
+            continue
         if is_photos_library_path(path):
             db.record_dedup_action(group["id"], path, ACTION_TAG)
             tagged += 1
@@ -139,10 +143,6 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
             errors.append(
                 f"{Path(path).name}: quarantine folder must differ from the photo's directory"
             )
-            continue
-        problem = check.problem(member)
-        if problem:
-            errors.append(f"{Path(path).name}: left in place, {problem}")
             continue
         # Record before moving, so no file reaches the quarantine unrecorded.
         db.record_dedup_action(group["id"], path, ACTION_MOVE, str(dest))

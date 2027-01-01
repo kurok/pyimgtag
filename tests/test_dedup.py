@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 
 from PIL import Image
 
-from pyimgtag.dedup import compute_phash, find_duplicate_groups, hamming_distance
+from pyimgtag.dedup import RemovalCheck, compute_phash, find_duplicate_groups, hamming_distance
 
 
 class TestComputePhash:
@@ -124,3 +125,36 @@ class TestHammingDistanceEdgeCases:
 
         with pytest.raises(ValueError, match="Invalid perceptual hash"):
             hamming_distance("ffff", "ffffffffffffffff")
+
+
+def test_the_picture_to_keep_is_decoded_again_only_when_it_changed(tmp_path, monkeypatch):
+    decoded = []
+
+    def measure(path):
+        decoded.append(path)
+        return "0" * 16, 10, 10
+
+    monkeypatch.setattr("pyimgtag.dedup.measure_image", measure)
+    members = []
+    for name in ("keep.jpg", "one.jpg", "two.jpg", "three.jpg"):
+        path = tmp_path / name
+        path.write_bytes(b"picture")
+        found = path.stat()
+        members.append(
+            {
+                "file_path": str(path),
+                "phash": "0" * 16,
+                "width": 10,
+                "height": 10,
+                "file_size": found.st_size,
+                "file_mtime": found.st_mtime,
+            }
+        )
+    keeper, *losers = members
+    check = RemovalCheck({"threshold": 5, "members": members}, keeper)
+
+    assert [check.problem(loser) for loser in losers[:2]] == [None, None]
+    assert decoded.count(keeper["file_path"]) == 1
+    os.utime(keeper["file_path"], (1, 1))
+    assert check.problem(losers[2]) is None
+    assert decoded.count(keeper["file_path"]) == 2

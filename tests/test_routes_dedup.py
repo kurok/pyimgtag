@@ -427,3 +427,23 @@ def test_api_undo_waits_for_the_quarantine_when_the_name_is_taken(tmp_path):
     assert undone["restored"] == 1
     assert Path(small).read_bytes() == b"x" * 100
     db.close()
+
+
+def test_api_apply_does_not_tag_a_replaced_photos_original(tmp_path, monkeypatch):
+    db = ProgressDB(db_path=tmp_path / "progress.db")
+    kept, original = tmp_path / "a.jpg", tmp_path / "Photos.photoslibrary/originals/a.jpg"
+    original.parent.mkdir(parents=True)
+    kept.write_bytes(b"x" * 900)
+    original.write_bytes(b"x" * 100)
+    members = [_record(db, kept, HASH_A), _record(db, original, HASH_A)]
+    db.replace_unresolved_dedup_groups([("duplicate", members)], 5)
+    (group,) = db.list_dedup_groups()
+    original.write_bytes(b"another picture")
+
+    body = {"group_ids": [group["id"]], "move_to": str(tmp_path / "q")}
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+
+    assert result["tagged"] == 0
+    assert "left in place" in result["errors"][0]
+    assert not any(m["action"] for m in db.get_dedup_group(group["id"])["members"])
+    db.close()

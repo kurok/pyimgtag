@@ -48,7 +48,7 @@ class RemovalCheck:
     The stored hashes cannot decide that. The plan is made from them, but they
     change after it (``run --dedup``, a scan that stopped early), and a group
     that was started is never planned again. So the picture to keep and the one
-    to remove are decoded every time, and must still be like each other.
+    to remove are decoded, and must still be like each other.
 
     Two photos of a group can be alike only through others between them. Make
     the object before the first copy goes, while all of those can be read.
@@ -57,6 +57,7 @@ class RemovalCheck:
     def __init__(self, group: dict, keeper: dict) -> None:
         """Look at the group of *keeper*, both from ``DedupDB.list_groups``."""
         self._keeper = keeper
+        self._kept: tuple[tuple[int, int], tuple[str | None, int | None, int | None]] | None = None
         self._threshold = int(group["threshold"])
         self._between: list[tuple[str, str | None]] = []
         members = group["members"]
@@ -86,6 +87,16 @@ class RemovalCheck:
         groups = group_by_phash([*({**dict(between), **ends}).items()], self._threshold)
         return any(ends.keys() <= set(found.paths) for found in groups)
 
+    def _measure(
+        self, path: str, state: tuple[int, int]
+    ) -> tuple[str | None, int | None, int | None]:
+        """Decode *path*; the picture to keep only once while its size and time stay the same."""
+        if path != self._keeper["file_path"]:
+            return measure_image(path)
+        if self._kept is None or self._kept[0] != state:
+            self._kept = state, measure_image(path)
+        return self._kept[1]
+
     def problem(self, loser: dict) -> str | None:
         """Why removing *loser* could lose a picture, or None when it is safe."""
         if _is_same_file(self._keeper["file_path"], loser["file_path"]):
@@ -98,7 +109,7 @@ class RemovalCheck:
                 found = os.stat(path)
             except OSError as exc:
                 return f"{path} cannot be read ({exc.strerror or exc})"
-            phash, width, height = measure_image(path)
+            phash, width, height = self._measure(path, (found.st_size, found.st_mtime_ns))
             if phash is None:
                 return f"{path} changed since the scan and cannot be decoded; {_SCAN}"
             as_recorded = (found.st_size, found.st_mtime) == (

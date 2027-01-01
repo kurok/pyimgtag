@@ -475,6 +475,21 @@ def test_resolve_keeps_both_when_the_better_copy_became_a_small_one(pair: Librar
 
 
 @pytest.mark.workflow("CLI-38", case="safety", kind="real")
+def test_resolve_does_not_tag_a_replaced_photos_original(library: Library) -> None:
+    """The tag says "this is a duplicate", and that is no longer true."""
+    library.add("big.jpg", 1, scale=2)
+    original = library.add("Test.photoslibrary/originals/small.jpg", 1)
+    library.scan()
+    save_photo(original, 2)
+
+    result = library.move()
+
+    assert result.returncode == 1, result.stdout
+    assert f"left in place: {original}" in result.stderr
+    assert not any(record.get("action") for record in library.records())
+
+
+@pytest.mark.workflow("CLI-38", case="safety", kind="real")
 def test_resolve_needs_the_dimensions_of_every_copy(pair: Library) -> None:
     with sqlite3.connect(pair.db) as connection:
         connection.execute(
@@ -691,6 +706,8 @@ def test_a_second_resolve_waits_for_the_quarantine_too(pair: Library, how: str) 
     again = pair.remove(how)
 
     assert f"already {'move' if how == 'move' else 'trash'}: {newcomer}" in again.stdout
+    assert "the file there now is another one, so it stays" in again.stderr
+    assert ("--forget-missing" in again.stderr) is (how == "move")
     assert newcomer.exists()
     assert [record.get("action") for record in pair.records()] == actions
 
@@ -724,6 +741,8 @@ def test_a_second_resolve_does_not_forget_a_moved_copy_on_a_collision(pair: Libr
 
     again = pair.move()
     assert f"already move: {newcomer}" in again.stdout
+    (copy,) = pair.quarantine.rglob("small.jpg")
+    assert f"it stays; the copy is at {copy}" in again.stderr
     newcomer.unlink()
     expect(pair.dedup("undo"))
     assert hashes(pair.photos) == before
