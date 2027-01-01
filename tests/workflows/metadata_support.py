@@ -44,7 +44,8 @@ RATING = "XMP-xmp:Rating"
 CAPTION = "XMP-dc:Description"
 
 #: Groups and tags that say where data is, or when the file was touched, not what it says.
-_VOLATILE_GROUPS = ("SourceFile", "ExifTool", "System", "Composite")
+#: "MacOS" is what Spotlight and the file system say about a file. Only macOS prints it.
+_VOLATILE_GROUPS = ("SourceFile", "ExifTool", "System", "MacOS", "Composite")
 _VOLATILE_TAGS = ("XMPToolkit", "StripOffsets", "MediaDataOffset", "MediaDataSize")
 
 
@@ -75,15 +76,18 @@ def metadata_of(paths: Sequence[Path]) -> dict[str, dict[str, Any]]:
         *("-json", "-G1", "-a", "-struct", "-api", "requestall=3", "-all", "-ImageDataHash"),
         *paths,
     )
+    records = json.loads(done.stdout)
+    return {path.name: photo_fields(r) for path, r in zip(paths, records, strict=True)}
+
+
+def photo_fields(record: dict[str, Any]) -> dict[str, Any]:
+    """The fields of one ExifTool *record* that are stored in the photo."""
     return {
-        path.name: {
-            tag: sorted(value) if _is_names(value) else value
-            for tag, value in record.items()
-            if tag.split(":")[0] not in _VOLATILE_GROUPS
-            and tag.split(":")[-1] not in _VOLATILE_TAGS
-            and (not tag.startswith("File:") or tag == "File:ImageDataHash")
-        }
-        for path, record in zip(paths, json.loads(done.stdout), strict=True)
+        tag: sorted(value) if _is_names(value) else value
+        for tag, value in record.items()
+        if tag.split(":")[0] not in _VOLATILE_GROUPS
+        and tag.split(":")[-1] not in _VOLATILE_TAGS
+        and (not tag.startswith("File:") or tag == "File:ImageDataHash")
     }
 
 
