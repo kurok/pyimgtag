@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
 
+from pyimgtag.db.progress_db import DatabaseNotFoundError
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.text_fit import elide_path
 
@@ -38,11 +41,21 @@ def _load_embedder(args: argparse.Namespace):  # type: ignore[no-untyped-def]
 
 
 def _drop_removed(db: ProgressDB, input_dir: str) -> int:
-    """Take the files deleted from *input_dir* out of the index."""
+    """Take the files deleted from *input_dir* out of the index.
+
+    A busy database must not hide what the run has stored before.
+    """
     from pyimgtag.cleanup_drift import gone_below
 
     root = Path(input_dir).expanduser().resolve()  # as the scan stores it
-    return db.delete_embeddings(gone_below(root, db.embedded_paths()))
+    try:
+        return db.delete_embeddings(gone_below(root, db.embedded_paths()))
+    except sqlite3.OperationalError as exc:
+        print(
+            f"Warning: deleted files stay in the index, the next run tries again: {exc}",
+            file=sys.stderr,
+        )
+        return 0
 
 
 def cmd_index(args: argparse.Namespace) -> int:
@@ -58,12 +71,14 @@ def cmd_index(args: argparse.Namespace) -> int:
         print("No images found to index.", file=sys.stderr)
         # The last photo of the folder may just have been deleted. Without a
         # database there is nothing to remove, and none is made for that.
-        database = Path(args.db or Path.home() / ".cache" / "pyimgtag" / "progress.db")
-        if args.input_dir and database.expanduser().is_file():
-            with ProgressDB(db_path=args.db) as db:
+        if args.input_dir:
+            with (
+                contextlib.suppress(DatabaseNotFoundError),
+                ProgressDB(db_path=args.db, must_exist=True) as db,
+            ):
                 removed = _drop_removed(db, args.input_dir)
-            if removed:
-                print(f"{removed} removed", file=sys.stderr)
+                if removed:
+                    print(f"{removed} removed", file=sys.stderr)
         return 0
 
     embedder = _load_embedder(args)

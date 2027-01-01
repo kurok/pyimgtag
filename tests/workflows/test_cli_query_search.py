@@ -9,8 +9,10 @@ in docs/testing/VM-RESULTS.md.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -326,6 +328,29 @@ def test_index_keeps_photos_that_are_only_in_icloud(tmp_path: Path) -> None:
     assert (again.returncode, inside.returncode) == (0, 0), again.stderr + inside.stderr
     assert "removed" not in again.stderr + inside.stderr
     assert sorted(vectors(stand.db)) == ["drive.jpg", "evicted.jpg", "other.jpg", "stays.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_reports_its_work_when_the_database_is_busy_at_the_end(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    removed = stand.picture("removed.jpg", (20, 220, 20))
+    assert stand.index().returncode == 0
+    removed.unlink()
+
+    with contextlib.closing(sqlite3.connect(stand.db, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        busy = stand.index()
+        other.execute("ROLLBACK")
+    kept = sorted(vectors(stand.db))
+    later = stand.index()
+
+    assert busy.returncode == 0, busy.stderr
+    assert "Traceback" not in busy.stderr
+    assert "the next run tries again" in busy.stderr
+    assert "0 embedded, 1 unchanged" in busy.stderr
+    assert kept == ["red.jpg", "removed.jpg"]
+    assert "1 removed" in later.stderr
 
 
 @pytest.mark.workflow("CLI-21", case="success", kind="simulated")
