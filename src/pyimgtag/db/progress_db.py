@@ -9,6 +9,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -52,6 +53,10 @@ _C = TypeVar("_C", bound=type)
 # give the same value; setting it explicitly keeps it from changing silently.
 _BUSY_TIMEOUT_MS = 5000
 
+# The same while a database is opened. Another process may be upgrading it, and
+# the backup and the rewrites of a large database take longer than one write.
+_OPEN_BUSY_TIMEOUT_MS = 60_000
+
 # Set to "1" to skip the copy of an existing database that is written before
 # pending schema migrations are applied to it.
 NO_MIGRATION_BACKUP_ENV = "PYIMGTAG_NO_MIGRATION_BACKUP"
@@ -87,6 +92,17 @@ class MigrationBackupError(sqlite3.DatabaseError):
             f"could not back up {path} before migrating it ({cause}). Free some space or"
             f" fix the folder's permissions, or set {NO_MIGRATION_BACKUP_ENV}=1 to"
             " migrate without a backup."
+        )
+
+
+class DatabaseBusyError(sqlite3.DatabaseError):
+    """Another process kept the database locked while it was being opened."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(
+            f"could not open {path}: another process has it locked (it may be upgrading the"
+            " database). Wait for it to finish, then run the command again."
         )
 
 
@@ -459,15 +475,18 @@ class ProgressDB:
         self._conn.create_function(PLACE_MATCH_SQL, 4, place_matches, deterministic=True)
         self._conn.create_function(TEXT_LOWER_SQL, 1, text_lower, deterministic=True)
         try:
-            self._conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            self._conn.execute(f"PRAGMA busy_timeout = {_OPEN_BUSY_TIMEOUT_MS}")
             # Checked before anything writes to the file, WAL mode included.
             self._refuse_newer_schema()
-            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._use_wal()
             self._create_table()
-        except BaseException:
+            self._conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+        except BaseException as exc:
             # Release the file (Windows keeps it locked while a connection
             # is open) so the caller can move or delete it.
             self._conn.close()
+            if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc):
+                raise DatabaseBusyError(self._path) from exc
             raise
 
     @property
@@ -648,10 +667,30 @@ class ProgressDB:
         if current > SCHEMA_VERSION:
             raise SchemaTooNewError(self._path, current, SCHEMA_VERSION)
 
+    def _use_wal(self) -> None:
+        """Switch the file to WAL mode, waiting for whoever else is opening it.
+
+        SQLite does not call its busy handler for this switch: a process that
+        opens a new file together with another one would fail at once.
+
+        Raises:
+            sqlite3.OperationalError: If the file stays locked for as long as
+                opening waits for any other lock.
+        """
+        deadline = time.monotonic() + _OPEN_BUSY_TIMEOUT_MS / 1000
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.02)
+
     def _create_table(self) -> None:
         # A file with no tables yet is new: it gets no pre-migration backup.
         # A pre-versioning file (user_version 0 with tables) is existing; it
-        # is stamped v1 (the baseline schema) below, so its backup is .bak-v1.
+        # has the baseline schema, so its backup is .bak-v1.
         tables: int = self._conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
         ).fetchone()[0]
@@ -671,11 +710,6 @@ class ProgressDB:
             """
         )
         self._conn.commit()
-        # Mark a brand-new database (user_version == 0) as version 1 so that
-        # existing migration entries for version > 1 still apply on first open.
-        current: int = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if current == 0:
-            self._conn.execute("PRAGMA user_version = 1")
         self._migrate(backup=existing)
 
     def _migrate(self, *, backup: bool = False) -> None:
@@ -687,12 +721,8 @@ class ProgressDB:
                 :meth:`_backup_before_migrating`).
         """
         current: int = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        # Collect all target versions that are still pending.
-        pending_versions = sorted({ver for ver, _ in self._MIGRATIONS if ver > current})
-        if not pending_versions:
-            return
-        if backup and os.environ.get(NO_MIGRATION_BACKUP_ENV) != "1":
-            self._backup_before_migrating(current)
+        if not any(ver > current for ver, _ in self._MIGRATIONS):
+            return  # a current database takes no write lock
         # Data fixes call the geocoder's own naming rule (v18).
         self._conn.create_function(_NATIVE_NAME_SQL, 2, _native_name_sql, deterministic=True)
         # One transaction for all versions. An upgrade that stops part way leaves
@@ -700,6 +730,13 @@ class ProgressDB:
         # again, not a half migrated one that would replace the only way back.
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            # Read again under the lock: another process may have upgraded the
+            # file, to a newer schema too, since the look above.
+            self._refuse_newer_schema()
+            current = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            pending_versions = sorted({ver for ver, _ in self._MIGRATIONS if ver > current})
+            if pending_versions and backup and os.environ.get(NO_MIGRATION_BACKUP_ENV) != "1":
+                self._backup_before_migrating(max(current, 1))
             for target_ver in pending_versions:
                 for sql in (sql for ver, sql in self._MIGRATIONS if ver == target_ver):
                     optional = _optional_column(sql)
@@ -725,9 +762,12 @@ class ProgressDB:
     def _backup_before_migrating(self, version: int) -> Path:
         """Copy the database to ``<db>.bak-v<version>``; keep only that backup.
 
-        Some migrations rewrite data, so the copy is the way back. It is
-        written to a uniquely named temporary file (two processes opening the
-        same old database at once cannot clash) and renamed into place. Then
+        Some migrations rewrite data, so the copy is the way back. The caller
+        holds the write lock and has changed nothing yet, so no other process
+        can change the file meanwhile. The copy is read through a second
+        connection, because SQLite cannot copy from one that is in a write
+        transaction. It is written to a uniquely named temporary file (what a
+        killed run left behind cannot clash) and renamed into place. Then
         every other ``<db>.bak-v<N>`` of this database is removed; names are
         matched literally, so ``lib[1].db`` never touches ``lib1.db``'s
         backups.
@@ -744,7 +784,8 @@ class ProgressDB:
             partial = Path(tmp)
             dest = sqlite3.connect(str(partial))
             try:
-                self._conn.backup(dest)
+                with contextlib.closing(sqlite3.connect(str(self._path))) as source:
+                    source.backup(dest)
             finally:
                 # Closed before the rename: Windows cannot replace an open file.
                 dest.close()

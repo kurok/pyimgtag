@@ -14,17 +14,24 @@ import shutil
 import sqlite3
 import subprocess  # nosec B404 — the tests run this interpreter on a fixed script
 import sys
+import threading
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from pyimgtag.db import progress_db
 from pyimgtag.db.progress_db import (
     NO_MIGRATION_BACKUP_ENV,
     SCHEMA_VERSION,
+    DatabaseBusyError,
     MigrationBackupError,
     ProgressDB,
+    SchemaTooNewError,
 )
+from pyimgtag.main import main
 from tests.e2e_support import child_env, run_cli
 
 #: The schema of pyimgtag 0.29, which has seven versions to go.
@@ -163,3 +170,227 @@ def test_a_backup_that_runs_out_of_disk_leaves_no_file(tmp_path, monkeypatch):
 
     assert [path.name for path in tmp_path.iterdir() if ".bak" in path.name] == []
     assert _read(database) == old
+    _write_lock(database).close()  # the failed upgrade holds nothing
+
+
+def _database_of(path: Path, version: int) -> None:
+    """Write a database of schema *version*; 0 is from before versions were stored."""
+    if version == OLD:
+        _old_database(path)
+        return
+    names = ("nearest_city", "nearest_region", "nearest_country") if version else ()
+    with pytest.MonkeyPatch.context() as patch:
+        if version:
+            older = tuple(step for step in ProgressDB._MIGRATIONS if step[0] <= version)
+            patch.setattr(ProgressDB, "_MIGRATIONS", older)
+            ProgressDB(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        if not version:
+            conn.execute(
+                "CREATE TABLE processed_images (file_path TEXT PRIMARY KEY, file_size INTEGER,"
+                " file_mtime REAL, tags TEXT, scene_summary TEXT, processed_at TEXT,"
+                " status TEXT, error_message TEXT)"
+            )
+        columns = ", ".join(("file_path", "status", *names))
+        marks = ", ".join("?" * (2 + len(names)))
+        conn.executemany(
+            f"INSERT INTO processed_images ({columns}) VALUES ({marks})",  # nosec B608
+            [(f"/photos/{n:03}.jpg", "ok", *[NAMES] * len(names)) for n in range(ROWS)],
+        )
+        conn.commit()
+
+
+def _everything(path: Path) -> list[tuple]:
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute("SELECT * FROM processed_images ORDER BY file_path").fetchall()
+
+
+def _version(path: Path) -> int:
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _write_lock(path: Path) -> sqlite3.Connection:
+    """Take the write lock, as another process in the middle of an upgrade holds it."""
+    conn = sqlite3.connect(path, timeout=0, isolation_level=None, check_same_thread=False)
+    conn.execute("BEGIN IMMEDIATE")
+    return conn
+
+
+def _on_the_first_look_at_the_steps(
+    patch: pytest.MonkeyPatch, action: Callable[[], None]
+) -> list[bool]:
+    """Run *action* when the upgrade has read the version and turns to its steps."""
+    waiting = [True]
+
+    class Steps(tuple):
+        def __iter__(self):
+            if waiting:
+                waiting.pop()
+                action()
+            return super().__iter__()
+
+    patch.setattr(ProgressDB, "_MIGRATIONS", Steps(ProgressDB._MIGRATIONS))
+    return waiting
+
+
+def _after_the_second_version_read(
+    patch: pytest.MonkeyPatch, action: Callable[[], None]
+) -> list[bool]:
+    """Run *action* just after the opener's second look at the schema version."""
+    waiting = [True]
+    connect = sqlite3.connect
+
+    class Paused(sqlite3.Connection):
+        reads = 0
+
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql == "PRAGMA user_version":
+                self.reads += 1
+                if self.reads == 2 and waiting:
+                    row = cursor.fetchone()
+                    cursor.close()
+                    waiting.pop()
+                    action()
+                    return SimpleNamespace(fetchone=lambda: row)
+            return cursor
+
+    def first_is_paused(*args, **kwargs):
+        patch.setattr(sqlite3, "connect", connect)
+        return connect(*args, factory=Paused, **kwargs)
+
+    patch.setattr(sqlite3, "connect", first_is_paused)
+    return waiting
+
+
+@pytest.mark.parametrize("pause", [_on_the_first_look_at_the_steps, _after_the_second_version_read])
+@pytest.mark.parametrize("start", [0, OLD, SCHEMA_VERSION - 2])
+def test_two_processes_upgrading_together_keep_the_old_data_in_the_backup(
+    tmp_path, monkeypatch, start, pause
+):
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _database_of(database, start)
+    old = _everything(database)
+
+    with monkeypatch.context() as patch:
+        waiting = pause(patch, lambda: ProgressDB(database).close())
+        ProgressDB(database).close()
+
+    assert not waiting, "the other process never ran"
+    assert _version(database) == SCHEMA_VERSION
+    assert len(_everything(database)) == ROWS
+    backup = tmp_path / f"progress.db.bak-v{max(start, 1)}"
+    assert sorted(path.name for path in tmp_path.glob("progress.db.bak-v*")) == [backup.name]
+    assert _version(backup) in (start, max(start, 1))
+    assert _everything(backup) == old
+
+
+def test_an_upgrade_that_waited_for_a_newer_pyimgtag_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _old_database(database)
+
+    def newer_upgrade() -> None:
+        with closing(sqlite3.connect(database)) as conn:
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+
+    with monkeypatch.context() as patch:
+        _on_the_first_look_at_the_steps(patch, newer_upgrade)
+        with pytest.raises(SchemaTooNewError):
+            ProgressDB(database)
+
+    assert _version(database) == SCHEMA_VERSION + 1
+    assert list(tmp_path.glob("progress.db.bak-*")) == []
+    _write_lock(database).close()
+
+
+def test_opening_a_current_database_needs_no_write_lock(tmp_path, monkeypatch):
+    database = tmp_path / "progress.db"
+    ProgressDB(database).close()
+    monkeypatch.setattr(progress_db, "_OPEN_BUSY_TIMEOUT_MS", 50, raising=False)
+    monkeypatch.setattr(progress_db, "_BUSY_TIMEOUT_MS", 50)
+
+    with closing(_write_lock(database)):
+        with ProgressDB(database) as db:
+            assert db.get_stats()["total"] == 0
+
+
+def test_a_database_without_wal_is_backed_up_and_upgraded(tmp_path, monkeypatch):
+    """Where SQLite cannot set WAL, the journal mode stays and the copy is still read."""
+    monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    with closing(sqlite3.connect(database)) as conn:
+        assert conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    old = _read(database)
+    connect = sqlite3.connect
+
+    class NoWal(sqlite3.Connection):
+        def execute(self, sql, *args):
+            return super().execute(sql.replace("journal_mode=WAL", "journal_mode=DELETE"), *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=NoWal, **kw))
+        ProgressDB(database).close()
+
+    assert _version(database) == SCHEMA_VERSION
+    assert _read(tmp_path / f"progress.db.bak-v{OLD}") == old
+    with closing(sqlite3.connect(database)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+
+def test_an_upgrade_waits_longer_for_the_lock_than_a_write_does(tmp_path, monkeypatch):
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    monkeypatch.setattr(progress_db, "_BUSY_TIMEOUT_MS", 50)
+    other = _write_lock(database)
+    release = threading.Timer(0.5, other.close)
+    release.start()
+    try:
+        with ProgressDB(database) as db:
+            assert db._conn.execute("PRAGMA busy_timeout").fetchone()[0] == 50
+    finally:
+        release.join()
+    assert _version(database) == SCHEMA_VERSION
+
+
+def test_a_database_held_too_long_is_reported_without_a_traceback(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "progress.db"
+    _old_database(database)
+    monkeypatch.setenv("PYIMGTAG_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(progress_db, "_OPEN_BUSY_TIMEOUT_MS", 50, raising=False)
+    monkeypatch.setattr(progress_db, "_BUSY_TIMEOUT_MS", 50)
+
+    with closing(_write_lock(database)):
+        assert main(["status", "--db", str(database)]) == 1
+
+    error = capsys.readouterr().err
+    assert "has it locked" in error and "run the command again" in error
+    assert _version(database) == OLD
+
+
+def test_the_switch_to_wal_waits_for_the_other_process(tmp_path):
+    """SQLite gives up on this switch at once, without waiting as it does elsewhere."""
+    database = tmp_path / "progress.db"
+    _database_of(database, 0)
+    release = threading.Timer(0.5, _write_lock(database).close)
+    release.start()
+    try:
+        ProgressDB(database).close()
+    finally:
+        release.join()
+    assert _version(database) == SCHEMA_VERSION
+
+
+def test_a_switch_to_wal_that_never_gets_through_is_reported(tmp_path, monkeypatch):
+    database = tmp_path / "progress.db"
+    _database_of(database, 0)
+    monkeypatch.setattr(progress_db, "_OPEN_BUSY_TIMEOUT_MS", 100)
+
+    with closing(_write_lock(database)):
+        with pytest.raises(DatabaseBusyError, match="has it locked"):
+            ProgressDB(database)
+
+    assert _version(database) == 0
