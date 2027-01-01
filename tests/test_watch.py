@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess  # nosec B404
 import sys
@@ -18,6 +19,7 @@ from pyimgtag.main import build_parser, main
 from pyimgtag.models import ImageResult, TagResult
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.run_session import RunSession
+from tests.workflows.library_seed import time_limit
 
 
 @pytest.fixture(autouse=True)
@@ -605,12 +607,16 @@ def test_only_one_of_many_gets_a_stale_lock_where_files_cannot_be_locked(tmp_pat
         for _ in range(3)
     ]
     try:
-        for process in started:
-            assert process.stdout.readline() == "ready\n"
-        for process in started:
-            process.stdin.write("\n")
-            process.stdin.flush()
-        answers = [process.stdout.readline().strip() for process in started]
+        with contextlib.ExitStack() as limits:
+            for process in started:
+                limits.enter_context(time_limit(process))
+            for process in started:
+                ready = process.stdout.readline()
+                assert ready == "ready\n"
+            for process in started:
+                process.stdin.write("\n")
+                process.stdin.flush()
+            answers = [process.stdout.readline().strip() for process in started]
     finally:
         for process in started:
             process.communicate("\n", timeout=60)
