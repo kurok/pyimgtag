@@ -339,32 +339,39 @@ def _recipe_line(argv: list[str]) -> str:
     return next(line.strip() for line in su._windows_recipe(argv).splitlines() if "/Create" in line)
 
 
-@pytest.mark.skipif(
-    sys.platform != "win32" or not _SHELLS,
-    reason="only Windows hands the line after --% on as written",
-)
-@pytest.mark.parametrize("shell", _SHELLS)
-def test_the_windows_recipe_reaches_schtasks_whole_from_powershell(shell, tmp_path):
-    """The recipe says PowerShell, where a backslash does not escape a quote."""
-    echo = tmp_path / "echo.py"
-    echo.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
-    argv = ["C:\\Program Files\\py.exe", "-m", "pyimgtag", "watch", "--input-dir", "C:\\My Photos"]
-    line = _recipe_line(argv).replace("schtasks", f"& '{sys.executable}' '{echo}'", 1)
-    script = tmp_path / "recipe.ps1"
-    script.write_text(line + "\n", encoding="utf-8-sig")
+# Only Windows hands the line after "--%" to a program as written. Elsewhere the
+# test is not defined, because a skip counts as a difference in the Docker run.
+if sys.platform == "win32":
 
-    done = subprocess.run(
-        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_the_windows_recipe_reaches_schtasks_whole_from_powershell(shell, tmp_path):
+        """The recipe says PowerShell, where a backslash does not escape a quote."""
+        echo = tmp_path / "echo.py"
+        echo.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+        argv = [
+            "C:\\Program Files\\py.exe",
+            "-m",
+            "pyimgtag",
+            "watch",
+            "--input-dir",
+            "C:\\My Photos",
+        ]
+        line = _recipe_line(argv).replace("schtasks", f"& '{sys.executable}' '{echo}'", 1)
+        script = tmp_path / "recipe.ps1"
+        script.write_text(line + "\n", encoding="utf-8-sig")
 
-    assert done.returncode == 0, done.stderr
-    received = json.loads(done.stdout)
-    assert received[received.index("/TR") + 1] == subprocess.list2cmdline([*argv, "--no-web"])
-    assert received[received.index("/TN") + 1] == "pyimgtag watch"
+        done = subprocess.run(
+            [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+        assert done.returncode == 0, done.stderr
+        received = json.loads(done.stdout)
+        assert received[received.index("/TR") + 1] == subprocess.list2cmdline([*argv, "--no-web"])
+        assert received[received.index("/TN") + 1] == "pyimgtag watch"
 
 
 def test_the_windows_recipe_stops_powershell_from_reading_the_quotes():
