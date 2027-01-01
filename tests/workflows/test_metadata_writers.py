@@ -282,7 +282,7 @@ FULL_PATHS = sorted(
 @pytest.mark.workflow("CLI-12", case="success", kind="real")
 @pytest.mark.workflow("CLI-28", case="success", kind="real")
 @pytest.mark.parametrize("sidecar", TARGETS)
-def test_the_three_writers_build_one_tree_in_any_order(library: Library, sidecar: bool) -> None:
+def test_the_three_writers_build_one_tree(library: Library, sidecar: bool) -> None:
     photo = prepare(picture(library / "all.jpg"), *FOREIGN)
     library.locate("all.jpg", "Portugal", "Leiria", "Óbidos")
     library.seed(FULL)

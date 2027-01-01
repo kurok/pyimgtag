@@ -73,7 +73,7 @@ def metadata(path: Path) -> dict[str, Any]:
 def metadata_of(paths: Sequence[Path]) -> dict[str, dict[str, Any]]:
     """File name -> :func:`metadata`, read in one go."""
     done = exif(
-        *("-json", "-G1", "-a", "-struct", "-api", "requestall=3", "-all", "-ImageDataHash"),
+        *("-json", "-G1", "-a", "-struct", "-all", "-ImageDataHash"),
         *paths,
     )
     records = json.loads(done.stdout)

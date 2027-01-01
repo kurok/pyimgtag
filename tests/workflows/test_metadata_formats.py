@@ -92,16 +92,15 @@ def pixels(path: Path) -> bytes:
         return repr((image.mode, image.size)).encode() + image.tobytes()
 
 
-def heic_pixels(path: Path) -> bytes:
+def heic_pixels(path: Path) -> bytes | None:
+    """The decoded picture, or ``None`` when this FFmpeg cannot read the file."""
     done = subprocess.run(  # nosec B603
         [str(shutil.which("ffmpeg")), "-v", "error", "-i", str(path), "-f", "rawvideo", "-"],
         capture_output=True,
         timeout=60,
         check=False,
     )
-    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
-    assert done.stdout
-    return done.stdout
+    return done.stdout if done.returncode == 0 and done.stdout else None
 
 
 @pytest.fixture(scope="module")
@@ -155,8 +154,7 @@ def test_each_format_gets_the_same_names_in_the_file_or_a_sidecar(written: Writt
 
 
 @pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
-@requires_ffmpeg  # Pillow cannot decode HEIC
-def test_nothing_else_changes_in_any_format(written: Written, tmp_path: Path) -> None:
+def test_nothing_else_changes_in_any_format(written: Written) -> None:
     for suffix in DIRECT:
         name = f"{suffix}.{suffix}"
         expected = XMP_FIELDS | EXIF_FIELDS | (IPTC_FIELDS if suffix != "heic" else set())
@@ -166,7 +164,6 @@ def test_nothing_else_changes_in_any_format(written: Written, tmp_path: Path) ->
         assert not (written.library / f"{suffix}.xmp").exists(), suffix
     for name, before in written.pixels.items():
         assert pixels(written.library / name) == before, name
-    assert heic_pixels(written.library / "heic.heic") == heic_pixels(picture(tmp_path / "a.heic"))
 
     for suffix in ("webp", *RAW):
         name = f"{suffix}.{suffix}"
@@ -178,6 +175,14 @@ def test_nothing_else_changes_in_any_format(written: Written, tmp_path: Path) ->
     assert {tag for tag in own if sidecar.get(tag) != webp[tag]} == {SUBJECT, CAPTION, RATING}
 
     assert written.second == written.first  # the repeated run
+
+
+@requires_ffmpeg  # Pillow cannot decode HEIC
+def test_the_heic_picture_does_not_change(written: Written, tmp_path: Path) -> None:
+    untouched = heic_pixels(picture(tmp_path / "a.heic"))
+    if untouched is None:
+        pytest.skip("this FFmpeg cannot decode the untouched HEIC fixture")
+    assert heic_pixels(written.library / "heic.heic") == untouched
 
 
 @pytest.mark.workflow("CLI-12", case="success", kind="real")
