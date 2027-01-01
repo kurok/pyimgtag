@@ -211,6 +211,7 @@ class Stand:
             "PYTHONPATH": os.pathsep.join([str(packages), str(_SRC)]),
             "PYIMGTAG_SEARCH_MODEL_DIR": str(model_dir),
             "STAND_IN_LOG": str(self.log),
+            "BROWSER": "true",
         }
 
     def picture(self, name: str, colour: tuple[int, int, int]) -> Path:

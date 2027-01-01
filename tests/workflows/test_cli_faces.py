@@ -69,6 +69,7 @@ def stand_in_env(root: Path, *, models: bool = True) -> dict[str, str]:
     return {
         "PYTHONPATH": os.pathsep.join([str(packages), str(_SRC)]),
         "PYIMGTAG_FACE_MODEL_DIR": str(root / "models"),
+        "BROWSER": "true",  # never open a tab for the scan dashboard
     }
 
 
@@ -114,7 +115,7 @@ def test_scan_stores_one_embedding_per_face_and_skips_scanned_files(tmp_path: Pa
         picture(folder / name, colour)
     db = tmp_path / "faces.db"
     env = stand_in_env(tmp_path)
-    args = ("faces", "scan", "--input-dir", str(folder), "--db", str(db))
+    args = ("faces", "scan", "--no-web", "--input-dir", str(folder), "--db", str(db))
 
     first = run_cli(*args, home=tmp_path, env=env)
     stored = detections(db)
@@ -138,6 +139,7 @@ def test_scan_reports_no_face_and_unreadable_files(tmp_path: Path) -> None:
     result = run_cli(
         "faces",
         "scan",
+        "--no-web",
         "--input-dir",
         str(folder),
         "--db",
@@ -164,6 +166,7 @@ def test_scan_without_the_models_says_why_and_writes_nothing(tmp_path: Path) -> 
     result = run_cli(
         "faces",
         "scan",
+        "--no-web",
         "--input-dir",
         str(folder),
         "--db",
@@ -330,6 +333,7 @@ def seed_clusters(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path]:
     scan = run_cli(
         "faces",
         "scan",
+        "--no-web",
         "--input-dir",
         str(folder),
         "--db",

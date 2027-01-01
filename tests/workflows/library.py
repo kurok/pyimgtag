@@ -94,7 +94,7 @@ PHOTOS: dict[str, dict] = {
 
 def cli(home: Path, db: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run the real CLI against *db*, named the way a shell would name it."""
-    return run_cli(*args, home=home, env={"PYIMGTAG_DB": str(db)})
+    return run_cli(*args, home=home, env={"PYIMGTAG_DB": str(db), "BROWSER": "true"})
 
 
 def add_photo(db: ProgressDB, path: Path, **fields) -> str:

@@ -57,6 +57,7 @@ def insights(home: Path, db: Path, *args: str):
             "PYIMGTAG_DB": str(db),
             "PYTHONPATH": os.pathsep.join([str(hook), str(_SRC)]),
             "NETWORK_LOG": str(log),
+            "BROWSER": "true",
         },
     )
     assert not log.exists(), log.read_text("utf-8")
