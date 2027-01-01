@@ -20,6 +20,7 @@ import hashlib
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess  # nosec B404
 import sys
@@ -42,7 +43,8 @@ OVERRIDE = """\
 services:
   immich-server:
     container_name: {project}-server
-    restart: "no"
+    # The server exits if the database is not listening yet.
+    restart: on-failure:10
     ports: !override
       - "127.0.0.1:{port}:2283"
     volumes: !override
@@ -88,15 +90,40 @@ def _wait_for_server(base: str, timeout: float = 600) -> None:
     while time.monotonic() < deadline:
         # A refused or reset connection only means the server is still starting.
         with contextlib.suppress(requests.RequestException):
-            if requests.get(f"{base}/server/ping", timeout=5).status_code == 200:
+            if _local_session().get(f"{base}/server/ping", timeout=5).status_code == 200:
                 return
         time.sleep(2)
     raise SystemExit("immich did not answer in time")
 
 
+def _local_session() -> requests.Session:
+    """For the server on loopback: no proxy or netrc from the environment."""
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
+def _project_exists(project: str) -> bool:
+    """Whether Docker already holds containers or volumes of *project*."""
+    label = f"label=com.docker.compose.project={project}"
+    return any(
+        subprocess.run(  # nosec B603 B607
+            ["docker", *listing, "--quiet", "--filter", label],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        for listing in (["ps", "--all"], ["volume", "ls"])
+    )
+
+
+def _stop(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)  # unwinds, so the clean-up runs
+
+
 def _post(url: str, body: dict, token: str | None = None) -> dict:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    answer = requests.post(url, json=body, headers=headers, timeout=60)
+    answer = _local_session().post(url, json=body, headers=headers, timeout=60)
     if answer.status_code >= 300:
         raise SystemExit(f"POST {url} returned {answer.status_code}")
     return answer.json()
@@ -116,18 +143,30 @@ def _create_keys(base: str) -> tuple[str, str]:
 
 def _disable_machine_learning(base: str, admin: str) -> None:
     headers = {"x-api-key": admin}
-    config = requests.get(f"{base}/system-config", headers=headers, timeout=60).json()
+    session = _local_session()
+    config = session.get(f"{base}/system-config", headers=headers, timeout=60).json()
     config["machineLearning"]["enabled"] = False
-    requests.put(
+    session.put(
         f"{base}/system-config", json=config, headers=headers, timeout=60
     ).raise_for_status()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--project", default="pyimgtag-immich", help="Compose project name")
+    parser.add_argument(
+        "--project",
+        default=f"pyimgtag-immich-{secrets.token_hex(3)}",
+        help="Compose project name; it must not exist yet (default: a new random name)",
+    )
     parser.add_argument("pytest_args", nargs="*", help="more arguments for pytest, after --")
     args = parser.parse_args()
+
+    if _project_exists(args.project):
+        # The clean-up removes volumes, so never take over somebody's project.
+        raise SystemExit(f"the Compose project {args.project} already exists")
+    for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
 
     work = Path(tempfile.mkdtemp(prefix="pyimgtag-immich-"))
     port = _free_port()
@@ -153,7 +192,7 @@ def main() -> int:
             _wait_for_server(base)
             admin, sync = _create_keys(base)
             _disable_machine_learning(base, admin)
-            version = requests.get(f"{base}/server/version", timeout=30).json()
+            version = _local_session().get(f"{base}/server/version", timeout=30).json()
             found = ".".join(str(version[part]) for part in ("major", "minor", "patch"))
             print(f"immich {found} at 127.0.0.1:{port}", flush=True)
             if found != VERSION:
@@ -181,6 +220,9 @@ def main() -> int:
                 check=False,
             ).returncode
         finally:
+            for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # let the clean-up finish
+                if hasattr(signal, name):
+                    signal.signal(getattr(signal, name), signal.SIG_IGN)
             subprocess.run(  # nosec B603
                 [*compose, "down", "--volumes", "--remove-orphans"], check=False
             )

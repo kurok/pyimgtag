@@ -101,6 +101,25 @@ def test_query_photos_filters_and_pages_like_the_cli(library: dict) -> None:
     assert [page["count"] for page in pages] == [2, 2, 1]
     assert pages[0]["photos"] == [summary_of(r) for r in cli_json(library, "query", "--limit", "2")]
 
+    # Filters that "query" has no flag for, worked out from its rows.
+    judged, unjudged, ranged, backwards, best = ask(
+        library["db"],
+        library["root"],
+        ("query_photos", {"judged": True}),
+        ("query_photos", {"judged": False}),
+        ("query_photos", {"min_score": 5, "max_score": 9}),
+        ("query_photos", {"sort": "path_desc"}),
+        ("query_photos", {"sort": "judge_desc", "judged": True}),
+    )
+    scored = [p for p in everything if p["judge_score"] is not None]
+    assert judged["photos"] == scored
+    assert [name_of(p["path"]) for p in scored] == ["beach", "castle"]
+    assert unjudged["photos"] == [p for p in everything if p["judge_score"] is None]
+    assert ranged["photos"] == [p for p in scored if 5 <= p["judge_score"] <= 9]
+    assert [name_of(p["path"]) for p in ranged["photos"]] == ["castle"]
+    assert backwards["photos"] == everything[::-1]
+    assert best["photos"] == sorted(scored, key=lambda p: -p["judge_score"])
+
 
 @pytest.mark.workflow("MCP-01", case="safety", kind="real")
 def test_query_photos_invalid_and_empty_requests(library: dict) -> None:
