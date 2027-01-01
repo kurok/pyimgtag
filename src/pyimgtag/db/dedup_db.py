@@ -93,11 +93,11 @@ class DedupDB:
         height: int | None = None,
     ) -> None:
         """Store the perceptual hash and pixel dimensions for one row."""
-        self._conn.execute(
-            "UPDATE processed_images SET phash = ?, width = ?, height = ? WHERE file_path = ?",
-            (phash, width, height, file_path),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE processed_images SET phash = ?, width = ?, height = ? WHERE file_path = ?",
+                (phash, width, height, file_path),
+            )
 
     def all_phashes(self) -> list[tuple[str, str]]:
         """Return every ``(file_path, phash)`` pair that has a hash stored."""
@@ -291,36 +291,36 @@ class DedupDB:
         moved_to: str | None = None,
     ) -> None:
         """Record what was done to one group member."""
-        self._conn.execute(
-            "UPDATE dedup_members SET action = ?, moved_to = ?, acted_at = ? "
-            "WHERE group_id = ? AND file_path = ?",
-            (action, moved_to, _now(), int(group_id), file_path),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dedup_members SET action = ?, moved_to = ?, acted_at = ? "
+                "WHERE group_id = ? AND file_path = ?",
+                (action, moved_to, _now(), int(group_id), file_path),
+            )
 
     def clear_action(self, group_id: int, file_path: str) -> None:
         """Forget the action recorded for one member (it did not happen)."""
-        self._conn.execute(
-            "UPDATE dedup_members SET action = NULL, moved_to = NULL, acted_at = NULL "
-            "WHERE group_id = ? AND file_path = ?",
-            (int(group_id), file_path),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dedup_members SET action = NULL, moved_to = NULL, acted_at = NULL "
+                "WHERE group_id = ? AND file_path = ?",
+                (int(group_id), file_path),
+            )
 
     def set_keep_path(self, group_id: int, keep_path: str | None) -> None:
         """Remember the copy being kept, from a group's first action on."""
-        self._conn.execute(
-            "UPDATE dedup_groups SET keep_path = ? WHERE id = ?", (keep_path, int(group_id))
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dedup_groups SET keep_path = ? WHERE id = ?", (keep_path, int(group_id))
+            )
 
     def mark_resolved(self, group_id: int, keep_path: str) -> None:
         """Stamp a group resolved and remember which copy was kept."""
-        self._conn.execute(
-            "UPDATE dedup_groups SET resolved_at = ?, keep_path = ? WHERE id = ?",
-            (_now(), keep_path, int(group_id)),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dedup_groups SET resolved_at = ?, keep_path = ? WHERE id = ?",
+                (_now(), keep_path, int(group_id)),
+            )
 
     def undo_group(self, group_id: int) -> int:
         """Clear every recorded action on a group and un-resolve it.
