@@ -25,6 +25,7 @@ Implementation notes:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import threading
 import time
@@ -233,7 +234,8 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
         return
 
     try:
-        deleted = prune_drift(db, prune_paths, only_missing=True)
+        kept: list[str] = []
+        deleted = prune_drift(db, prune_paths, only_missing=True, kept=kept)
     except Exception as exc:  # noqa: BLE001 — propagate as job error
         logger.exception("drift job: prune failed")
         with _JOB_LOCK:
@@ -247,7 +249,8 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
         job.done = len(prune_paths)
         # Keep the deleted-row sample short so the events panel stays
         # readable on a 22 k-photo library.
-        for path in prune_paths[:_RECENT_LIMIT]:
+        gone = (path for path in prune_paths if path not in kept)
+        for path in itertools.islice(gone, _RECENT_LIMIT):
             job.recent.append({"file_name": path, "status": "ok"})
         job.state = "done"
         job.finished_at = time.time()

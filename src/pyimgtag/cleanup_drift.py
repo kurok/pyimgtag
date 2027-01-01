@@ -251,6 +251,7 @@ def prune_drift(
     *,
     batch_size: int = 500,
     only_missing: bool = False,
+    kept: list[str] | None = None,
 ) -> int:
     """Delete every path in *paths* from ``processed_images``.
 
@@ -261,7 +262,8 @@ def prune_drift(
 
     With *only_missing* each batch is classified once more right before its
     statement, and only rows that are still ``disk_missing`` go: a drive can be
-    disconnected, or a file come back, while a long scan runs.
+    disconnected, or a file come back, while a long scan runs. The others are added
+    to *kept*.
 
     Returns the number of rows actually deleted (paths that were
     already gone are silently counted as 0).
@@ -271,9 +273,12 @@ def prune_drift(
         chosen = list(batch)
         if only_missing:
             in_use = functools.cache(_in_use)
-            chosen = [
-                p for p in chosen if _classify(p, None, _folder_in_use=in_use) == CAT_DISK_MISSING
-            ]
+            chosen = []
+            for path in batch:
+                if _classify(path, None, _folder_in_use=in_use) == CAT_DISK_MISSING:
+                    chosen.append(path)
+                elif kept is not None:
+                    kept.append(path)
         if chosen:
             deleted += db.delete_image_rows(chosen)
     return deleted
