@@ -17,15 +17,66 @@ alone leaves half the problem.
 
 from __future__ import annotations
 
+import contextlib
 import shutil
+import signal
 import subprocess  # nosec B404
+import sys
 import tempfile
 from pathlib import Path
+
+from pyimgtag import child_process
+
+#: Seconds that exiftool gets to clean up after its time limit.
+_STOP_SECONDS = 5
 
 
 def is_available() -> bool:
     """True when exiftool is on PATH."""
     return shutil.which("exiftool") is not None
+
+
+def _execute(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    with subprocess.Popen(  # noqa: S603  # nosec B603
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **child_process.own_group(),
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop(process)
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    """End *process* and, where it only launches the real exiftool, that one too.
+
+    Ctrl-C is the one signal on which exiftool removes its files. On Windows
+    Ctrl-Break takes its place: that can be sent to one group, launcher and all.
+    """
+    if process.pid > 1:
+        with contextlib.suppress(OSError, ValueError):
+            if sys.platform == "win32":
+                process.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                process.send_signal(signal.SIGINT)
+    try:
+        process.communicate(timeout=_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        if sys.platform == "win32":
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(  # noqa: S603  # nosec B603 B607
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],  # noqa: S607
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=_STOP_SECONDS,
+                )
+        process.kill()
+        process.wait()
 
 
 def run(args: list[str], *, timeout: int = 30, text: bool = True) -> subprocess.CompletedProcess:
@@ -54,6 +105,12 @@ def run(args: list[str], *, timeout: int = 30, text: bool = True) -> subprocess.
     JPEG thumbnail, say), and decoding that as text corrupts it silently: the
     call succeeds, the unit tests that mock it still pass, and the thumbnail is
     rubbish.
+
+    Ctrl-C does not reach exiftool and is raised when it has ended, so at the
+    latest when *timeout* is over. A write cut short would leave its temporary
+    file next to the photo, and exiftool refuses every later write while that
+    file exists. For the same reason a program that is too slow is asked to stop
+    before it is killed.
     """
     with tempfile.TemporaryDirectory(prefix="pyimgtag-exiftool-") as tmpdir:
         tmp = Path(tmpdir)
@@ -84,30 +141,34 @@ def run(args: list[str], *, timeout: int = 30, text: bool = True) -> subprocess.
         argfile = tmp / "args.txt"
         argfile.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
 
-        proc = subprocess.run(  # noqa: S603  # nosec B603 B607
-            [
-                args[0],
-                # How to decode the argument file's contents...
-                "-charset",
-                "UTF8",
-                # ...and how to treat the file names inside it. A separate
-                # setting with a separate default: on Windows exiftool
-                # otherwise takes file names to be in the system code page and
-                # opens them through the ANSI API, so a path it received
-                # perfectly well still resolves to a file that is not there.
-                # UTF8 switches it to the wide-character calls.
-                "-charset",
-                "filename=utf8",
-                "-@",
-                str(argfile),
-            ],
-            capture_output=True,
-            timeout=timeout,
-            # Ctrl-C in a terminal goes to the whole process group. A write that
-            # has begun must end, or it is reported as failed.
-            start_new_session=True,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
+        made = [Path(f"{arg}_exiftool_tmp") for arg in args[1:] if not arg.startswith("-")]
+        if "-o" in args[:-1]:
+            made.append(Path(args[args.index("-o") + 1]))  # written in place
+        made = [path for path in made if not path.exists()]
+        command = [
+            args[0],
+            # How to decode the argument file's contents...
+            "-charset",
+            "UTF8",
+            # ...and how to treat the file names inside it. A separate
+            # setting with a separate default: on Windows exiftool
+            # otherwise takes file names to be in the system code page and
+            # opens them through the ANSI API, so a path it received
+            # perfectly well still resolves to a file that is not there.
+            # UTF8 switches it to the wide-character calls.
+            "-charset",
+            "filename=utf8",
+            "-@",
+            str(argfile),
+        ]
+        with child_process.ctrl_c_waits():
+            try:
+                proc = _execute(command, timeout)
+            except subprocess.TimeoutExpired:
+                for path in made:
+                    with contextlib.suppress(OSError):
+                        path.unlink(missing_ok=True)
+                raise
 
     if not text:
         return proc

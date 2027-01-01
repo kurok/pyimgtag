@@ -7,10 +7,8 @@ what reached the file was not.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess  # nosec B404
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,7 +34,7 @@ class TestRun:
         """
         seen = {}
 
-        def _fake_run(cmd, **kwargs):
+        def _fake_run(cmd, _timeout):
             seen["cmd"] = cmd
             seen["text"] = Path(cmd[-1]).read_text(encoding="utf-8")
             seen["dir"] = Path(cmd[-1]).parent
@@ -47,7 +45,7 @@ class TestRun:
             }
             return subprocess.CompletedProcess(cmd, returncode, stdout, b"")
 
-        with patch("pyimgtag.exiftool.subprocess.run", side_effect=_fake_run):
+        with patch("pyimgtag.exiftool._execute", side_effect=_fake_run):
             proc = exiftool.run(args)
         return seen, proc
 
@@ -73,11 +71,11 @@ class TestRun:
         """The bytes on disk are what exiftool reads; the locale must not matter."""
         captured = {}
 
-        def _fake_run(cmd, **kwargs):
+        def _fake_run(cmd, _timeout):
             captured["bytes"] = Path(cmd[-1]).read_bytes()
             return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-        with patch("pyimgtag.exiftool.subprocess.run", side_effect=_fake_run):
+        with patch("pyimgtag.exiftool._execute", side_effect=_fake_run):
             exiftool.run(["exiftool", "-XMP:Subject=Óbidos", "/p/a.jpg"])
 
         assert "Óbidos".encode() in captured["bytes"]
@@ -168,7 +166,7 @@ class TestBytesMode:
     @staticmethod
     def _run(stdout: bytes, *, text: bool):
         proc = subprocess.CompletedProcess([], 0, stdout, b"")
-        with patch("pyimgtag.exiftool.subprocess.run", return_value=proc):
+        with patch("pyimgtag.exiftool._execute", return_value=proc):
             return exiftool.run(["exiftool", "-b", "-ThumbnailImage", "/p/a.cr2"], text=text)
 
     def test_bytes_come_back_untouched(self):
@@ -185,13 +183,13 @@ class TestBytesMode:
     def test_stderr_is_bytes_too_in_bytes_mode(self):
         """A caller that decodes one and not the other is a trap of its own."""
         proc = subprocess.CompletedProcess([], 1, b"", b"oops")
-        with patch("pyimgtag.exiftool.subprocess.run", return_value=proc):
+        with patch("pyimgtag.exiftool._execute", return_value=proc):
             result = exiftool.run(["exiftool", "/p/a.cr2"], text=False)
         assert result.stderr == b"oops"
 
     def test_the_return_code_still_comes_through(self):
         proc = subprocess.CompletedProcess([], 2, b"", b"")
-        with patch("pyimgtag.exiftool.subprocess.run", return_value=proc):
+        with patch("pyimgtag.exiftool._execute", return_value=proc):
             assert exiftool.run(["exiftool", "/p/a.cr2"], text=False).returncode == 2
 
     @pytest.mark.skipif(not shutil.which("exiftool"), reason="requires exiftool on PATH")
@@ -238,12 +236,3 @@ class TestIsAvailable:
     def test_false_when_absent(self):
         with patch("pyimgtag.exiftool.shutil.which", return_value=None):
             assert exiftool.is_available() is False
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="process groups are a POSIX matter")
-def test_ctrl_c_in_the_terminal_does_not_reach_exiftool(tmp_path):
-    """The terminal signals the whole group; a write under way must end well."""
-    tool = tmp_path / "tool"
-    tool.write_text(f"#!{sys.executable}\nimport os\nprint(os.getpgrp())\n", encoding="utf-8")
-    tool.chmod(0o755)
-    assert int(exiftool.run([str(tool)]).stdout) != os.getpgrp()

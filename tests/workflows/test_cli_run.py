@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 
 from pyimgtag.main import main
+from tests.e2e_support import child_env
+from tests.terminal import python_in_terminal
 from tests.workflows.library_seed import (
     OBIDOS,
     Album,
@@ -525,3 +527,64 @@ def test_a_failed_json_file_does_not_cost_the_csv_file(album: Album, model: Fake
     assert "Failed to write JSON to /dev/full" in result.stderr
     with open(table, encoding="utf-8", newline="") as handle:
         assert len(list(csv.DictReader(handle))) == 5
+
+
+_PHOTOS_RUN = """
+import sys
+from tests.no_apple_photos import refuse_apple_photos
+refuse_apple_photos()
+import pyimgtag.applescript_writer as writer
+import pyimgtag.commands.run as run
+from pyimgtag.main import main
+
+writer._OSASCRIPT = sys.argv.pop(1)
+writer._IS_MACOS = True
+writer.is_applescript_available = lambda: True
+run.get_platform_name = lambda: "Darwin"
+sys.exit(main(sys.argv[1:]))
+"""
+
+_PHOTOS_APP = """\
+import pathlib, re, sys, time
+home = pathlib.Path(__file__).parent
+name = re.search(r"[123][.]jpg", sys.argv[-1]).group()
+(home / "begun").touch()
+time.sleep(1)
+with open(home / "tagged", "a") as handle:
+    handle.write(name + "\\n")
+"""
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+@pytest.mark.skipif(sys.platform == "win32", reason="Photos and terminals are not on Windows")
+@pytest.mark.parametrize("jobs", ["1", "3"])
+def test_a_photo_stored_as_done_has_its_tags_in_photos_after_ctrl_c(
+    album: Album, model: FakeModel, jobs: str
+) -> None:
+    """A stand-in gets the scripts for Photos; Ctrl-C comes while it works."""
+    library = album.home / "Test.photoslibrary"
+    for number in range(1, 4):
+        save_photo(library / "originals" / f"{number}.jpg", number)
+    photos_app = album.home / "photos-app"
+    photos_app.write_text(f"#!{sys.executable}\n{_PHOTOS_APP}", encoding="utf-8")
+    photos_app.chmod(0o755)
+    script = album.home / "run.py"
+    script.write_text(_PHOTOS_RUN, encoding="utf-8")
+    command = [
+        *(str(script), str(photos_app), "run", "--photos-library", str(library)),
+        *("--ollama-url", model.url, "--db", str(album.db), "--cache-dir", str(album.cache)),
+        *("--no-web", "-j", jobs, "--write-back"),
+    ]
+    env = child_env(album.home, {"BROWSER": "true"})
+    env["PYTHONPATH"] += os.pathsep + str(Path(__file__).parents[2])
+    tagged = album.home / "tagged"
+
+    _code, shown = python_in_terminal(*command, env=env, begun=album.home / "begun", presses=1)
+
+    stored = set(images(album.db))
+    assert "Write-back failed" not in shown
+    assert stored <= set(tagged.read_text(encoding="utf-8").split()), shown
+    code, shown = python_in_terminal(*command, env=env, begun=album.home / "begun")
+    assert code == 0, shown
+    assert set(images(album.db)) == {"1.jpg", "2.jpg", "3.jpg"}
+    assert set(tagged.read_text(encoding="utf-8").split()) == {"1.jpg", "2.jpg", "3.jpg"}

@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`watch` could hang on Ctrl-C or SIGTERM** (#538) when the signal arrived at one moment of the wait between two polls.
 - **`run --resume-from-db` erased the stored date, GPS and place** of a photo whose file has none, and the place also when a lookup failed (#538). It now only adds to what is stored.
 - **`-j` could lose all further output** (#538) when exiftool is not installed: progress, write failures, the summary and `--jsonl-stdout` rows went nowhere after two photos were read at the same time.
-- **Ctrl-C could hang `run -j` and `judge -j`** (#538). The first one now ends the run after the calls in flight, the second one stops at once. No answer of the model is dropped by the first one, and a metadata write under way ends normally.
+- **Ctrl-C could hang `run -j` and `judge -j`** (#538). The first one now ends the run after the calls in flight, the second one stops at once. No answer of the model is dropped by the first one, and a metadata write under way, into a file or into Apple Photos, ends before the run does.
+- **A write that exiftool did not finish in time blocked every later write to that photo** (#538), because its temporary file stayed behind.
 - **`judge` replaced a rating with a made-up one** (#538): a score outside 1 to 10 was moved to the nearest limit, and a reply without a score became a 5. Both are now failed answers, and the photo keeps the score it had.
 - **`run` writes the CSV file** also when the JSON file could not be written (#538).
 - **`immich-sync` could lose tags** (#539): immich rewrites an asset's sidecar after each tagging call, so a photo with two or more tags often kept only some of them although the command reported success. All tags of an asset are now sent in one call. Run `immich-sync --apply` again to restore missing tags.

@@ -1648,9 +1648,10 @@ def test_osascript_is_launched_from_exactly_one_place():
         for node in _ast.walk(tree)
         if isinstance(node, _ast.Call)
         and _ast.unparse(node.func) == "subprocess.run"
-        and "/usr/bin/osascript" in _ast.unparse(node)
+        and "_OSASCRIPT" in _ast.unparse(node)
     ]
     assert len(launches) == 1
+    assert _ast.unparse(tree).count("'/usr/bin/osascript'") == 1
 
 
 @pytest.mark.parametrize(
