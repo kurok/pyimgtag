@@ -585,3 +585,36 @@ def test_an_offset_past_the_end_shows_the_first_page(page: Page, tmp_path: Path)
         # The address was replaced, not added to: Back leaves the page at once.
         page.go_back()
         expect(page).to_have_url(base + "/about/")
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("typed_only", [False, True], ids=["searched", "typed"])
+def test_the_form_shows_the_search_that_back_returns_to(
+    page: Page, tmp_path: Path, typed_only: bool
+) -> None:
+    """A browser puts old form values back after the script has filled the form."""
+    lib = _many(tmp_path, trips=25, others=5)
+    with S.serve(lib) as base:
+        page.goto(base + "/query?tag=trip&limit=10")
+        _expect_page(page, 1, 10)
+        _button(page, "Next").click()
+        _expect_page(page, 11, 20)
+        if typed_only:
+            steps = 1
+            page.locator("#f_tag").fill("home")
+            page.locator("#f_sort").select_option("path_desc")
+        else:
+            steps = 2
+            _search(page, tag="home", sort="path_desc")
+            expect(page.locator("#count")).to_have_text("5 results")
+        page.goto(base + "/tags")
+        expect(page.locator("#status")).to_have_text("2 tags")
+        # Several steps at once, as the menu of the Back button does.
+        page.evaluate(f"setTimeout(() => history.go(-{steps}))")
+
+        _expect_page(page, 11, 20)
+        expect(page.locator("#f_tag")).to_have_value("trip")
+        expect(page.locator("#f_sort")).to_have_value("path_asc")
+        page.wait_for_load_state("load")
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(21, 25))
