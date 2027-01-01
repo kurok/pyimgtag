@@ -150,6 +150,15 @@ document.querySelectorAll('.filter-card input').forEach(el => {
   });
 });
 
+// Zero matches and nothing to match are different answers.
+async function libraryIsEmpty() {
+  try {
+    return (await apiFetch('/review/api/stats')).total === 0;
+  } catch (_err) {
+    return false;
+  }
+}
+
 async function search() {
   const params = new URLSearchParams();
   const add = (id, key) => {
@@ -188,8 +197,13 @@ async function search() {
   count.textContent = rows.length === 1 ? '1 result' : rows.length + ' results';
   wrap.innerHTML = '';
   if (!rows.length) {
-    renderEmpty(wrap, 'No images match these filters',
-                'Loosen or clear a filter and search again.');
+    if (await libraryIsEmpty()) {
+      renderEmpty(wrap, 'No photos in the library yet', 'Tag a folder of photos first:',
+                  'pyimgtag run --input-dir <folder>');
+    } else {
+      renderEmpty(wrap, 'No images match these filters',
+                  'Loosen or clear a filter and search again.');
+    }
     return;
   }
 

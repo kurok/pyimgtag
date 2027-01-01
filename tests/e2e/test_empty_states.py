@@ -52,10 +52,10 @@ def test_the_idle_dashboard_shows_the_library_total_and_links(page, empty_base_u
     expect(empty.get_by_role("link", name="Insights")).to_have_attribute("href", "/insights")
 
 
-def test_a_query_with_no_matches_says_so(page, empty_base_url: str) -> None:
+def test_a_query_of_an_empty_library_says_so(page, empty_base_url: str) -> None:
     page.goto(empty_base_url + "/query/")
     page.get_by_role("button", name="Search").click()
-    expect(page.locator("#results .empty")).to_contain_text("No images match these filters")
+    expect(page.locator("#results .empty")).to_contain_text("No photos in the library yet")
     expect(page.locator("#count")).to_have_text("0 results")
 
 
