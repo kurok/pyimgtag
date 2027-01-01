@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which audit part to run"
+        description: "Which part to run: 1, 2, all of both, or the pass/fail acceptance checks"
         type: choice
-        options: [ "1", "2", "all" ]
+        options: [ "1", "2", "all", "acceptance" ]
         default: "2"
 
 permissions:
@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   windows-ux-audit:
+    if: inputs.part != 'acceptance'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -68,4 +69,51 @@ jobs:
             audit-logs/
             audit1.out
             audit2.out
+          if-no-files-found: warn
+
+  # Pass/fail checks of a built wheel, see scripts/ux/windows_acceptance.py.
+  windows-acceptance:
+    if: inputs.part == 'acceptance'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: [ "3.12", "3.14" ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the wheel takes its version from the tags
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build the wheel and install it into a new environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir C:\pw\dist
+          python -m venv C:\pw\venv
+          $wheel = (Get-ChildItem C:\pw\dist\*.whl).FullName
+          C:\pw\venv\Scripts\python -m pip install "$wheel[heic,review,dedup,vocab,mcp]"
+
+      - name: Install exiftool
+        shell: pwsh
+        run: choco install exiftool -y --no-progress
+
+      - name: Run the acceptance checks
+        shell: pwsh
+        run: C:\pw\venv\Scripts\python scripts\ux\windows_acceptance.py C:\pw\work
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-acceptance-py${{ matrix.python-version }}
+          path: |
+            C:\pw\work\report.json
+            C:\pw\work\*.log
           if-no-files-found: warn
