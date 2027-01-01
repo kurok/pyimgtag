@@ -904,6 +904,9 @@ class TestLazyPhotoscriptImport:
             # Restore previous state so other tests are not affected.
             if saved is not None:
                 sys.modules[mod_name] = saved
+                # The import also replaced the attribute of the package. Left so,
+                # a later test would patch one module and run the other one.
+                importlib.import_module("pyimgtag").applescript_writer = saved
             if ps_saved is not None:
                 sys.modules["photoscript"] = ps_saved
 
