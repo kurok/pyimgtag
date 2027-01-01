@@ -309,3 +309,28 @@ def test_ctrl_c_while_the_pool_lock_is_held_does_not_hang():
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
     )
     assert done.stdout.strip() == "True True [0, 1]", done.stderr
+
+
+def test_ctrl_c_during_finalize_does_not_drop_the_answer():
+    """Its model call is paid for, so it is stored before the run ends."""
+    script = textwrap.dedent(
+        """
+        import signal
+        from pyimgtag.concurrent_pipeline import run_pipeline
+
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        kept, asked = [], []
+
+        def finalize(seq, item, result):
+            if item == 1:
+                signal.raise_signal(signal.SIGINT)
+            kept.append(item)
+
+        stopped = run_pipeline(range(200), lambda i: asked.append(i) or i, finalize, jobs=2)
+        print(stopped, kept == sorted(asked), len(asked) < 200)
+        """
+    )
+    done = subprocess.run(  # nosec B603
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout.strip() == "True True True", done.stderr

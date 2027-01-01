@@ -182,9 +182,10 @@ class _CtrlC:
     """Holds back Ctrl-C while the main thread shares locks with the workers.
 
     A ``KeyboardInterrupt`` can be raised right after such a lock was taken and
-    leave it taken, and then no worker can ever report its result. So the first
-    Ctrl-C only sets a flag that :meth:`check` turns into the exception. It is
-    raised at once inside :meth:`allowed`, and the second time anywhere.
+    leave it taken, and then no worker can ever report its result. Raised while
+    a result is finalized, it drops an answer of the model. So the first Ctrl-C
+    only sets a flag that :meth:`check` turns into the exception. It is raised
+    at once inside :meth:`allowed`, and the second time anywhere.
 
     Does nothing off the main thread or when the program has its own handler.
     """
@@ -219,7 +220,7 @@ class _CtrlC:
 
     @contextlib.contextmanager
     def allowed(self) -> Iterator[None]:
-        """Let Ctrl-C through at once: no lock is shared with a worker here."""
+        """Let Ctrl-C through at once: nothing can be lost here."""
         self._allowed = True
         try:
             yield
@@ -277,20 +278,17 @@ def run_pipeline(
     exhausted = False
     interrupted = False
 
-    def _flush(draining: bool = False) -> None:
+    def _flush() -> None:
         # ``next_seq`` advances *before* the callback so a KeyboardInterrupt
         # raised inside ``finalize`` can neither re-run it nor wedge the buffer.
         nonlocal next_seq
         while next_seq in buffer:
-            if not draining:
-                ctrl_c.check()  # before the result is taken, so none is lost
             result = buffer.pop(next_seq)
             item = items_by_seq.pop(next_seq)
             seq = next_seq
             next_seq += 1
             if result is not _SKIPPED and result is not None:
-                with contextlib.nullcontext() if draining else ctrl_c.allowed():
-                    finalize(seq, item, result)
+                finalize(seq, item, result)
 
     ctrl_c = _CtrlC()
     executor = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="pyimgtag-worker")
@@ -359,7 +357,7 @@ def run_pipeline(
                         logger.warning("Worker failed while draining after interrupt: %s", exc)
                         buffer[seq] = _SKIPPED
                 pending.clear()
-                _flush(draining=True)
+                _flush()
         finally:
             executor.shutdown(wait=True)
             _publish(session, 0, jobs)

@@ -103,6 +103,10 @@ def run(args: list[str], *, timeout: int = 30, text: bool = True) -> subprocess.
             ],
             capture_output=True,
             timeout=timeout,
+            # Ctrl-C in a terminal goes to the whole process group. A write that
+            # has begun must end, or it is reported as failed.
+            start_new_session=True,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
 
     if not text:

@@ -7,8 +7,10 @@ what reached the file was not.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess  # nosec B404
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -236,3 +238,12 @@ class TestIsAvailable:
     def test_false_when_absent(self):
         with patch("pyimgtag.exiftool.shutil.which", return_value=None):
             assert exiftool.is_available() is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are a POSIX matter")
+def test_ctrl_c_in_the_terminal_does_not_reach_exiftool(tmp_path):
+    """The terminal signals the whole group; a write under way must end well."""
+    tool = tmp_path / "tool"
+    tool.write_text(f"#!{sys.executable}\nimport os\nprint(os.getpgrp())\n", encoding="utf-8")
+    tool.chmod(0o755)
+    assert int(exiftool.run([str(tool)]).stdout) != os.getpgrp()
