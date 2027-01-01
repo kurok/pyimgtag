@@ -231,9 +231,7 @@ def test_get_thumbnail_is_a_jpeg_of_the_requested_size(library: dict) -> None:
 
 
 @pytest.mark.workflow("MCP-04", case="safety", kind="real")
-def test_get_thumbnail_returns_no_image_for_an_unknown_file(
-    library: dict, tmp_path: Path
-) -> None:
+def test_get_thumbnail_returns_no_image_for_an_unknown_file(library: dict, tmp_path: Path) -> None:
     stranger = tmp_path / "stranger.jpg"
     Image.new("RGB", (64, 64), "red").save(stranger)
     own = tmp_path / "own"

@@ -45,10 +45,16 @@ def cli_row(library: dict, name: str) -> dict:
     return row
 
 
+def needs_dashboard() -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("uvicorn")
+
+
 def web_row(library: dict, name: str) -> dict:
     """The record the dashboard API serves for one photo."""
     import requests
 
+    needs_dashboard()
     with dashboard(library["db"], library["root"]) as base:
         got = requests.get(
             f"{base}/review/api/images", params={"file": library["paths"][name]}, timeout=30
@@ -242,6 +248,7 @@ def test_rename_person_renames_and_confirms_one_cluster(library: dict) -> None:
     assert "Carla" in [p["label"] for p in listed["people"]]
     import requests
 
+    needs_dashboard()
     with dashboard(library["db"], library["root"]) as base:
         people = requests.get(f"{base}/faces/api/persons", timeout=30).json()
     assert [p["label"] for p in people if p["id"] == target] == ["Carla"]

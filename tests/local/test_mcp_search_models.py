@@ -1,9 +1,9 @@
 """MCP-10 with the real CLIP model. Local only: the default run ignores it.
 
 Needs the [search] and [mcp] extras and the model files in the folder named by
-``PYIMGTAG_TEST_CLIP_DIR`` (a copy of the search model cache)::
+``PYIMGTAG_SEARCH_MODEL_DIR`` (a copy of the search model cache)::
 
-    PYIMGTAG_TEST_CLIP_DIR=DIR pytest tests/local/test_mcp_search_models.py \\
+    PYIMGTAG_SEARCH_MODEL_DIR=DIR pytest tests/local/test_mcp_search_models.py \\
         --override-ini='addopts='
 """
 
@@ -27,9 +27,9 @@ from tests.workflows.mcp_support import ask  # noqa: E402
 
 @pytest.mark.workflow("MCP-10", case="success", kind="real")
 def test_search_photos_finds_the_matching_picture_like_the_cli(tmp_path: Path) -> None:
-    models = os.environ.get("PYIMGTAG_TEST_CLIP_DIR")
+    models = os.environ.get("PYIMGTAG_SEARCH_MODEL_DIR")
     if not models:
-        pytest.skip("set PYIMGTAG_TEST_CLIP_DIR to a folder with the CLIP model files")
+        pytest.skip("set PYIMGTAG_SEARCH_MODEL_DIR to a folder with the CLIP model files")
     photos = tmp_path / "photos"
     photos.mkdir()
     for colour in ("red", "green", "blue"):
