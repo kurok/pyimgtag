@@ -554,7 +554,8 @@ def _build_album_applescript(album_name: str, file_names: list[str]) -> str:
     Deliberately additive. The script creates the album when it is missing and
     adds membership; it never removes a photo from an album, moves it, or
     deletes anything. An album the user has curated by hand only ever gains
-    the photos this event contains.
+    the photos this event contains. When Photos has none of them, no empty
+    album is made.
     """
     safe_album = _escape_applescript_string(album_name)
     lookups = "\n".join(
@@ -566,6 +567,10 @@ def _build_album_applescript(album_name: str, file_names: list[str]) -> str:
         for name in file_names
     )
     return f"""tell application "Photos"
+  count of media items -- an error here if Photos may not be controlled
+  set matches to {{}}
+{lookups}
+  if (count of matches) is 0 then return 0
   set albumName to "{safe_album}"
   set targetAlbum to missing value
   repeat with a in albums
@@ -577,11 +582,7 @@ def _build_album_applescript(album_name: str, file_names: list[str]) -> str:
   if targetAlbum is missing value then
     set targetAlbum to make new album named albumName
   end if
-  set matches to {{}}
-{lookups}
-  if (count of matches) > 0 then
-    add matches to targetAlbum
-  end if
+  add matches to targetAlbum
   return (count of matches)
 end tell"""
 

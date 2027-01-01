@@ -999,6 +999,8 @@ you edit or tag the photo, the next run adds a second copy.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
+The first of several events that share a name keeps the plain album name; each
+later one gets its date or its id added.
 
 Events compose with the rest of the query surface:
 
