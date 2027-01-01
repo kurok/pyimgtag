@@ -552,7 +552,11 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
 
 
 def _handle_faces_apply(args: argparse.Namespace) -> int:
-    """Write person keywords to image metadata."""
+    """Write person keywords to image metadata.
+
+    Returns:
+        1 when writes were asked for and every one failed, else 0.
+    """
     with ProgressDB(db_path=args.db) as db:
         persons = db.get_persons()
         if not persons:
@@ -586,7 +590,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         print("No face-to-person assignments to write.", file=sys.stderr)
         return 0
 
-    written = 0
+    written = failed = 0
     for image_path, keywords in sorted(image_keywords.items()):
         if args.dry_run:
             print(f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
@@ -598,6 +602,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
 
         err = _write_person_keywords(image_path, keywords, args)
         if err:
+            failed += 1
             print(f"  {Path(image_path).name}: FAILED - {err}", file=sys.stderr)
         else:
             written += 1
@@ -613,7 +618,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     else:
         print(f"\n{len(image_keywords)} image(s) have person keywords.", file=sys.stderr)
         print("Use --write-exif or --sidecar-only to write them to files.", file=sys.stderr)
-    return 0
+    return 1 if failed and not written else 0
 
 
 def _handle_faces_import_photos(args: argparse.Namespace) -> int:

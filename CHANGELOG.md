@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Reproducible local test reports** (#536): the Docker checks save hashes, versions, durations and every darktable field for both catalogs, with exit codes that separate a broken run from a real difference. Tests can name the feature checklist row they cover.
+- **digiKam import check** (#537): `run-controls.py` imports all control photos into fresh darktable and digiKam catalogs. The docs list what each reader shows, and say that digiKam has no importer for the `export --format digikam` file.
 
 ### Fixed
 - **Faces bookkeeping** (#538): a later `faces cluster` run no longer gives a second person a label such as `Person 1` that is already taken, whatever its case, `faces review` no longer counts faces in the trash as unassigned, and `faces cluster`, `reset`, `reset-untrusted`, `recluster` and `match-references` refuse a `--db` that does not exist instead of creating an empty one. Labels that two people already share in a database are not changed; rename one of them in `faces ui`.
@@ -18,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Face model download** (#538): the fallback that fetches the dlib model files when `face_recognition_models` is not importable asked a host that answers 404. It now downloads from one pinned commit of the package's repository, checks each file against a pinned SHA-256, and names the reason when it fails. The downloaded files are also found by face_recognition 1.4, which looks for a package directory instead of asking for each path; before, `faces scan` ended in `ValueError: face_recognition_models.__spec__ is None`. The folder in `PYIMGTAG_FACE_MODEL_DIR` may be read-only. Nothing is downloaded when `face_recognition` itself is not installed.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
+- **Capture dates stay exact** (#537): a metadata write no longer cuts the time zone and the fractions of a second off XMP dates, and adds no date fields of its own.
+- **Long IPTC keywords** (#537) are cut to the 64 bytes of the format between two letters. A repeated merge adds no more copies of them. Keywords that an older version cut inside a letter stay in the file.
+- **New XMP sidecars** (#537) get the new caption, rating and keywords when the photo already has its own, and keep its exact XMP dates. A missing photo is an error and leaves no sidecar. A failed write never deletes a sidecar that another program has just made.
+- **`events apply --export-dir` can be repeated** (#537): it finds its own links and copies, numbered ones too, and adds no duplicates. With `--copy` it knows a copy only while the photo is unchanged.
+- **`faces apply` exits 1** (#537) when it was asked to write and every write failed, as `events apply` does.
 - **`immich-sync` could lose tags** (#539): immich rewrites an asset's sidecar after each tagging call, so a photo with two or more tags often kept only some of them although the command reported success. All tags of an asset are now sent in one call. Run `immich-sync --apply` again to restore missing tags.
 - **Semantic search with tokenizers 1.0** (#539): `search`, the dashboard search and MCP `search_photos` no longer fail with `'Tokenizer' object has no attribute 'encode'`.
 - **MCP `export_photos`** (#539): two exports running at once no longer lose one of two files with the same name, a failed copy leaves no partial file, and a folder name with a NUL character is reported as an error on Windows too.

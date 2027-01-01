@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import filecmp
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -528,6 +529,34 @@ def _apply(args: argparse.Namespace, db: ProgressDB) -> int:
     return 1
 
 
+def _album_entry(folder: Path, source: Path, taken: set[Path]) -> tuple[Path, bool]:
+    """Where *source* belongs in *folder*, and whether an earlier run put it there.
+
+    Photos of one name become ``IMG_1.jpg``, ``IMG_1_2.jpg``, ... in a stable
+    order. Every numbered name is compared with the source, so that a second
+    run finds its own links and copies and does not add more. An entry in
+    *taken* belongs to another photo of this run, even when the bytes match.
+    """
+    number = 1
+    while True:
+        entry = folder / (source.name if number == 1 else f"{source.stem}_{number}{source.suffix}")
+        if not (entry.exists() or entry.is_symlink()):
+            return entry, False
+        if entry not in taken and _is_album_entry_of(entry, source):
+            return entry, True
+        number += 1
+
+
+def _is_album_entry_of(entry: Path, source: Path) -> bool:
+    """True when *entry* links to *source* or is a copy of it."""
+    try:
+        return entry.resolve() == source.resolve() or (
+            not entry.is_symlink() and filecmp.cmp(entry, source, shallow=False)
+        )
+    except OSError:
+        return False
+
+
 def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
     import os
     import shutil
@@ -546,25 +575,15 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
         if not dry_run:
             folder.mkdir(exist_ok=True)
         made += 1
+        taken: set[Path] = set()
         for source in sorted(db.event_paths(event["id"])):
             src = Path(source)
             abs_src = Path(os.path.abspath(src))
-            dest = folder / src.name
-            if dest.exists() or dest.is_symlink():
-                try:
-                    same = dest.resolve() == abs_src.resolve()
-                except OSError:
-                    same = False
-                if same:
-                    skipped += 1
-                    continue
-                stem, suffix = src.stem, src.suffix
-                idx = 2
-                while (folder / f"{stem}_{idx}{suffix}").exists() or (
-                    folder / f"{stem}_{idx}{suffix}"
-                ).is_symlink():
-                    idx += 1
-                dest = folder / f"{stem}_{idx}{suffix}"
+            dest, done = _album_entry(folder, abs_src, taken)
+            taken.add(dest)
+            if done:
+                skipped += 1
+                continue
             if dry_run:
                 linked += 1
                 continue

@@ -237,8 +237,8 @@ Examples:
         "Export the whole library for another photo manager",
         "Dump everything the database knows -- tags, places, judge scores, the\n"
         "event each photo belongs to -- in a format another tool can read.\n"
-        "csv and json are flat; digikam is a tag-tree XML for digiKam's tag\n"
-        "importer.",
+        "csv and json are flat; digikam is the tag tree as XML. digiKam itself\n"
+        "reads the tree from the photos: run --write-exif --hierarchical-keywords.",
         """\
 Examples:
   pyimgtag export --format csv --output library.csv

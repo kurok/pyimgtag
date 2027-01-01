@@ -42,6 +42,8 @@ For an untracked test file, run `git add -N FILE` in the checkout first. Or copy
 | `qa/Photos.dockerfile` and `qa/darktable.sh` | Linux darktable CLI imports of the generated fixtures, one new catalog per setting |
 | `qa/read-darktable.py` | Compares a catalog with the manifest, file by file |
 | `qa/expected.json` | The expected names, paths, rating and caption, typed by hand |
+| `run-controls.py` | Imports all control photos into darktable and digiKam, see [below](#import-all-controls-into-darktable-and-digikam) |
+| `qa/Digikam.dockerfile`, `qa/digikam.sh` and `qa/read-digikam.py` | digiKam in Docker, and the comparison of its catalog |
 | `logs/` | One directory per run |
 | `share/control/` | Generated six-subject baseline and synthetic IPTC comparison files |
 | `share/updated/` | Fixture from the newest run. Empty if that run produced none |
@@ -140,6 +142,18 @@ The first file then lists `Tags|injected` as missing and `Tags|castle` as unexpe
 
 Guest logs of `Start.command` include `tart.log`, `resize.log`, `guest-version.txt` and `guest-disk.txt` when available. A missing guest-agent response may mean the guest lacks the Tart agent. Check the VM window as well.
 
+### Import all controls into darktable and digiKam
+
+After a `Linux.command` run in the same directory:
+
+```zsh
+python3 run-controls.py
+```
+
+It makes the control photos with `Prepare-controls.py` and imports them into two new darktable catalogs (default and caption import) and three new digiKam catalogs. The first run builds the digiKam image, which takes a few minutes. The exit codes are those [above](#exit-codes). Every tagged control must show the seven flat names in darktable, so the run ends with exit code 1 today. [The results](VM-RESULTS.md#all-seven-controls) say which differences are known.
+
+Each run has its own directory below `reader-logs/` with `report.json`, `normalized.json`, the catalogs as text and JSON, and a screenshot of digiKam. digiKam runs under Xvfb. `qa/digikam.sh` adds the photo folder to its new database, because digiKam offers that only in a dialog. The three copies of the bare JPEG have a catalog each, because digiKam gives byte-identical photos the same tags.
+
 ## Link a test to the checklist
 
 A test names the row of [the feature checklist](FEATURE-COVERAGE.csv) that it covers. Put it in `tests/workflows/`. These tests belong to the default suite, so they need no network and must pass on Linux, macOS and Windows. The marker also works in the browser suites `tests/e2e/` and `tests/local/`, which you run separately.
@@ -162,7 +176,7 @@ PYIMGTAG_WORKFLOW_REPORT=workflows.json python -m pytest tests/workflows -q
 
 Each row has a `summary` with the worst outcome per kind and case: `passed`, `failed`, `skipped`, `xfailed` or `missing`. Skipped tests keep their reason. If `exit_status` is not 0 or `unattributed_failures` is not empty, the run is not evidence. The Docker run saves the same data in `suite/workflows.json` and `normalized.json`.
 
-You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
+You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. It also blocks both ways to Apple Photos in the test process, `osascript` and the `photoscript` package, so a test does not start the Photos app, or read or change your library. That does not cover `pyimgtag` commands that a test starts as a separate process: give those a `PATH` without `osascript`, or replace the Photos call. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
 
 **Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test function whose marker has the same ID, case and kind, without a `[parameter]` suffix, or a heading in a document below `docs/`. The checker reads the source code, so write the marker values as plain strings. It does not know whether the test passed.
 

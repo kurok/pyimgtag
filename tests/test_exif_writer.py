@@ -12,7 +12,6 @@ import pytest
 from pyimgtag.exif_writer import (
     RAW_SIDECAR_ONLY_EXTENSIONS,
     SUPPORTED_DIRECT_WRITE_EXTENSIONS,
-    _read_date_fields,
     diff_metadata,
     is_exiftool_available,
     read_existing_metadata,
@@ -70,23 +69,16 @@ class TestWriteExifDescription:
             side_effect=list(side_effects),
         )
 
-    def _date_read_result(self, dates=None):
-        """Return a CompletedProcess for the date-reading exiftool call."""
-        info = dates or {}
-        return _make_completed_process(0, stdout=json.dumps([info]))
-
     def test_success_returns_none(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 result = write_exif_description(
                     "/path/photo.jpg", description="A sunset", keywords=["sunset", "beach"]
                 )
                 assert result is None
-                # Second call is the write
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-ImageDescription=A sunset" in cmd
                 assert "-XMP:Description=A sunset" in cmd
                 assert "-IPTC:Caption-Abstract=A sunset" in cmd
@@ -98,22 +90,20 @@ class TestWriteExifDescription:
     def test_writes_xpkeywords(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 write_exif_description("/path/photo.jpg", keywords=["tag1", "tag2"])
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-XPKeywords=tag1;tag2" in cmd
 
     def test_description_only(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 result = write_exif_description("/path/photo.jpg", description="A sunset")
                 assert result is None
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-ImageDescription=A sunset" in cmd
                 # No keyword args
                 kw_args = [a for a in cmd if "Keywords" in a and a != "-XPKeywords="]
@@ -122,12 +112,11 @@ class TestWriteExifDescription:
     def test_keywords_only(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 result = write_exif_description("/path/photo.jpg", keywords=["tag1", "tag2"])
                 assert result is None
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 desc_args = [a for a in cmd if a.startswith("-ImageDescription=")]
                 assert not desc_args
 
@@ -144,7 +133,6 @@ class TestWriteExifDescription:
     def test_nonzero_exit_with_stderr(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(1, stderr="File not found"),
             ):
                 result = write_exif_description("/path/photo.jpg", description="test")
@@ -154,7 +142,6 @@ class TestWriteExifDescription:
     def test_nonzero_exit_no_stderr(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(1, stderr=""),
             ):
                 result = write_exif_description("/path/photo.jpg", description="test")
@@ -164,7 +151,6 @@ class TestWriteExifDescription:
     def test_timeout(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 subprocess.TimeoutExpired(cmd="exiftool", timeout=30),
             ):
                 result = write_exif_description("/path/photo.jpg", description="test")
@@ -174,7 +160,6 @@ class TestWriteExifDescription:
     def test_oserror(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 OSError("No such file"),
             ):
                 result = write_exif_description("/path/photo.jpg", description="test")
@@ -185,11 +170,10 @@ class TestWriteExifDescription:
         """Should clear IPTC:Keywords, XMP:Subject, and XPKeywords before setting new ones."""
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 write_exif_description("/path/photo.jpg", keywords=["new"])
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 # Clear args should come before set args
                 clear_kw_idx = cmd.index("-IPTC:Keywords=")
                 set_kw_idx = cmd.index("-IPTC:Keywords=new")
@@ -198,44 +182,32 @@ class TestWriteExifDescription:
     def test_file_path_is_last_arg(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 write_exif_description("/path/photo.jpg", description="test")
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert cmd[-1] == "/path/photo.jpg"
 
-    def test_preserves_date_fields(self):
-        """Date fields read before write should be restored in the write command."""
-        dates = {"DateTimeOriginal": "2026:04:01 10:30:00", "CreateDate": "2026:04:01 10:30:00"}
-        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(
-                self._date_read_result(dates),
-                _make_completed_process(0),
-            ) as mock_run:
-                write_exif_description("/path/photo.jpg", description="test")
-                cmd = mock_run.call_args_list[1][0][0]
-                assert "-DateTimeOriginal=2026:04:01 10:30:00" in cmd
-                assert "-CreateDate=2026:04:01 10:30:00" in cmd
+    def test_no_date_is_read_or_written(self):
+        """ExifTool changes named tags only, so there is nothing to restore.
 
-    def test_date_read_failure_does_not_block_write(self):
-        """If date reading fails, the write should still proceed (just without date restoration)."""
+        Copying the dates back used to cut the time zone and the fractions of a
+        second off the XMP dates. tests/workflows/test_metadata_formats.py
+        checks the files.
+        """
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(
-                _make_completed_process(1),  # date read fails
-                _make_completed_process(0),  # write succeeds
-            ):
-                result = write_exif_description("/path/photo.jpg", description="test")
-                assert result is None
+            with self._patch_run(_make_completed_process(0)) as mock_run:
+                write_exif_description("/path/photo.jpg", description="test", keywords=["k"])
+                assert mock_run.call_count == 1
+                assert not [a for a in mock_run.call_args_list[0][0][0] if "Date" in a]
 
     def test_writes_user_comment(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(
-                self._date_read_result(),
                 _make_completed_process(0),
             ) as mock_run:
                 write_exif_description("/path/photo.jpg", description="A sunset photo")
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-UserComment=A sunset photo" in cmd
 
 
@@ -248,34 +220,31 @@ class TestWriteExifDescriptionFormats:
             side_effect=list(side_effects),
         )
 
-    def _date_read_result(self):
-        return _make_completed_process(0, stdout=json.dumps([{}]))
-
     def test_fmt_xmp_writes_only_xmp_description(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description("/p/photo.jpg", description="desc", fmt="xmp")
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-XMP:Description=desc" in cmd
                 assert "-ImageDescription=desc" not in cmd
                 assert "-IPTC:Caption-Abstract=desc" not in cmd
 
     def test_fmt_iptc_writes_only_iptc_description(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description("/p/photo.jpg", description="desc", fmt="iptc")
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-IPTC:Caption-Abstract=desc" in cmd
                 assert "-ImageDescription=desc" not in cmd
                 assert "-XMP:Description=desc" not in cmd
 
     def test_fmt_exif_writes_only_exif_fields(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description(
                     "/p/photo.jpg", description="desc", keywords=["kw"], fmt="exif"
                 )
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-ImageDescription=desc" in cmd
                 assert "-UserComment=desc" in cmd
                 assert "-XPKeywords=kw" in cmd
@@ -287,9 +256,9 @@ class TestWriteExifDescriptionFormats:
         pairs per keyword, no clearing args, no list-replacing '=' assignments,
         and no XPKeywords (a flat string that cannot be merged)."""
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description("/p/photo.jpg", keywords=["kw"], merge=True)
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 # Remove-then-add pairs, in that order.
                 assert cmd.index("-IPTC:Keywords-=kw") < cmd.index("-IPTC:Keywords+=kw")
                 assert cmd.index("-XMP:Subject-=kw") < cmd.index("-XMP:Subject+=kw")
@@ -301,19 +270,33 @@ class TestWriteExifDescriptionFormats:
                 # XPKeywords skipped entirely in merge mode.
                 assert not any(a.startswith("-XPKeywords") for a in cmd)
 
+    @pytest.mark.parametrize("merge", [False, True])
+    def test_iptc_keywords_are_cut_at_64_bytes_between_letters(self, merge):
+        """ExifTool cuts in the middle of a letter, and a merge then never matches."""
+        long = "x" + "Ó" * 60  # byte 64 is the first half of a letter
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with self._patch_run(_make_completed_process(0)) as mock_run:
+                write_exif_description("/p/photo.jpg", keywords=[long, long + "!"], merge=merge)
+        values = [a for a in mock_run.call_args_list[0][0][0] if a.startswith("-IPTC:Keywords")]
+        cut = "x" + "Ó" * 31
+        expected = [f"-={cut}", f"+={cut}"] if merge else ["=", f"={cut}"]
+        assert values == [f"-IPTC:Keywords{value}" for value in expected]
+
     def test_no_merge_clears_keywords(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description("/p/photo.jpg", keywords=["kw"], merge=False)
-                cmd = mock_run.call_args_list[1][0][0]
+                cmd = mock_run.call_args_list[0][0][0]
                 assert "-IPTC:Keywords=" in cmd  # clear step present
 
 
 class TestWriteXmpSidecar:
-    def _patch_run(self, *side_effects):
+    def _patch_run(self, *side_effects, new=True):
+        """Patch exiftool. A *new* sidecar starts with a pass that copies the source."""
+        copy_pass = [_make_completed_process(1, stderr="Nothing to write")] if new else []
         return patch(
             "pyimgtag.exif_writer._run_exiftool",
-            side_effect=list(side_effects),
+            side_effect=[*copy_pass, *side_effects],
         )
 
     def test_nothing_to_write_returns_none(self):
@@ -334,7 +317,7 @@ class TestWriteXmpSidecar:
             with self._patch_run(_make_completed_process(0)) as mock_run:
                 result = write_xmp_sidecar(str(src), description="desc", keywords=["k1"])
                 assert result is None
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 assert "-XMP:Description=desc" in cmd
                 assert "-XMP:Subject=k1" in cmd
                 # Should use -o output source pattern (not -overwrite_original)
@@ -347,10 +330,10 @@ class TestWriteXmpSidecar:
         sidecar = tmp_path / "photo.xmp"
         sidecar.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(_make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0), new=False) as mock_run:
                 result = write_xmp_sidecar(str(src), description="desc")
                 assert result is None
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 assert "-overwrite_original" in cmd
                 assert str(sidecar) in cmd
                 assert str(src) not in cmd  # source not passed when updating sidecar
@@ -387,10 +370,51 @@ class TestWriteXmpSidecar:
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_xmp_sidecar(str(src), keywords=["kw"])
-                cmd = mock_run.call_args_list[0][0][0]
+                cmd = mock_run.call_args_list[-1][0][0]
                 clear_idx = cmd.index("-XMP:Subject=")
                 set_idx = cmd.index("-XMP:Subject=kw")
                 assert clear_idx < set_idx
+
+    def test_a_failed_update_leaves_no_half_finished_sidecar(self, tmp_path):
+        src = tmp_path / "photo.jpg"
+        src.touch()
+        sidecar = tmp_path / "photo.xmp"
+
+        def run(args, timeout):
+            if "-o" in args:
+                sidecar.write_text("<xmp/>")
+                return _make_completed_process(0)
+            return _make_completed_process(1, stderr="disk full")
+
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with patch("pyimgtag.exif_writer._run_exiftool", side_effect=run):
+                error = write_xmp_sidecar(str(src), description="desc")
+        assert error is not None and "disk full" in error
+        assert not sidecar.exists()
+
+    def test_a_sidecar_that_another_process_made_is_never_deleted(self, tmp_path):
+        """It can appear after the check, and then the copy pass finds it in its way."""
+        src = tmp_path / "photo.jpg"
+        src.touch()
+        sidecar = tmp_path / "photo.xmp"
+
+        def run(args, timeout):
+            if "-o" in args:
+                sidecar.write_text("<xmp>theirs</xmp>")
+                return _make_completed_process(1, stderr="photo.xmp already exists")
+            return _make_completed_process(1, stderr="disk full")
+
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with patch("pyimgtag.exif_writer._run_exiftool", side_effect=run):
+                error = write_xmp_sidecar(str(src), description="desc")
+        assert error is not None and "disk full" in error
+        assert sidecar.read_text() == "<xmp>theirs</xmp>"
+
+    def test_a_missing_photo_gets_no_sidecar(self, tmp_path):
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            error = write_xmp_sidecar(str(tmp_path / "gone.nef"), keywords=["k"])
+        assert error is not None and "not found" in error
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestReadExistingMetadata:
@@ -491,64 +515,6 @@ class TestDiffMetadata:
         assert "unavailable" in result[0]
 
 
-class TestReadDateFields:
-    """Direct tests for _read_date_fields error/empty paths (lines 72, 75-76)."""
-
-    def test_empty_data_returns_none(self, tmp_path):
-        """exiftool returning an empty JSON array yields None (line 72)."""
-        src = tmp_path / "photo.jpg"
-        src.touch()
-        mock = _make_completed_process(0, stdout="[]")
-        with patch("pyimgtag.exif_writer._run_exiftool", return_value=mock):
-            assert _read_date_fields(str(src)) is None
-
-    def test_returns_only_date_tags_with_values(self, tmp_path):
-        """Only known date tags with truthy values are returned."""
-        src = tmp_path / "photo.jpg"
-        src.touch()
-        payload = json.dumps(
-            [
-                {
-                    "SourceFile": "photo.jpg",  # not a date tag → dropped
-                    "DateTimeOriginal": "2026:04:01 10:30:00",
-                    "CreateDate": "",  # empty → dropped
-                }
-            ]
-        )
-        mock = _make_completed_process(0, stdout=payload)
-        with patch("pyimgtag.exif_writer._run_exiftool", return_value=mock):
-            result = _read_date_fields(str(src))
-        assert result == {"DateTimeOriginal": "2026:04:01 10:30:00"}
-
-    def test_timeout_returns_none(self, tmp_path):
-        """subprocess.TimeoutExpired is swallowed and yields None (lines 75-76)."""
-        src = tmp_path / "photo.jpg"
-        src.touch()
-        with patch(
-            "pyimgtag.exif_writer._run_exiftool",
-            side_effect=subprocess.TimeoutExpired(cmd="exiftool", timeout=10),
-        ):
-            assert _read_date_fields(str(src)) is None
-
-    def test_json_decode_error_returns_none(self, tmp_path):
-        """Invalid JSON is swallowed and yields None (lines 75-76)."""
-        src = tmp_path / "photo.jpg"
-        src.touch()
-        mock = _make_completed_process(0, stdout="not json {{{")
-        with patch("pyimgtag.exif_writer._run_exiftool", return_value=mock):
-            assert _read_date_fields(str(src)) is None
-
-    def test_oserror_returns_none(self, tmp_path):
-        """OSError launching exiftool is swallowed and yields None (lines 75-76)."""
-        src = tmp_path / "photo.jpg"
-        src.touch()
-        with patch(
-            "pyimgtag.exif_writer._run_exiftool",
-            side_effect=OSError("exiftool missing"),
-        ):
-            assert _read_date_fields(str(src)) is None
-
-
 class TestWriteXmpSidecarErrors:
     """Extra error paths for write_xmp_sidecar (lines 237-238)."""
 
@@ -563,7 +529,7 @@ class TestWriteXmpSidecarErrors:
         src = tmp_path / "photo.jpg"
         src.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(OSError("No such file")):
+            with self._patch_run(*2 * [OSError("No such file")]):
                 result = write_xmp_sidecar(str(src), description="desc")
         assert result is not None
         assert "Failed to launch exiftool" in result
@@ -574,7 +540,7 @@ class TestWriteXmpSidecarErrors:
         src = tmp_path / "photo.jpg"
         src.touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(_make_completed_process(2, stderr="")):
+            with self._patch_run(*2 * [_make_completed_process(2, stderr="")]):
                 result = write_xmp_sidecar(str(src), description="desc")
         assert result is not None
         assert "2" in result
@@ -672,14 +638,11 @@ class TestIptcCharsetDeclaration:
             side_effect=list(side_effects),
         )
 
-    def _date_read_result(self):
-        return _make_completed_process(0, stdout=json.dumps([{}]))
-
     def _cmd_for(self, **kwargs):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
-            with self._patch_run(self._date_read_result(), _make_completed_process(0)) as mock_run:
+            with self._patch_run(_make_completed_process(0)) as mock_run:
                 write_exif_description("/p/photo.jpg", **kwargs)
-                return mock_run.call_args_list[1][0][0]
+                return mock_run.call_args_list[0][0][0]
 
     def test_declared_when_a_description_goes_to_iptc(self):
         assert "-codedcharacterset=utf8" in self._cmd_for(description="desc")
