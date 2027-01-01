@@ -37,7 +37,7 @@ def test_exiftool_argfile_spills_merge_newlines_and_escapes_hash_paths():
 
     captured_argfile: dict[str, str] = {}
 
-    def fake_subproc(cmd, capture_output=True, timeout=30):
+    def fake_subproc(cmd, capture_output=True, timeout=30, **_process_options):
         idx = cmd.index("-@")
         captured_argfile["text"] = Path(cmd[idx + 1]).read_text(encoding="utf-8")
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
