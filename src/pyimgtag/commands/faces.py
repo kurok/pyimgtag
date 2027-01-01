@@ -568,7 +568,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     Returns:
         1 when writes were asked for and every one failed, else 0.
     """
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         persons = db.get_persons()
         if not persons:
             print(
@@ -847,7 +847,7 @@ def _handle_faces_capture_names(args: argparse.Namespace) -> int:
 
     raw_threshold = getattr(args, "threshold", None)
     threshold = 0.5 if raw_threshold is None else raw_threshold
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         matches = match_clusters_to_references(db, references, threshold=threshold)
         return _apply_cluster_matches(
             db, matches, "No clusters matched a recognized name within the threshold.", args
@@ -860,6 +860,9 @@ def _handle_faces_ui(args: argparse.Namespace) -> int:
 
     host = getattr(args, "host", "127.0.0.1")
     port = getattr(args, "port", 8766)
+    # The UI only shows and changes stored faces, and the server would create the file.
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None):
+        pass
     return serve_unified(
         args.db,
         host,

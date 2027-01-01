@@ -749,7 +749,10 @@ class TestFacesClusterSubcommand:
 
 class TestFacesApplySubcommand:
     def test_apply_no_persons(self, tmp_path, capsys):
+        from pyimgtag.progress_db import ProgressDB
+
         db_path = str(tmp_path / "test.db")
+        ProgressDB(db_path=db_path).close()
         result = main(["faces", "apply", "--db", db_path])
         assert result == 0
         assert "No persons found" in capsys.readouterr().err

@@ -389,6 +389,21 @@ def test_review_refuses_a_bad_page(tmp_path: Path, option: list[str]) -> None:
     assert not db.exists()
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["apply"], ["apply", "--dry-run"], ["ui", "--no-browser", "--port", "0"]],
+    ids=["apply", "apply-dry-run", "ui"],
+)
+def test_a_mistyped_database_is_not_created(tmp_path: Path, args: list[str]) -> None:
+    db = tmp_path / "typo.db"
+
+    result = run_cli("faces", *args, "--db", str(db), home=tmp_path, timeout=30)
+
+    assert result.returncode == 1
+    assert "no database at" in result.stderr
+    assert not db.exists()
+
+
 # --- CLI-14 faces match-references -------------------------------------------
 
 

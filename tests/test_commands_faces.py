@@ -9,6 +9,7 @@ import threading
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from pyimgtag.commands.faces import (
@@ -27,6 +28,7 @@ from pyimgtag.commands.faces import (
     _write_person_keywords,
     cmd_faces,
 )
+from pyimgtag.db.progress_db import DatabaseNotFoundError
 from pyimgtag.models import FaceDetection
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.webapp.routes_review import _make_thumbnail
@@ -1193,6 +1195,9 @@ class TestHandleFacesCaptureNames:
     """`faces capture-names` — screenshot OCR → cluster naming."""
 
     def _args(self, tmp_path, **kw):
+        if "db" not in kw:
+            with ProgressDB(tmp_path / "faces.db"):
+                pass
         defaults = dict(
             faces_action="capture-names",
             screenshot=None,
@@ -1205,6 +1210,19 @@ class TestHandleFacesCaptureNames:
         )
         defaults.update(kw)
         return _make_args(**defaults)
+
+    @patch("pyimgtag.face.detection._check_face_recognition")
+    @patch("pyimgtag.face.ocr.build_references_from_screenshot")
+    def test_a_mistyped_database_is_not_created(self, mock_build, _mock_check, tmp_path):
+        shot = tmp_path / "shot.png"
+        Image.new("RGB", (10, 10)).save(shot)
+        mock_build.return_value = {"Alice": [np.ones(128)]}
+        typo = tmp_path / "typo.db"
+
+        with pytest.raises(DatabaseNotFoundError):
+            _handle_faces_capture_names(self._args(tmp_path, screenshot=str(shot), db=str(typo)))
+
+        assert not typo.exists()
 
     def test_no_source_returns_1(self, tmp_path, capsys):
         # Neither --screenshot nor --live; bails before touching face deps.
