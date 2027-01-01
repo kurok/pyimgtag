@@ -154,10 +154,18 @@ def _collect_name_to_uuids(
         return _collect_via_osxphotos(emit, library_path)
     except _OsxphotosUnavailable as exc:
         logger.info("osxphotos path unavailable (%s); trying AppleScript", exc)
+        unread = str(exc)
 
     if is_applescript_available():
         try:
-            return _collect_via_bulk_applescript(emit)
+            found = _collect_via_bulk_applescript(emit)
+            if not found:
+                # Newer versions of Photos do not show their people to AppleScript.
+                emit(
+                    "Photos gave no names through AppleScript, and the library itself "
+                    f"was not read: {unread}"
+                )
+            return found
         except _BulkAppleScriptUnavailable as exc:
             logger.warning("Bulk AppleScript path unavailable: %s — falling back", exc)
 

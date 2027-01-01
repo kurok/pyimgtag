@@ -1118,6 +1118,20 @@ class TestCollectViaOsxphotos:
             with pytest.raises(_OsxphotosUnavailable):
                 _collect_via_osxphotos(lambda _m: None)
 
+    @pytest.mark.parametrize("found", [{}, {"Alice": ["ABC-1"]}])
+    def test_no_names_through_applescript_says_why_the_library_was_not_read(self, found):
+        """Photos 12 shows no people to AppleScript; the result was a bare 0."""
+        from pyimgtag.face import photos_importer
+
+        said: list[str] = []
+        with (
+            patch.dict("sys.modules", {"osxphotos": None}),
+            patch.object(photos_importer, "is_applescript_available", return_value=True),
+            patch.object(photos_importer, "_collect_via_bulk_applescript", return_value=found),
+        ):
+            assert photos_importer._collect_name_to_uuids(said.append) == found
+        assert ("pyimgtag[photos-db]" in "".join(said)) is (not found)
+
     def test_import_prefers_osxphotos_and_links_face(self, tmp_path):
         """End-to-end: osxphotos is used over AppleScript and its UUID links a
         scanned face onto the named person."""
