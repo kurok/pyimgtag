@@ -178,3 +178,23 @@ The `tags` step tagged the images. Its scoring then stopped on a fault in the sc
 The misses were `clock` on a motion-blurred clock, which the model read as a night sky, and `document` on a printed page. Of the 23 tags that were not on a label list, 7 were `pattern` and 9 were space words (`stars`, `galaxy`, `space`). The lists were not changed after seeing the answers.
 
 `events name` asked the model through a recording proxy in the script. Both requests held one message with only `role` and `content`, the larger of them 680 bytes, so no image was sent. The two events without a name got one from the model, the event renamed by hand kept its name through a second run and a new detection, and `--fallback-only` sent no request.
+
+## Dashboard with a real model
+
+1 January 2027, on a macOS host: Python 3.12, headless Chromium, and `gemma4:e4b` (ID `dc35e8d9c606`) in an Ollama container on CPU. `tests/e2e/workflows/test_web_dashboard_real_model.py` passed both of its tests in under three minutes. A run of four synthetic pictures was paused, resumed, stopped and started again, with the expected counters and database rows. A refused action was shown after another run. It runs only when `PYIMGTAG_E2E_OLLAMA_URL` names a server.
+
+## Conditional targets
+
+These checks need something that the other runs do not have, see [#541](https://github.com/kurok/pyimgtag/issues/541). The state is that of 1 January 2027.
+
+| Target | State | Prerequisite | Affected workflow | Next step |
+|---|---|---|---|---|
+| Adobe Bridge | Blocked | A licensed copy that runs offline in a disposable guest | Keywords, File Info and raw XMP of the embedded JPEG and of both sidecar names | With a licence, repeat the three inputs and look at the assigned checkboxes, File Info and the XMP |
+| Adobe Lightroom Classic | Blocked | A licensed copy | Import of the JPEG and of a camera RAW file with its XMP: seven paths including Óbidos, caption, four stars, reread | With a licence, import both into a fresh catalog and save a screenshot without personal data for [#357](https://github.com/kurok/pyimgtag/issues/357) |
+| Camera RAW files | Not run | NEF, CR3 or ARW copies whose licence allows this use | Decoding, preview, sidecar name, source hash, round trip | Put the files in one folder and run `tests/local/test_raw_samples.py` as its docstring says |
+| Windows | Not run | A hosted runner: a manual workflow run | Installation from a wheel, non-ASCII names, console output, XP keywords, `watch`, the scheduled task recipe | Start *Windows UX audit* with `part=acceptance`, see `scripts/ux/README.md` |
+| Face identification | Blocked | A public set of labelled faces with a stated licence | How often two people get one name | Score `faces cluster` and `match-references` on that set |
+
+The RAW test was tried with two synthetic Bayer files named `.nef`, one with and one without an embedded JPEG, and passed for both. That shows that the test works, not that a camera file does.
+
+The Windows checks were tried in Linux, where the seven checks that do not need Windows passed against an installed wheel. This says nothing about Windows.
