@@ -622,6 +622,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         if args.dry_run:
             gone = missing_from_disk(image_path, to_sidecar=to_sidecar)
             missing += gone
+            failed += gone
             note = f" ({MISSING_NOTE})" if gone else ""
             print(
                 f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}{note}",
@@ -651,7 +652,8 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         extra += f"; {skipped} skipped"
     if args.dry_run:
         print(
-            f"\n{count}[dry-run] Would write to {len(image_keywords) - skipped} image(s){extra}.",
+            f"\n{count}[dry-run] Would write to "
+            f"{len(image_keywords) - skipped - failed} image(s){extra}.",
             file=sys.stderr,
         )
     elif args.write_exif or args.sidecar_only:
@@ -662,7 +664,8 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     else:
         print(f"\n{len(image_keywords)} image(s) have person keywords.", file=sys.stderr)
         print("Use --write-exif or --sidecar-only to write them to files.", file=sys.stderr)
-    return 1 if failed else 0
+    # A preview has done nothing that could fail.
+    return 1 if failed and not args.dry_run else 0
 
 
 def _handle_faces_import_photos(args: argparse.Namespace) -> int:

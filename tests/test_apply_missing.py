@@ -7,14 +7,16 @@ without exiftool.
 from __future__ import annotations
 
 import argparse
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from pyimgtag.cleanup_drift import scan_drift
 from pyimgtag.commands.events import _apply_export, _apply_keywords
 from pyimgtag.commands.faces import _handle_faces_apply
-from pyimgtag.models import FaceDetection
+from pyimgtag.models import FaceDetection, ImageResult
 from pyimgtag.progress_db import ProgressDB
 
 NOTE = "the file is missing from disk"
@@ -61,7 +63,7 @@ def test_a_faces_dry_run_says_which_photos_are_missing(tmp_path, capsys) -> None
 
     err = capsys.readouterr().err
     assert f"[dry-run] a.jpg: person:Alice ({NOTE})" in err
-    assert err.splitlines()[-2:] == [COUNT, "[dry-run] Would write to 2 image(s)."]
+    assert err.splitlines()[-2:] == [COUNT, "[dry-run] Would write to 0 image(s); 2 failed."]
 
 
 def _event(tmp_path: Path, command, args: dict, paths: list[str]) -> int:
@@ -82,7 +84,8 @@ def test_events_keywords_counts_the_missing_photos(tmp_path, capsys, dry_run) ->
     assert code == (0 if dry_run else 1)
     err = capsys.readouterr().err
     assert err.count(NOTE) == 2
-    assert err.splitlines()[-2] == COUNT
+    verb = "would write" if dry_run else "wrote"
+    assert err.splitlines()[-2:] == [COUNT, f"{verb} 0 keyword(s); 2 failed."]
 
 
 @pytest.mark.parametrize("copy", [False, True], ids=["link", "copy"])
@@ -108,7 +111,69 @@ def test_an_export_dry_run_says_which_photos_are_missing(tmp_path, capsys) -> No
     err = capsys.readouterr().err
     assert err.count(NOTE) == 2
     assert err.splitlines()[-2] == COUNT
+    assert err.endswith("; 0 photo(s) linked, 0 skipped, 2 failed.\n")
     assert not (tmp_path / "albums").exists()
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["link", "copy"])
+def test_a_repeated_export_fails_for_a_photo_that_has_gone(
+    tmp_path, capsys, monkeypatch, copy
+) -> None:
+    """What the earlier run made stays. A dry run says the same and exits 0."""
+    photos = [tmp_path / name for name in ("v.jpg", "w.jpg")]
+    for photo in photos:
+        photo.write_bytes(photo.name.encode())
+    # A copy stands in for a link: Windows may not allow links.
+    monkeypatch.setattr("os.symlink", lambda source, dest: shutil.copy2(source, dest))
+    out = tmp_path / "albums"
+    args = {"export_dir": str(out), "copy": copy, "dry_run": False}
+    paths = [str(photo) for photo in photos]
+    verb = "copied" if copy else "linked"
+
+    assert _event(tmp_path, _apply_export, args, paths) == 0
+    photos[0].unlink()
+    capsys.readouterr()
+
+    for dry_run, code in ((True, 0), (False, 1)):
+        assert _event(tmp_path, _apply_export, {**args, "dry_run": dry_run}, paths) == code
+        err = capsys.readouterr().err
+        assert err.endswith(f"; 0 photo(s) {verb}, 1 skipped, 1 failed.\n"), dry_run
+    assert sorted(entry.name for entry in (out / "Trip").iterdir()) == ["v.jpg", "w.jpg"]
+
+
+def test_a_path_below_a_file_is_missing(tmp_path, capsys) -> None:
+    (tmp_path / "afile").write_bytes(b"x")
+    out = tmp_path / "albums"
+    args = {"export_dir": str(out), "copy": False, "dry_run": False}
+
+    assert _event(tmp_path, _apply_export, args, [str(tmp_path / "afile" / "n.jpg")]) == 1
+
+    assert list((out / "Trip").iterdir()) == []
+    assert NOTE in capsys.readouterr().err
+
+
+def test_cleanup_drift_still_counts_a_path_below_a_file_as_unreachable(tmp_path) -> None:
+    """Only the apply commands call such a photo missing: prune must not delete more.
+
+    An original that Photos does not know, and that may be on the disk, keeps the
+    whole library unconfirmed.
+    """
+    originals = tmp_path / "L.photoslibrary" / "originals"
+    (originals / "A").mkdir(parents=True)
+    (originals / "B").write_bytes(b"x")  # a file where a folder was
+    known, gone, below_a_file = (
+        originals / folder / f"{number}{number}{number}{number}{number}{number}{number}{number}"
+        "-0000-0000-0000-000000000000.jpeg"
+        for folder, number in (("A", 1), ("A", 2), ("B", 3))
+    )
+    known.write_bytes(b"x")
+    with ProgressDB(tmp_path / "drift.db") as db:
+        for path in (known, gone, below_a_file):
+            db.mark_done(path, ImageResult(file_path=str(path), file_name=path.name))
+        report = scan_drift(db, fetch_membership=lambda: ({known.stem}, None))
+
+    assert report.dead_paths == []
+    assert sorted(report.unreachable_paths) == sorted([str(gone), str(below_a_file)])
 
 
 def test_photos_that_are_only_in_icloud_are_not_called_missing(

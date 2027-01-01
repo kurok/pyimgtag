@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **The address of the `/query` page keeps the page of results** (#535). It holds the filters and the offset, so reload, Back, Forward and a shared link show the same page. An offset that is not a number, or past the end, shows the first page.
+- **`GET /query/api/position`** (#535) says how many results of the same filters and sort stand at or before a row that was read earlier (`after_path`, and `after_key` from its `sort_key`), and how many there are in all. Every row of `GET /query/api/images` has `sort_key` now: the value that the sort orders by before the path, `null` for the path sorts.
 
 ### Changed
-- **Next on the `/query` page goes on after the last result on screen** (#535) when results have left or joined the list. Before, it loaded the current page again, and it skipped photos when more than one page had left. It still says that the results changed. Photos that joined before that place are on the earlier pages.
-- **`events apply --export-dir` makes no link to a photo that is missing from disk** (#535). Before, it made a link that led nowhere, counted it as linked and exited 0, also when every photo was missing. Such a photo now counts as failed, so the command exits 1. A photo that may be only in iCloud is still linked.
-- **`faces apply` and `events apply` say which photos are missing from disk** (#535), and how many, also in a `--dry-run`. Before, a write to one showed only the error of the writer.
+- **Next on the `/query` page goes on after the last result on screen** (#535) when results have left or joined the list. Before, it loaded the current page again, and it skipped photos when more than one page had left. It still says that the results changed. Photos that joined before that place are on the earlier pages. When nothing follows the last result, **Next** loads the current page again, as before.
+- **`events apply --export-dir` makes no link to a photo that is missing from disk** (#535). Before, it made a link that led nowhere, counted it as linked and exited 0, also when every photo was missing. Such a photo now counts as failed, so the command exits 1. That is so on a repeat too, when the photo of an earlier link has gone or its drive is away: the link stays. A photo that may be only in iCloud is still linked.
+- **`faces apply` and `events apply` say which photos are missing from disk** (#535), and how many, also in a `--dry-run`, which counts them as failed and exits 0. Before, a write to one showed only the error of the writer.
 
 ## [0.32.0] - 2027-01-01
 

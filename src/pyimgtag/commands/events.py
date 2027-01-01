@@ -592,13 +592,12 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
                 print(f"  {src.name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
                 skipped += 1
                 continue
+            # Neither a copy of it nor a link to it would show a photo.
             if not icloud and missing_from_disk(source):
                 print(f"  {src}: {MISSING_NOTE}", file=sys.stderr)
                 missing += 1
-                # Neither a copy of it nor a link to it would show a photo.
-                if not dry_run:
-                    failed += 1
-                    continue
+                failed += 1
+                continue
             abs_src = Path(os.path.abspath(src))
             dest, done = _album_entry(folder, abs_src, taken)
             taken.add(dest)
@@ -629,7 +628,8 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
         f"{skipped} skipped{extra}.",
         file=sys.stderr,
     )
-    return 1 if failed else 0
+    # A preview has done nothing that could fail.
+    return 1 if failed and not dry_run else 0
 
 
 def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
@@ -717,10 +717,12 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
                 skipped += 1
                 continue
             if args.dry_run:
-                written += 1
                 if missing_from_disk(path, to_sidecar=to_sidecar):
                     print(f"  {path}: {MISSING_NOTE}", file=sys.stderr)
                     missing += 1
+                    failed += 1
+                else:
+                    written += 1
                 continue
             # merge=True: the event keyword joins the tags the run already
             # wrote rather than replacing somebody's whole keyword list.
@@ -745,4 +747,4 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
     prefix = "would write" if args.dry_run else "wrote"
     extra = f"; {skipped} skipped" if skipped else ""
     print(f"{prefix} {written} keyword(s); {failed} failed{extra}.", file=sys.stderr)
-    return 1 if failed else 0
+    return 1 if failed and not args.dry_run else 0
