@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from tests.workflow_evidence import (  # noqa: F401 — pytest finds these hooks here
+    pytest_collection_modifyitems,
+    pytest_configure,
+)
+
 
 @pytest.fixture(autouse=True)
 def _parse_error_log_in_tmp(tmp_path, monkeypatch):
