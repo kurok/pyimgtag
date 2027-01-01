@@ -222,6 +222,29 @@ python -m pytest tests/e2e/workflows --override-ini='addopts=' -n 4
 
 The child processes get a `PATH` without `osascript` and a home directory of their own, so a run on a Mac does not reach the Photos library.
 
+## Packages, upgrades, limits and recovery
+
+`scripts/workflows/reliability.py` checks the installable package in Docker. It needs Docker Desktop, [uv](https://docs.astral.sh/uv/) and a private folder outside the checkout. Start with `build`, which is the only step that uses the network. The other steps run in containers with `--network none` that see only the scripts, the built packages and their results.
+
+```zsh
+python3 scripts/workflows/reliability.py --lab "$lab" build
+python3 scripts/workflows/reliability.py --lab "$lab" packages upgrade limits watch
+```
+
+| Step | What it does | Limits |
+|---|---|---|
+| `build` | Builds the sdist and the wheel, collects every dependency and two old releases as wheels (dlib is compiled, which takes a few minutes), and builds the test image | 6 CPUs, 12 GB |
+| `packages` | Installs the wheel plain and with each extra, and the sdist, each into a new environment. Starts the entry points, the dashboard and the MCP server, uses what each extra adds, and reads the message of every command whose extra is missing | 6 CPUs, 12 GB |
+| `upgrade` | Writes databases with the released 0.29.2 and 0.30.1, upgrades a copy in place with pip and goes back. Kills a 100,000 row upgrade at fixed moments and after delays, and fills the disk during it | 4 CPUs, 4 GB |
+| `limits` | Tags 200 and 2,000 generated photos three times each and records time, latency per photo, memory and disk use. Then fills the disk in the middle of a run | 2 CPUs, 1 GB, 256 MB of disk for the state |
+| `watch` | Follows `watch` for 600 cycles while photos appear, change and go, with one restart | 2 CPUs, 1 GB |
+
+Each step writes `results/<step>.json` in the lab and exits with 1 if a check failed. `--search-models DIR` names a folder with the CLIP files, for example a copy of `~/.cache/pyimgtag/search_models`: without it `packages` does not try semantic search. `--keep-wheels` lets `build` reuse the collected wheels. `--prefix` names the containers, the image and the volume.
+
+Read the numbers with care. The model is a stand-in that answers at once, so the times are those of pyimgtag alone. A run with a real model takes as long as the model does. The load of the computer is written next to each measurement: compare runs only if it was low and about the same.
+
+Not covered by these steps: macOS and Windows installs, x86 processors, the Apple extras (they install nothing on Linux), decoding a RAW photo, and face recognition on a picture with a face.
+
 ## How to create or replace the macOS VM
 
 Create a clean base and a dedicated working guest in the private test directory. Use a local Apple silicon Mac with Tart, Docker Desktop, Git and Python 3. The scripts look for Homebrew Tart at `/opt/homebrew/bin/tart` and the Docker CLI at `$HOME/.docker/bin/docker` before trying PATH. The local setup used Tart 2.41.1.
