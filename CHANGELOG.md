@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2027-01-01
+
+**Before you update:** stop `watch` and the dashboard, because older versions do not hold the new locks. If you come from 0.29.x or older, the first start upgrades the database. It makes a backup by itself, and now keeps it when the upgrade is interrupted. Coming from 0.30.x, the database does not change.
+
+### Changed
+- **The Edit page deletes only originals of the open Photos library** (#540), and only what it showed. Marked files elsewhere, such as exported copies, stay. Scripts that call `POST /edit/api/run` have to send the `digest` of `GET /edit/api/marked`.
+- **`cleanup-drift --prune` keeps the rows of folders that it cannot see** (#538), such as those on a drive that is not connected. `--prune-unreachable` deletes them.
+- **More commands exit 1** when something went wrong: `events apply --photos-albums` when any album failed (#540), `faces apply` when every write failed (#537), and `faces import-photos` when Photos cannot be read (#540).
+- **Docker images** (#529) include `ffmpeg`, so videos get thumbnails, and can be built with their real version number.
+
 ### Added
 - **Reproducible local test reports** (#536): the Docker checks save hashes, versions, durations and every darktable field for both catalogs, with exit codes that separate a broken run from a real difference. Tests can name the feature checklist row they cover.
 - **Browser workflow tests** (#539): Playwright checks of the web pages on a seeded, disposable library, including saved data, failed saves, keyboard use and the local-only access rules.
@@ -60,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP `export_photos`** (#539): two exports running at once no longer lose one of two files with the same name, a failed copy leaves no partial file, and a folder name with a NUL character is reported as an error on Windows too.
 - **`immich-sync` counts** (#539): the summary counts only assets the server accepted, also when a run fails part way.
 - **MCP tools** (#539): `get_photo` knows photos that were only judged or indexed, `set_tags` refuses a list of blank tags instead of clearing the photo's tags, `rename_person` answers with the stored label, and a failed tag, cleanup or rename write no longer leaves the database locked.
+- **Thumbnails in a container without a writable home folder** (#529) are served from memory instead of failing with an error 500.
+- **The update check on the About page** (#529) respects `PYIMGTAG_NO_UPDATE_CHECK`, and a build without a version number no longer claims that an update is available.
+- **Trip numbers in `events list`** (#529) start at 1, and the overview cards of the `insights` HTML report fit on one row.
 
 ## [0.30.1] - 2026-12-26
 
