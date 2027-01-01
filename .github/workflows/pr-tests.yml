@@ -87,6 +87,7 @@ jobs:
       # Each of these starts its own dashboard on its own library, so they run
       # in parallel; the smoke tests above share one server and do not.
       - name: Run browser workflows
+        if: ${{ !cancelled() }}
         run: |
           uv run pytest tests/e2e/workflows --override-ini='addopts=' -n 4 -v
 
