@@ -82,6 +82,15 @@ The Linux runs of 1 January 2027 produced the same bytes for the three generated
 
 The images ship inside scikit-image 0.26.0, scikit-learn 1.10.0, matplotlib 3.11.2 and the face_recognition 1.3.0 source distribution. No other data was downloaded, and no personal photo was used.
 
+Licences, as those packages state them:
+
+- scikit-image: 14 of the images are public domain, CC0 or without known copyright restrictions (astronaut, brick, camera, cat, clock, coffee, coins, grass, gravel, horse, Hubble deep field, rocket, handwriting and retina). It states no licence for the checkerboard, moon, page and motorcycle images.
+- scikit-learn: both photos are CC BY 2.0, `china.jpg` by the Flickr user danielbuechele and `flower.jpg` by vultilion.
+- matplotlib states no licence for its two sample images.
+- face_recognition is MIT licensed as a whole and states no licence for its individual test photos.
+
+The images were used only for this local measurement, and none is stored in the repository.
+
 ### Faces with real models
 
 dlib 20.0.1, face_recognition 1.4.4 and face_recognition_models 0.3.0. The set has 17 face photos of four people and 19 other images. Only six of the face photos are different photographs: three of one person and one of each of the others. The rest are mirrored, turned, darkened or cropped copies, which are easy to match.
@@ -114,7 +123,7 @@ The pinned CLIP ViT-B/32 files with onnxruntime 1.32.0 and tokenizers 1.0.1, no 
 | Index built in two steps equals a clean build | Yes |
 | Files embedded by a run with nothing new | 0 |
 
-`--min-similarity 0.99` returned nothing. An empty index, an unknown example image and a missing model each ended with exit status 1 and a message. Text search needed the tokenizers 1.0 fix of issue #539: without it every query ended in `AttributeError`.
+For the motorcycle query either half of the stereo pair counts as the target. `--min-similarity 0.99` returned nothing. An empty index, an unknown example image and a missing model each ended with exit status 1 and a message. Text search needed the tokenizers 1.0 fix of issue #539: without it every query ended in `AttributeError`.
 
 ### Tags and event names with gemma4
 
@@ -126,7 +135,8 @@ Ollama 0.40.26 with `gemma4:e4b` (ID `dc35e8d9c606`) in a container on CPU. The 
 | Recall: required tags given | 42 of 44 (95.5%) |
 | Precision: given tags that are on the image's label list | 64 of 87 (73.6%) |
 | Images with every required tag | 20 of 22 |
-| Mean time per image, with other work on the machine | 51 s (median 35 s) |
+
+The `tags` step tagged the images. Its scoring then stopped on a fault in the script, so the scores and the naming check come from the `rescore` step, run on the database that `tags` had filled.
 
 The misses were `clock` on a motion-blurred clock, which the model read as a night sky, and `document` on a printed page. Of the 23 tags that were not on a label list, 7 were `pattern` and 9 were space words (`stars`, `galaxy`, `space`). The lists were not changed after seeing the answers.
 
