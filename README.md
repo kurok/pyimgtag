@@ -1463,7 +1463,9 @@ succeeded is `0`, with the rest counted under `Write failures` / `Photos
 failures`; `--dry-run` writes nothing and never returns `4`. The write targets
 count together: with `--write-exif --write-back`, one successful write of either
 kind keeps the run at `0`. When `judge` cannot score an image
-it says why, e.g. `judge failed (request failed: HTTP 500), skipping`. A video
+it says why, e.g. `judge failed (request failed: HTTP 500), skipping`, and the
+photo keeps the score it had. A reply without a score from 1 to 10 counts as a
+failure too. A video
 clip that cannot be decoded (no ffmpeg) counts as a failed attempt too, so a run
 over only undecodable clips also exits `3`. `pyimgtag watch` keeps looping
 through cycles where every call or every write failed (its cycle line shows

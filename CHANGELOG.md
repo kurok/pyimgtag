@@ -18,12 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`run --write-exif` sent every photo to the model again** on the next run, and `watch --write-exif` did so for ever (#538): the size and time were stored before exiftool changed them. A run stopped during a metadata write now does that photo again.
 - **A wrong `--output-json` or `--output-csv` path** is refused by `run` and `judge` before the first model call, and a full, read-only or missing disk gives a message instead of a traceback (#538).
 - **Folders that cannot be read** were left out of a scan without a word; each one is now named in a warning (#538).
-- **`cleanup-drift --prune` emptied the database when a drive was not connected** (#538). Rows whose folder is missing, empty or unreadable are now kept and reported; `--prune-unreachable` deletes them when the photos are really gone. The Edit page keeps them too.
+- **`cleanup-drift --prune` emptied the database when a drive was not connected** (#538). Rows whose folder is missing, empty or unreadable, also when that happens during the scan, are now kept and reported; `--prune-unreachable` deletes them when the photos are really gone. The Edit page keeps them too.
 - **`watch` refused to start after a crash or a restart** when another program had got the PID in the old lock file (#538). The lock is now one that the system frees with the process. Stop a running `watch` before you update: an older version does not hold the new lock.
 - **`watch` could hang on Ctrl-C or SIGTERM** (#538) when the signal arrived at one moment of the wait between two polls.
 - **`run --resume-from-db` erased the stored date, GPS and place** of a photo whose file has none, and the place also when a lookup failed (#538). It now only adds to what is stored.
 - **`-j` could lose all further output** (#538) when exiftool is not installed: progress, write failures, the summary and `--jsonl-stdout` rows went nowhere after two photos were read at the same time.
 - **Ctrl-C could hang `run -j` and `judge -j`** (#538). The first one now ends the run after the calls in flight, the second one stops at once. No answer of the model is dropped by the first one, and a metadata write under way ends normally.
+- **`judge` replaced a rating with a made-up one** (#538): a score outside 1 to 10 was moved to the nearest limit, and a reply without a score became a 5. Both are now failed answers, and the photo keeps the score it had.
+- **`run` writes the CSV file** also when the JSON file could not be written (#538).
 
 ## [0.30.1] - 2026-12-26
 
