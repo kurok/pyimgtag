@@ -828,7 +828,7 @@ class TestEditPage:
         """The seeded DB has two delete-marked rows + one keep row."""
         d = edit_client.get("/edit/api/marked").json()
         assert d["count"] == 2
-        sample_names = set(d["sample"])
+        sample_names = {photo["file_name"] for photo in d["sample"]}
         assert sample_names == set(_EDIT_PHOTOS[:2])
 
     def test_run_rejects_missing_confirmation(self, edit_client: TestClient) -> None:
@@ -865,7 +865,8 @@ class TestEditPage:
             return next(side_effects)
 
         with patch("pyimgtag.applescript_writer.delete_from_photos", side_effect=_fake_delete):
-            r = edit_client.post("/edit/api/run", json={"confirm": True})
+            digest = edit_client.get("/edit/api/marked").json()["digest"]
+            r = edit_client.post("/edit/api/run", json={"confirm": True, "digest": digest})
             assert r.status_code == 200, r.text
             assert r.json()["ok"] is True
 

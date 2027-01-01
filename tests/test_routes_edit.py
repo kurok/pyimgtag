@@ -17,6 +17,7 @@ from pyimgtag.webapp import routes_edit  # noqa: E402
 from pyimgtag.webapp.routes_edit import (  # noqa: E402
     _categorise_applescript_error,
     _Job,
+    _marked_rows,
     _reset_job_for_tests,
     _run_drift_prune_job,
     _run_job,
@@ -40,22 +41,14 @@ def _in_library(folder, number):
     return folder / "Test.photoslibrary/originals/A" / f"{_IDS[number]}.jpeg"
 
 
-class TestRunJobDbError:
-    """_run_job DB error path (lines 159-166)."""
+def _run(db, job):
+    _run_job(db, job, *_marked_rows(db))
 
-    def test_db_error_sets_job_state_error(self, tmp_path):
-        from pyimgtag.progress_db import ProgressDB
 
-        _reset_job_for_tests()
-        with ProgressDB(db_path=tmp_path / "test.db") as db:
-            job = _Job(job_id="test-id", state="running")
-
-            with patch.object(db, "get_images", side_effect=RuntimeError("db exploded")):
-                with pytest.raises(RuntimeError, match="failed to load delete targets"):
-                    _run_job(db, job)
-
-            assert job.state == "error"
-            assert job.last_error == "db_error"
+def _start(client):
+    """Start the delete job the way the page does."""
+    digest = client.get("/edit/api/marked").json()["digest"]
+    return client.post("/edit/api/run", json={"confirm": True, "digest": digest})
 
 
 class TestRunDriftPruneJob:
@@ -217,6 +210,7 @@ class TestCategoriseApplescriptError:
             ("This requires macOS to run", "platform_unsupported"),
             ("operation timed out waiting for Photos", "photos_timeout"),
             ("AppleScript error (-1719) System Events", "accessibility_denied"),
+            ("System Events got an error: -25211 (-25211)", "accessibility_denied"),
             ("error (-25204) assistive access denied", "accessibility_denied"),
             ("needs accessibility permission", "accessibility_denied"),
             ('error "Photo not found: a.jpg" number -2700', "photo_not_in_library"),
@@ -250,9 +244,8 @@ class TestRunJobSuccessAndPerRowErrors:
             _mark(db, _in_library(tmp_path, 1))
             _mark(db, _in_library(tmp_path, 2))
             job = _Job(job_id="run-ok", state="running")
-            with patch.object(routes_edit, "_run_job", wraps=routes_edit._run_job):
-                with patch("pyimgtag.applescript_writer.delete_from_photos", return_value=None):
-                    _run_job(db, job)
+            with patch("pyimgtag.applescript_writer.delete_from_photos", return_value=None):
+                _run(db, job)
             assert job.state == "done"
             assert job.ok == 2
             assert job.failed == 0
@@ -269,7 +262,7 @@ class TestRunJobSuccessAndPerRowErrors:
                 patch("pyimgtag.applescript_writer.delete_from_photos", return_value=None),
                 patch.object(db, "delete_image", side_effect=RuntimeError("locked")),
             ):
-                _run_job(db, job)
+                _run(db, job)
             assert job.state == "done"
             assert job.failed == 1
             assert job.done == 1
@@ -284,7 +277,7 @@ class TestRunJobSuccessAndPerRowErrors:
                 "pyimgtag.applescript_writer.delete_from_photos",
                 return_value="osascript could not reach Photos",
             ):
-                _run_job(db, job)
+                _run(db, job)
             assert job.state == "done"
             assert job.failed == 1
             assert job.last_error == "photos_unavailable"
@@ -302,7 +295,7 @@ class TestRunJobSuccessAndPerRowErrors:
             with patch(
                 "pyimgtag.applescript_writer.delete_from_photos", return_value=None
             ) as delete:
-                _run_job(db, job)
+                _run(db, job)
             delete.assert_called_once_with(str(inside))
             assert all(photo.exists() for photo in exported)
             assert db.count_images(cleanup_class="delete") == 30
@@ -313,6 +306,45 @@ class TestRunJobSuccessAndPerRowErrors:
         assert job.recent[0]["status"] == "skipped"
         assert job.recent[0]["error"] == "not_in_photos_library"
         assert _snapshot(job)["skipped"] == 30
+
+    @pytest.mark.parametrize("mark", ["keep", None])
+    def test_a_photo_that_is_not_marked_any_more_is_kept(self, tmp_path, mark):
+        """The mark of a later photo changes while the first one is deleted."""
+        _reset_job_for_tests()
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            first, second, gone = (_mark(db, _in_library(tmp_path, n)) for n in (1, 2, 3))
+            asked = []
+
+            def delete(path):
+                asked.append(path)
+                result = ImageResult(str(second), second.name, cleanup_class=mark)
+                db.mark_done(second, result)
+                db.delete_image(str(gone))
+
+            job = _Job(job_id="run-unmarked", state="running")
+            with patch("pyimgtag.applescript_writer.delete_from_photos", side_effect=delete):
+                _run(db, job)
+            assert asked == [str(first)]
+            assert db.get_image(str(second)) is not None
+        assert (job.total, job.done, job.ok, job.failed, job.skipped) == (3, 3, 1, 0, 2)
+        skipped = {"status": "skipped", "error": "no_longer_marked"}
+        assert list(job.recent)[1:] == [
+            {"file_name": second.name, **skipped},
+            {"file_name": gone.name, **skipped},
+        ]
+
+    def test_a_row_that_cannot_be_read_again_is_kept(self, tmp_path):
+        _reset_job_for_tests()
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            _mark(db, _in_library(tmp_path, 1))
+            job = _Job(job_id="run-locked", state="running")
+            with (
+                patch("pyimgtag.applescript_writer.delete_from_photos") as delete,
+                patch.object(db, "get_image", side_effect=RuntimeError("locked")),
+            ):
+                _run(db, job)
+            delete.assert_not_called()
+        assert (job.state, job.failed, job.recent[-1]["error"]) == ("done", 1, "db_error")
 
 
 def _edit_client(tmp_path, seed_delete=0):
@@ -367,7 +399,10 @@ class TestEditRouterEndpoints:
             _mark(db, tmp_path / f"export{number:02d}.jpg")
         body = client.get("/edit/api/marked").json()
         assert (body["count"], body["left_out"]) == (25, 22)
-        assert body["sample"] == [f"{photo}.jpeg" for photo in _IDS[:20]]
+        library = str(tmp_path / "Test.photoslibrary")
+        assert body["sample"] == [
+            {"file_name": f"{photo}.jpeg", "library": library} for photo in _IDS[:20]
+        ]
         assert body["left_out_sample"] == [f"export{number:02d}.jpg" for number in range(20)]
 
     def test_status_endpoint(self, tmp_path):
@@ -389,7 +424,7 @@ class TestEditRouterEndpoints:
         _, client = _edit_client(tmp_path, seed_delete=1)
         # Patch Thread so no real worker runs; the job state stays "running".
         with patch.object(routes_edit.threading, "Thread") as Thread:
-            r = client.post("/edit/api/run", json={"confirm": True})
+            r = _start(client)
         assert r.status_code == 200
         body = r.json()
         assert body["ok"] is True
@@ -397,14 +432,43 @@ class TestEditRouterEndpoints:
         Thread.assert_called_once()
         _reset_job_for_tests()
 
+    @pytest.mark.parametrize("change", ["added", "removed", "no digest"])
+    def test_run_refuses_other_photos_than_the_page_showed(self, tmp_path, change):
+        """A photo that was marked after the page was loaded was deleted too."""
+        _reset_job_for_tests()
+        db, client = _edit_client(tmp_path, seed_delete=2)
+        shown = client.get("/edit/api/marked").json()["digest"]
+        if change == "added":
+            _mark(db, _in_library(tmp_path, 2))
+        elif change == "removed":
+            db.delete_image(str(_in_library(tmp_path, 1)))
+        body = {"confirm": True} if change == "no digest" else {"confirm": True, "digest": shown}
+        with patch.object(routes_edit.threading, "Thread") as thread:
+            answer = client.post("/edit/api/run", json=body)
+        thread.assert_not_called()
+        assert (answer.status_code, answer.json()["error"]) == (409, "marked_changed")
+        assert client.get("/edit/api/status").json()["state"] == "idle"
+        # A marked file that is left out anyway does not stop the others.
+        shown = client.get("/edit/api/marked").json()["digest"]
+        _mark(db, tmp_path / "export.jpg")
+        assert client.get("/edit/api/marked").json()["digest"] == shown
+
+    def test_run_reports_marks_that_cannot_be_read(self, tmp_path):
+        _reset_job_for_tests()
+        db, client = _edit_client(tmp_path, seed_delete=1)
+        with patch.object(db, "get_images", side_effect=RuntimeError("db exploded")):
+            answer = client.post("/edit/api/run", json={"confirm": True, "digest": "x"})
+        assert (answer.status_code, answer.json()["error"]) == (500, "db_error")
+        assert client.get("/edit/api/status").json()["state"] == "idle"
+
     def test_run_rejects_overlapping_job(self, tmp_path):
         _reset_job_for_tests()
         _, client = _edit_client(tmp_path, seed_delete=1)
         # First call leaves _JOB in state "running" (Thread mocked out).
         with patch.object(routes_edit.threading, "Thread"):
-            first = client.post("/edit/api/run", json={"confirm": True})
+            first = _start(client)
             assert first.status_code == 200
-            second = client.post("/edit/api/run", json={"confirm": True})
+            second = client.post("/edit/api/run", json={"confirm": True, "digest": "old"})
         assert second.status_code == 400
         assert second.json()["error"] == "job_already_running"
         _reset_job_for_tests()
@@ -423,10 +487,13 @@ class TestEditRouterEndpoints:
             patch.object(routes_edit.threading, "Thread", side_effect=_fake_thread),
             patch.object(routes_edit, "_run_job", side_effect=RuntimeError("worker boom")),
         ):
-            r = client.post("/edit/api/run", json={"confirm": True})
+            r = _start(client)
             assert r.status_code == 200
             # Run the captured runner: it must swallow the worker exception.
             captured["target"]()
+        # And end the job: the next one would be refused for ever.
+        job = client.get("/edit/api/status").json()
+        assert (job["state"], job["last_error"]) == ("error", "internal_error")
         _reset_job_for_tests()
 
     def test_drift_endpoint(self, tmp_path):
