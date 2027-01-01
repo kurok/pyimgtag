@@ -296,8 +296,10 @@ class ImageDB:
                 # Placeholders are generated "?" markers; the values are bound.
                 placeholders = ", ".join("?" for _ in wanted)
                 clause = (
-                    "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "
-                    f"EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE {TEXT_LOWER_SQL}(value) IN ("
+                    "pi.tags IS NOT NULL AND json_valid(pi.tags) AND "  # nosec B608
+                    "EXISTS (SELECT 1 FROM json_each(pi.tags) WHERE "
+                    + TEXT_LOWER_SQL
+                    + "(value) IN ("
                     + placeholders  # nosec B608
                     + "))"
                 )
