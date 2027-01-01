@@ -640,7 +640,6 @@ unreadable, because a drive that is not connected looks like that. Use
 `--rebuild` when you removed a whole folder.
 
 ```bash
-
 # Search it
 pyimgtag search "foggy morning on a red bridge"
 pyimgtag search "kids jumping into a pool" --top 25 --format paths
