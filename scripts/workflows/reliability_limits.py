@@ -110,7 +110,8 @@ def tag(folder: Path, state: Path, model: Model, photos: int) -> dict:
         sampler = Sampler(process.pid, state)
         sampler.start()
         # One line on stdout for each finished photo.
-        finished = [time.monotonic() for _line in process.stdout]  # type: ignore[union-attr]
+        arrivals = ((line, time.monotonic()) for line in process.stdout)  # type: ignore[union-attr]
+        finished = [moment for line, moment in arrivals if line.strip()]
         _pid, status, usage = os.wait4(process.pid, 0)
         process.returncode = os.waitstatus_to_exitcode(status)
     wall = time.monotonic() - started
