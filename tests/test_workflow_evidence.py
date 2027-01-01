@@ -168,7 +168,7 @@ def test_an_old_report_does_not_survive_a_run_that_never_finished(project: Path)
         ("workflows", '"CLI-01", case="happy", kind="real"', "case must be"),
         ("workflows", '"CLI-01", case="success", kind="mock"', "kind must be"),
         ("workflows", '"CLI-01", "success", "real"', "one ID"),
-        (".", '"CLI-01", case="success", kind="real"', "tests/workflows/"),
+        (".", '"CLI-01", case="success", kind="real"', "marked tests live in"),
     ],
     ids=["unknown-row", "case", "kind", "positional", "outside-the-directory"],
 )
@@ -184,6 +184,24 @@ def test_a_wrong_marker_stops_the_run(
     assert "1 passed" not in result.stdout
 
 
+@pytest.mark.parametrize("directory", ["workflows", "e2e", "local"])
+def test_browser_suites_can_use_the_marker(project: Path, directory: str) -> None:
+    package = project / "tests" / directory
+    package.mkdir(exist_ok=True)
+    (package / "__init__.py").write_text("", "utf-8")
+    (package / "test_page.py").write_text(
+        'import pytest\n\n@pytest.mark.workflow("WEB-01", case="success", kind="real")\n'
+        "def test_page():\n    pass\n",
+        "utf-8",
+    )
+    result = run_pytest(project, "-n0", f"tests/{directory}", report="r.json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((project / "r.json").read_text("utf-8"))
+    assert report["workflows"]["WEB-01"]["summary"] == {
+        "real": {"success": "passed", "safety": "missing"}
+    }
+
+
 # FEATURE-COVERAGE.csv
 
 
@@ -193,15 +211,6 @@ def test_the_checklist_is_consistent() -> None:
 
 def _rows() -> list[dict[str, str]]:
     return read_coverage(ROOT)
-
-
-def _passed(**changes: str) -> list[dict[str, str]]:
-    rows = _rows()
-    rows[1].update({"Workflow status": "Passed", **changes})
-    return rows
-
-
-REAL = "tests/test_workflow_evidence.py::test_the_checklist_is_consistent"
 
 
 def test_missing_repeated_and_unknown_ids_are_reported() -> None:
@@ -238,30 +247,138 @@ def test_an_unfinished_row_says_what_was_seen(status: str) -> None:
     assert any("evidence or notes" in p for p in coverage_problems(rows, ROOT))
 
 
+EVIDENCE_TESTS = """\
+import pytest
+
+CASES = [
+    pytest.param(1, marks=pytest.mark.workflow("CLI-02", case="safety", kind="simulated")),
+    pytest.param(2, marks=[pytest.mark.workflow("CLI-03", case="safety", kind="real")]),
+]
+
+def helper():
+    pass
+
+def test_unmarked():
+    pass
+
+@pytest.mark.workflow("CLI-02", case="success", kind="real")
+def test_good():
+    pass
+
+@pytest.mark.workflow("CLI-02", case="success", kind="simulated")
+async def test_fake():
+    pass
+
+@pytest.mark.workflow("CLI-03", case="safety", kind="real")
+def test_other_row():
+    pass
+
+@pytest.mark.parametrize("n", CASES)
+def test_params(n):
+    pass
+
+@pytest.mark.parametrize(
+    "n", [pytest.param(1, marks=pytest.mark.workflow("CLI-02", case="safety", kind="real"))]
+)
+def test_inline_params(n):
+    pass
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="real")
+class TestDecorated:
+    def test_inside(self):
+        pass
+
+class TestAssigned:
+    pytestmark = [pytest.mark.workflow("CLI-02", case="safety", kind="real")]
+
+    def test_inside(self):
+        pass
+"""
+
+
+@pytest.fixture
+def evidence_root(tmp_path: Path) -> Path:
+    files = {
+        "tests/workflows/test_a.py": EVIDENCE_TESTS,
+        "tests/workflows/test_module.py": "import pytest\n\n"
+        'pytestmark = pytest.mark.workflow("CLI-02", case="safety", kind="real")\n\n'
+        "def test_m():\n    pass\n",
+        "tests/e2e/test_page.py": EVIDENCE_TESTS,
+        "tests/local/test_shot.py": EVIDENCE_TESTS,
+        "tests/test_unit.py": EVIDENCE_TESTS,
+        "docs/testing/RESULTS.md": "# Results\n\n## Docker Desktop\n\n```\n## In code\n```\n",
+        "README.md": "## Docker Desktop\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, "utf-8")
+    return tmp_path
+
+
+def _check(root: Path, evidence: str) -> list[str]:
+    """Return the problems of a Passed CLI-02 row that cites *evidence*."""
+    rows = _rows()
+    for row in rows:
+        row["Workflow status"] = "Planned"
+    rows[1].update({"Workflow status": "Passed", "Run evidence": evidence})
+    return coverage_problems(rows, root)
+
+
+GOOD = "success (real): tests/workflows/test_a.py::test_good"
+DOC = "safety (real): docs/testing/RESULTS.md#docker-desktop"
+
+
+@pytest.mark.parametrize(
+    "safety",
+    [
+        DOC,
+        "safety (real): tests/workflows/test_a.py::TestDecorated::test_inside",
+        "safety (real): tests/workflows/test_a.py::TestAssigned::test_inside",
+        "safety (real): tests/workflows/test_a.py::test_inline_params",
+        "safety (simulated): tests/workflows/test_a.py::test_params",
+        "safety (real): tests/workflows/test_module.py::test_m",
+        "safety (real): tests/e2e/test_page.py::TestDecorated::test_inside",
+        "safety (real): tests/local/test_shot.py::TestDecorated::test_inside",
+    ],
+)
+def test_matching_evidence_is_accepted(evidence_root: Path, safety: str) -> None:
+    assert _check(evidence_root, f"{GOOD}; {safety}") == []
+
+
 @pytest.mark.parametrize(
     ("evidence", "message"),
     [
         ("", "needs a success"),
-        (f"success (real): {REAL}", "needs a safety"),
-        (f"success: {REAL}; safety (real): {REAL}", "cannot read"),
-        (f"success (real): tests/no_such.py::test_x; safety (real): {REAL}", "no such file"),
-        (f"success (real): {REAL}x; safety (real): {REAL}", "no such test"),
+        (GOOD, "needs a safety"),
+        (f"success: tests/workflows/test_a.py::test_good; {DOC}", "cannot read"),
+        (f"{GOOD}; safety (real): tests/workflows/test_a.py::test_good", "no workflow mark"),
+        (f"{GOOD}; safety (real): tests/workflows/test_a.py::test_other_row", "no workflow mark"),
         (
-            "success (real): tests/test_cache.py::TestDiskCache; "
-            "safety (real): docs/testing/VM-RESULTS.md",
-            "does not mention CLI-02",
+            f"{GOOD}; safety (simulated): tests/workflows/test_a.py::test_inline_params",
+            "no workflow",
         ),
+        (f"success (real): tests/workflows/test_a.py::test_fake; {DOC}", "no workflow mark"),
+        (f"success (real): tests/workflows/test_a.py::test_unmarked; {DOC}", "no workflow mark"),
+        (f"success (real): tests/workflows/test_a.py::helper; {DOC}", "no such test"),
+        (f"success (real): tests/workflows/test_a.py::test_goo; {DOC}", "no such test"),
+        (f"success (real): tests/workflows/test_a.py::test_inside; {DOC}", "no such test"),
+        (f"success (real): tests/workflows/test_a.py; {DOC}", "no such test"),
+        (f"success (real): tests/workflows/test_b.py::test_good; {DOC}", "no such file"),
+        (f"success (real): tests/test_unit.py::test_good; {DOC}", "must be a test in"),
+        (f"success (real): tests/workflows/../test_unit.py::test_good; {DOC}", "must be a test in"),
+        (f"{GOOD}; safety (real): README.md#docker-desktop", "must be a test in"),
+        (f"{GOOD}; safety (real): docs/../README.md#docker-desktop", "must be a test in"),
+        (f"{GOOD}; safety (real): docs/testing/RESULTS.md", "no heading"),
+        (f"{GOOD}; safety (real): docs/testing/RESULTS.md#nowhere", "no heading"),
+        (f"{GOOD}; safety (real): docs/testing/RESULTS.md#in-code", "no heading"),
+        (f"{GOOD}; safety (real): docs/testing/NONE.md#docker-desktop", "no such file"),
     ],
-    ids=["empty", "no-safety", "no-kind", "no-file", "no-test", "other-row"],
 )
-def test_a_passed_row_needs_both_cases_and_existing_evidence(evidence: str, message: str) -> None:
-    problems = coverage_problems(_passed(**{"Run evidence": evidence}), ROOT)
+def test_contradicting_evidence_is_rejected(
+    evidence_root: Path, evidence: str, message: str
+) -> None:
+    problems = _check(evidence_root, evidence)
     assert any(message in p for p in problems), problems
-
-
-def test_a_passed_row_with_both_cases_is_accepted() -> None:
-    evidence = f"success (simulated): {REAL}; safety (real): docs/testing/VM-RESULTS.md"
-    assert coverage_problems(_passed(**{"Run evidence": evidence}), ROOT) == []
 
 
 def test_read_coverage_keeps_every_column() -> None:

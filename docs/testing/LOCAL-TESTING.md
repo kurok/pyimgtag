@@ -30,6 +30,8 @@ Edit code in the local Git worktree. For a fresh test run without opening a macO
 
 This refreshes the snapshot, reuses the dependency images and runs every check again. Check results are never cached. Pass the checkout root explicitly unless it is the sibling directory named `pyimgtag`. The plain `Start.command` tests the existing snapshot. Run one job at a time in a test directory, because a refresh replaces the snapshot.
 
+The scripts in the test directory must be the ones of the checkout. If `scripts/interop/` changed, copy it again with the `cp -R` command above. A run with other scripts exits with code 2.
+
 For an untracked test file, run `git add -N FILE` in the checkout first. Or copy it into the matching path under `qa/project/` after refreshing, then run `python3 run-linux.py`. The next refresh replaces the snapshot. Review `snapshot.txt` for the captured revision and SHA-256 values. The file list uses the Git index, while the contents come from disk. A commit ID alone does not identify local edits. Previous input copies live under `history/`.
 
 | Location | Purpose |
@@ -65,9 +67,11 @@ The command prints every check, every file in both darktable catalogs and a verd
 | Code | Meaning |
 |---:|---|
 | 0 | Every check passed and every graded catalog matched the manifest |
-| 1 | **The harness worked, and a result differs.** A project check failed or a reader does not show what the manifest expects. All later rows are still in the report |
-| 2 | **The harness broke.** An image build, a container or an import failed, or a check left no result. Do not use the run as evidence |
-| 3 | `--status` only: no run, an unfinished newest run, or a checkout that changed since the run |
+| 1 | **The harness worked, and a result differs.** A project check failed, a test was skipped, or a reader does not show what the manifest expects. All later rows are still in the report. The image has every tool, so a skipped test is not normal there |
+| 2 | **The harness broke.** An image build, a container, a check or an import could not run or left no result, the scripts differ from the tested source, or something unexpected happened. Do not use the run as evidence |
+| 3 | `--status` only: the newest run does not describe the checkout. There is no run, it is unfinished or damaged, the checkout changed, or the run used other scripts or another manifest |
+
+`Linux.command` and `Start.command` also exit with 2 if they fail before the run starts.
 
 Before you quote a result, ask whether it still describes the checkout:
 
@@ -97,18 +101,21 @@ pyimgtag-interop-sidecar.jpg: MATCHES
     ...
 
 Effect of description_flag in darktable 5.0.1
-  default (default, 4): 2 of 2 captions
-  caption (4): 2 of 2 captions
-  flag-1 (1): 0 of 2 captions
-  flag-2 (2): 0 of 2 captions
-  flag-8 (8): 0 of 2 captions
+  default (default, 4): 2 of 2 exact captions
+  caption (4): 2 of 2 exact captions
+  flag-1 (1): 0 of 2 exact captions
+  flag-2 (2): 0 of 2 exact captions
+  flag-8 (8): 0 of 2 exact captions
 
-DIFFERS  darktable 5.0.1, default catalog: pyimgtag-interop-embedded.jpg differs
-DIFFERS  darktable 5.0.1, caption catalog: pyimgtag-interop-embedded.jpg differs
+DIFFERS  darktable 5.0.1, default catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, caption catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-1 catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-2 catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-8 catalog: pyimgtag-interop-embedded.jpg differs in subjects
 The harness worked. The results above differ from what is expected.
 ```
 
-Two catalogs are graded: darktable's default and one with the caption import enabled (`description_flag=4`). The values 1, 2 and 8 only record what the flag does. The reader reports missing, unexpected and repeated names and files, and compares the rating and the exact caption. Tags that start with `darktable|` are its own and are listed without a grade.
+There are five catalogs: darktable's default, one with the caption import enabled (`description_flag=4`), and one each for the values 1, 2 and 8. The caption must match in the first two. In the other three it is only counted, to record what the flag does. All other fields must match in every catalog. The reader reports missing, unexpected and repeated names and files, and compares the rating and the exact caption. Tags that start with `darktable|` are its own and are listed without a grade.
 
 The `metadata` check is a dump of the ExifTool fields in `suite/metadata.log`. The exact comparison of those fields is in `tests/test_interop_fixture.py`, which runs in `focus` and `full`.
 
@@ -122,7 +129,7 @@ runs=(logs/*(/On))
 cmp $runs[1]/normalized.json $runs[2]/normalized.json && echo identical
 ```
 
-A wrong value must be reported without hiding the rows after it. Use a changed copy of the manifest. Its hash is part of both reports, so such a run cannot pass for a normal one.
+A wrong value must be reported without hiding the rows after it. Use a changed copy of the manifest. The run says that it used another manifest, and `--status` exits with 3 for it.
 
 ```zsh
 sed '1,/"Tags|castle"/s/"Tags|castle"/"Tags|injected"/' qa/expected.json > wrong.json
@@ -135,7 +142,7 @@ Guest logs of `Start.command` include `tart.log`, `resize.log`, `guest-version.t
 
 ## Link a test to the checklist
 
-A test in `tests/workflows/` names the row of [the feature checklist](FEATURE-COVERAGE.csv) that it covers. These tests belong to the default suite, so they need no network and must pass on Linux, macOS and Windows.
+A test names the row of [the feature checklist](FEATURE-COVERAGE.csv) that it covers. Put it in `tests/workflows/`. These tests belong to the default suite, so they need no network and must pass on Linux, macOS and Windows. The marker also works in the browser suites `tests/e2e/` and `tests/local/`, which you run separately.
 
 ```python
 @pytest.mark.workflow("CLI-04", case="success", kind="real")
@@ -157,7 +164,7 @@ Each row has a `summary` with the worst outcome per kind and case: `passed`, `fa
 
 You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
 
-**Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test that names the row, or a document:
+**Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test function whose marker has the same ID, case and kind, without a `[parameter]` suffix, or a heading in a document below `docs/`. The checker reads the source code, so write the marker values as plain strings. It does not know whether the test passed.
 
 ```text
 success (real): tests/workflows/test_x.py::test_a; safety (simulated): docs/testing/VM-RESULTS.md#section

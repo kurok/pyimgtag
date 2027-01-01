@@ -1,6 +1,7 @@
 """Link tests to the rows of docs/testing/FEATURE-COVERAGE.csv.
 
-A test in ``tests/workflows/`` names the row it covers::
+A test in ``tests/workflows/``, or in one of the browser suites ``tests/e2e/``
+and ``tests/local/``, names the row it covers::
 
     @pytest.mark.workflow("CLI-04", case="success", kind="real")
 
@@ -17,6 +18,7 @@ explains how to use this.
 
 from __future__ import annotations
 
+import ast
 import csv
 import json
 import os
@@ -39,7 +41,7 @@ IDS = tuple(
 #: The worst outcome of several tests stands for all of them.
 _WORST_FIRST = ("failed", "xfailed", "skipped", "passed")
 _COVERAGE = "docs/testing/FEATURE-COVERAGE.csv"
-_TESTS = "tests/workflows/"
+_TESTS = ("tests/workflows/", "tests/e2e/", "tests/local/")
 _EVIDENCE = re.compile(r"(success|safety) \((real|simulated)\): (\S+)")
 
 
@@ -80,7 +82,7 @@ def _marker_problem(item: pytest.Item, mark: pytest.Mark, known: set[str]) -> st
     if mark.kwargs["kind"] not in KINDS:
         return f"kind must be one of {KINDS}"
     if not item.nodeid.startswith(_TESTS):
-        return f"marked tests live in {_TESTS}"
+        return f"marked tests live in one of {_TESTS}"
     return None
 
 
@@ -154,8 +156,9 @@ def coverage_problems(rows: list[dict[str, str]], root: Path) -> list[str]:
 
     Every ID is present, one row per ID and environment, statuses come from the
     allowed set, and a Passed row cites existing evidence for both cases as
-    ``success (real): REF; safety (simulated): REF``. REF is a test
-    (``tests/workflows/test_x.py::test_name``) or a document.
+    ``success (real): REF; safety (simulated): REF``. REF is a test whose
+    workflow mark says the same (``tests/workflows/test_x.py::test_name``), or a
+    heading in a document (``docs/testing/VM-RESULTS.md#docker-desktop``).
     """
     found = {row["ID"] for row in rows}
     problems = [f"missing {row_id}" for row_id in IDS if row_id not in found]
@@ -191,23 +194,77 @@ def _evidence_problems(row: dict[str, str], root: Path) -> list[str]:
             problems.append(f"has evidence the checker cannot read: {part!r}")
             continue
         cases.add(match[1])
-        problems += _reference_problems(row["ID"], match[3], root)
+        problem = _reference_problem((row["ID"], match[1], match[2]), match[3], root)
+        if problem:
+            problems.append(f"cites {match[3]}: {problem}")
     problems += [f"is Passed but needs a {case} case" for case in CASES if case not in cases]
     return problems
 
 
-def _reference_problems(row_id: str, reference: str, root: Path) -> list[str]:
-    file, _, test = reference.partition("#" if ".md" in reference else "::")
-    path = root / file
+def _reference_problem(mark: tuple[str, str, str], reference: str, root: Path) -> str | None:
+    """Return why *reference* does not support *mark*, which is (ID, case, kind)."""
+    file, _, target = reference.partition("#" if ".md" in reference else "::")
+    path = (root / file).resolve()
+    # Comparing with the resolved path refuses detours such as docs/../README.md.
+    plain = path.is_relative_to(root.resolve()) and path.relative_to(root.resolve()).as_posix()
+    is_document = file.startswith("docs/") and file.endswith(".md")
+    if plain != file or not (is_document or (file.startswith(_TESTS) and file.endswith(".py"))):
+        return f"must be a test in one of {_TESTS} or a document in docs/"
     if not path.is_file():
-        return [f"cites {file}: no such file"]
-    if path.suffix != ".py":
-        return []
-    source = path.read_text(encoding="utf-8")
-    name = test.rpartition("::")[2].partition("[")[0]
-    problems = []
-    if not name or not re.search(rf"^\s*(def|class) {re.escape(name)}\b", source, re.MULTILINE):
-        problems.append(f"cites {reference}: no such test")
-    if row_id not in source:
-        problems.append(f"cites {file}, which does not mention {row_id}")
-    return problems
+        return "no such file"
+    if is_document:
+        from tests.test_readme_links import _anchors
+
+        found = target in _anchors(path.read_text(encoding="utf-8"))
+        return None if found else "no heading has this anchor"
+    marks = _marks_of_test(ast.parse(path.read_text(encoding="utf-8")), target.split("::"))
+    if marks is None:
+        return "no such test"
+    return None if mark in marks else f"no workflow mark {mark} on this test"
+
+
+def _marks_of_test(module: ast.Module, names: list[str]) -> set[tuple[Any, ...]] | None:
+    """Return the workflow marks of the test, or None if there is no such test.
+
+    *names* is the test function, after the classes around it. Marks come from
+    decorators, from ``pytestmark`` and from parameters, also when these are in
+    a list that has its own name in the module.
+    """
+    if not names[-1].startswith("test_"):
+        return None
+    assigned = dict(_assignments(module))
+    sources = [assigned["pytestmark"]] if "pytestmark" in assigned else []
+    scope: ast.Module | ast.ClassDef = module
+    for depth, name in enumerate(names, 1):
+        kinds = (ast.FunctionDef, ast.AsyncFunctionDef) if depth == len(names) else (ast.ClassDef,)
+        found = [n for n in scope.body if isinstance(n, kinds) and n.name == name]
+        if not found:
+            return None
+        node = found[-1]
+        sources += node.decorator_list
+        if isinstance(node, ast.ClassDef):
+            sources += [value for key, value in _assignments(node) if key == "pytestmark"]
+            scope = node
+    marks: set[tuple[Any, ...]] = set()
+    seen: set[str] = set()
+    while sources:
+        for node in ast.walk(sources.pop()):
+            if isinstance(node, ast.Name) and node.id in assigned and node.id not in seen:
+                seen.add(node.id)
+                sources.append(assigned[node.id])
+            elif isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "workflow":
+                given = {k.arg: k.value for k in node.keywords}
+                parts = [*node.args[:1], given.get("case"), given.get("kind")]
+                marks.add(tuple(getattr(part, "value", None) for part in parts))
+    return marks
+
+
+def _assignments(scope: ast.Module | ast.ClassDef) -> list[tuple[str, ast.expr]]:
+    """Return (name, value) for the plain assignments directly in *scope*."""
+    return [
+        (target.id, node.value)
+        for node in scope.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    ]

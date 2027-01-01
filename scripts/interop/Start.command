@@ -2,11 +2,13 @@
 # Start the dedicated Tart VM and run the Linux checks in Docker Desktop's Linux VM.
 # Exits with the code of run-linux.py after the guest has shut down.
 set -eu
+# A failure in this script is not a test result.
+trap 'exit 2' ZERR
 umask 077
 cd "${0:A:h}"
 source ./host.zsh
 export TART_HOME="$PWD/tart" TART_NO_AUTO_PRUNE=1
-[[ -f qa/project/pyproject.toml ]] || { echo "Run Refresh.command with the checkout path first."; exit 1; }
+[[ -f qa/project/pyproject.toml ]] || { echo "Run Refresh.command with the checkout path first."; exit 2; }
 TART=/opt/homebrew/bin/tart
 [[ -x "$TART" ]] || TART=$(command -v tart)
 DOCKER="$HOME/.docker/bin/docker"

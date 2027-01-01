@@ -6,6 +6,7 @@ leave in ``/results``, so this covers the bookkeeping and not the real checks.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -29,6 +30,8 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_PLAN"] + ".calls", "a") as calls:
     calls.write(json.dumps(args) + "\\n")
 args = args[2:] if args[:1] == ["--context"] else args
+if args[0] == "info":
+    sys.exit(plan.get("info", 0))
 if args[0] == "version":
     print("29.0.0")
 elif args[0] == "build":
@@ -52,16 +55,17 @@ elif args[0] == "run":
 
 JUNIT = (
     '<testsuites><testsuite time="{time}"><testcase classname="tests.test_a" name="test_x"/>'
-    '<testcase classname="tests.test_a" name="test_y"><skipped message="no tool"/></testcase>'
     "{extra}</testsuite></testsuites>"
 )
 
 
-def catalog(match: bool) -> str:
-    differences = {} if match else {"subjects": {"missing": ["Óbidos"]}}
+def catalog(match: bool = True, **differences) -> str:
+    """Return a reader report in which a.jpg has *differences*."""
+    if not match:
+        differences = {"subjects": {"missing": ["Óbidos"]}}
     return json.dumps(
         {
-            "match": match,
+            "match": not differences,
             "files": [
                 {
                     "file": "a.jpg",
@@ -70,7 +74,7 @@ def catalog(match: bool) -> str:
                 },
                 {
                     "file": "b.jpg",
-                    "observed": {"caption": None, "subjects": []},
+                    "observed": {"caption": "text", "subjects": []},
                     "differences": {},
                 },
             ],
@@ -86,7 +90,8 @@ class Lab:
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
         (self.repo / "code.py").write_text("one = 1\n")
-        for args in (["init", "-q"], ["add", "code.py"]):
+        shutil.copytree(INTEROP, self.repo / "scripts/interop")
+        for args in (["init", "-q"], ["add", "."]):
             subprocess.run(["git", "-C", str(self.repo), *args], check=True)  # nosec
         shutil.copytree(INTEROP, self.root)
         shutil.copytree(self.repo, self.root / "qa/project", ignore=shutil.ignore_patterns(".git"))
@@ -104,7 +109,8 @@ class Lab:
                 "versions.txt": "Python 3.12.0\n",
                 "focus.xml": JUNIT.format(time=1, extra=""),
                 "full.xml": JUNIT.format(time=2, extra=""),
-                "workflows.json": '{"workflows": {"CLI-04": {}}}',
+                "workflows.json": '{"workflows": {"CLI-04": {}}, "exit_status": 0, '
+                '"unattributed_failures": []}',
                 "photos/pyimgtag-interop-a.jpg": "pixels",
             },
             "readers": {
@@ -152,7 +158,9 @@ def test_a_clean_run_passes_and_says_what_it_used(lab: Lab) -> None:
     assert report["outcome"] == "passed"
     assert report["exit_code"] == 0
     assert report["source"]["head"] == "abc123"
-    assert report["source"]["files"] == 1
+    assert report["source"]["files"] == len([p for p in lab.repo.rglob("*") if p.is_file()]) - len(
+        [p for p in (lab.repo / ".git").rglob("*") if p.is_file()]
+    )
     assert len(report["source"]["sha256"]) == 64
     assert list(report["fixtures"]) == ["pyimgtag-interop-a.jpg"]
     assert report["versions"]["darktable"] == "darktable 5.0.1"
@@ -195,9 +203,10 @@ def test_two_runs_give_the_same_normalized_bytes(lab: Lab) -> None:
     assert normalized["tests"]["full"] == {
         "passed": 1,
         "failed": [],
-        "skipped": ["tests.test_a::test_y"],
+        "skipped": [],
     }
     assert normalized["workflows"] == {"CLI-04": {}}
+    assert normalized["workflow_run"] == {"exit_status": 0, "unattributed_failures": []}
     assert list(normalized["fixtures"]) == ["pyimgtag-interop-a.jpg"]
     assert str(lab.root) not in two.decode()
 
@@ -209,7 +218,9 @@ def test_a_reader_difference_keeps_every_row_and_exits_1(lab: Lab) -> None:
     assert lab.saved()["outcome"] == "differs"
     normalized = lab.saved("normalized.json")
     assert normalized["problems"] == []
-    assert normalized["differences"] == ["darktable 5.0.1, default catalog: a.jpg differs"]
+    assert normalized["differences"] == [
+        "darktable 5.0.1, default catalog: a.jpg differs in subjects"
+    ]
     catalogs = normalized["readers"]["darktable"]["catalogs"]
     assert list(catalogs) == sorted(CATALOGS)
     assert [row["file"] for row in catalogs["default"]["files"]] == ["a.jpg", "b.jpg"]
@@ -218,14 +229,55 @@ def test_a_reader_difference_keeps_every_row_and_exits_1(lab: Lab) -> None:
     assert "The harness worked" in result.stdout
 
 
-def test_a_probe_is_recorded_but_not_graded(lab: Lab) -> None:
-    lab.plan["readers"]["flag-1.json"] = catalog(False)
+def _captions(lab: Lab, name: str) -> dict:
+    return lab.saved("normalized.json")["readers"]["darktable"]["catalogs"][name]["captions"]
+
+
+def test_a_missing_caption_in_a_probe_is_recorded_but_not_graded(lab: Lab) -> None:
+    lab.plan["readers"]["flag-1.json"] = catalog(caption={"expected": "text", "observed": None})
     result = lab.run()
     assert result.returncode == 0, result.stdout
-    probe = lab.saved("normalized.json")["readers"]["darktable"]["catalogs"]["flag-1"]
-    assert probe["graded"] is False
-    assert probe["match"] is False
-    assert probe["captions"] == {"a.jpg": True, "b.jpg": False}
+    assert _captions(lab, "flag-1") == {"a.jpg": False, "b.jpg": True}
+    assert "flag-1 (4): 1 of 2 exact captions" in result.stdout
+
+
+def test_any_other_difference_in_a_probe_is_graded(lab: Lab) -> None:
+    lab.plan["readers"]["flag-1.json"] = catalog(
+        caption={"expected": "text", "observed": None}, rating={"expected": 4, "observed": 1}
+    )
+    assert lab.run().returncode == 1
+    assert lab.saved()["differences"] == [
+        "darktable 5.0.1, flag-1 catalog: a.jpg differs in rating"
+    ]
+
+
+def test_a_wrong_caption_is_not_counted_as_imported(lab: Lab) -> None:
+    lab.plan["readers"]["caption.json"] = catalog(caption={"expected": "x", "observed": "text"})
+    assert lab.run().returncode == 1
+    assert _captions(lab, "caption") == {"a.jpg": False, "b.jpg": True}
+
+
+@pytest.mark.parametrize("check", ["focus", "full"])
+def test_a_skipped_test_is_a_difference(lab: Lab, check: str) -> None:
+    skip = (
+        '<testcase classname="tests.test_a" name="test_y"><skipped message="no tool"/></testcase>'
+    )
+    lab.plan["suite"][f"{check}.xml"] = JUNIT.format(time=1, extra=skip)
+    result = lab.run()
+    assert result.returncode == 1
+    assert lab.saved()["differences"] == [f"check {check} skipped 1 test(s)"]
+    assert lab.saved("normalized.json")["tests"][check]["skipped"] == ["tests.test_a::test_y"]
+    assert "All checks passed" not in result.stdout
+
+
+@pytest.mark.parametrize("code", [126, 127, 137, -9])
+def test_a_check_that_could_not_run_is_a_problem(lab: Lab, code: int) -> None:
+    lab.plan["suite"]["checks.tsv"] = "".join(
+        f"{name}\t{code if name == 'mypy' else 0}\t3\n" for name in CHECKS
+    )
+    assert lab.run().returncode == 2
+    assert lab.saved()["problems"] == [f"check mypy did not run properly (exit {code})"]
+    assert lab.saved()["differences"] == []
 
 
 def test_a_failed_check_is_named_and_later_stages_still_run(lab: Lab) -> None:
@@ -306,16 +358,95 @@ def test_another_manifest_is_used_and_recorded(lab: Lab, tmp_path: Path) -> None
     assert any(f"{other}:/expected.json:ro" in call for call in lab.calls())
 
 
-def test_a_changed_harness_copy_is_recorded(lab: Lab) -> None:
-    source = lab.root / "qa/project/scripts/interop/qa"
-    source.mkdir(parents=True)
-    shutil.copy(lab.root / "qa/checks.sh", source)
-    shutil.copy(lab.root / "qa/darktable.sh", source)
-    (lab.root / "qa/checks.sh").write_text("edited")
-    lab.run()
-    changed = lab.saved()["harness"]["differs_from_source"]
-    assert "qa/checks.sh" in changed
-    assert "qa/darktable.sh" not in changed
+@pytest.mark.parametrize("name", ["qa/checks.sh", "qa/expected.json", "Refresh.command"])
+def test_a_harness_that_differs_from_the_source_exits_2(lab: Lab, name: str) -> None:
+    with open(lab.root / name, "a") as script:
+        script.write("\n")
+    assert lab.run().returncode == 2
+    assert lab.saved()["harness"]["differs_from_source"] == [name]
+    assert any(name in p for p in lab.saved()["problems"])
+
+
+class TestUnexpectedErrors:
+    """A crash must never look like "a result differs", which is exit code 1."""
+
+    def test_a_missing_docker_exits_2(self, lab: Lab) -> None:
+        lab.docker.unlink()
+        result = lab.run()
+        assert result.returncode == 2
+        assert "Traceback" in result.stderr
+        assert lab.saved()["outcome"] == "broken"
+        assert any("FileNotFoundError" in p for p in lab.saved()["problems"])
+
+    @pytest.mark.parametrize("line", ["full\tx\t3\n", "full\n"])
+    def test_a_malformed_table_exits_2(self, lab: Lab, line: str) -> None:
+        lab.plan["suite"]["checks.tsv"] = line
+        assert lab.run().returncode == 2
+        assert lab.saved()["outcome"] == "broken"
+
+    def test_a_missing_manifest_exits_2(self, lab: Lab) -> None:
+        assert lab.run("--expected", "no-such.json").returncode == 2
+
+    def test_status_of_a_wrong_checkout_exits_3(self, lab: Lab, tmp_path: Path) -> None:
+        lab.run()
+        result = lab.run("--status", str(tmp_path / "nowhere"))
+        assert result.returncode == 3
+        assert "Traceback" in result.stderr
+
+    @pytest.mark.parametrize("text", ["", '{"outcome": "pas', "{}", "[]"])
+    def test_status_of_a_damaged_report_exits_3(self, lab: Lab, text: str) -> None:
+        lab.run()
+        (lab.runs[-1] / "report.json").write_text(text)
+        assert lab.run("--status", str(lab.repo)).returncode == 3
+
+
+@pytest.mark.skipif(not shutil.which("zsh"), reason="requires zsh on PATH")
+class TestLaunchers:
+    """The zsh scripts around run-linux.py keep its exit codes."""
+
+    @staticmethod
+    def start(lab: Lab, script: str, *args: str) -> subprocess.CompletedProcess[str]:
+        lab.plan_file.write_text(json.dumps(lab.plan))
+        home = lab.root.parent / "home"
+        (home / ".docker/bin").mkdir(parents=True, exist_ok=True)
+        shutil.copy(lab.docker, home / ".docker/bin/docker")
+        return subprocess.run(  # nosec B603
+            [str(lab.root / script), *args],
+            env={**os.environ, "HOME": str(home), "FAKE_PLAN": str(lab.plan_file)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_linux_command_returns_the_result(self, lab: Lab) -> None:
+        source = lab.repo / "src/pyimgtag/exif_writer.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("")
+        subprocess.run(["git", "-C", str(lab.repo), "add", "."], check=True)  # nosec
+        commit = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]
+        subprocess.run(["git", "-C", str(lab.repo), *commit], check=True)  # nosec
+        result = self.start(lab, "Linux.command", str(lab.repo))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert self.start(lab, "Linux.command", "--status", str(lab.repo)).returncode == 0
+
+    def test_a_dead_docker_exits_2(self, lab: Lab) -> None:
+        lab.plan["info"] = 1
+        assert self.start(lab, "Linux.command", str(lab.repo)).returncode == 2
+
+    def test_a_failed_refresh_exits_2(self, lab: Lab) -> None:
+        result = self.start(lab, "Linux.command", str(lab.root.parent / "nowhere"))
+        assert result.returncode == 2
+
+    def test_a_lab_inside_a_worktree_is_refused(self, lab: Lab) -> None:
+        subprocess.run(["git", "init", "-q", str(lab.root)], check=True)  # nosec
+        assert self.start(lab, "Linux.command", str(lab.repo)).returncode == 2
+        assert self.start(lab, "Linux.command", "--status", str(lab.repo)).returncode == 3
+        assert self.start(lab, "Start.command").returncode == 2
+
+    def test_start_without_a_snapshot_exits_2(self, lab: Lab) -> None:
+        shutil.rmtree(lab.root / "qa/project")
+        assert self.start(lab, "Start.command").returncode == 2
 
 
 def test_runs_in_the_same_second_sort_by_start(lab: Lab) -> None:
@@ -350,6 +481,33 @@ class TestStatus:
         assert result.returncode == 3
         assert "STALE" in result.stdout
         assert ("new.py" if change == "add" else "code.py") in result.stdout
+
+    @pytest.mark.parametrize("name", ["run-linux.py", "qa/checks.sh", "qa/expected.json"])
+    def test_an_outdated_harness_makes_the_result_stale(self, lab: Lab, name: str) -> None:
+        # The project files are identical: both the lab and its snapshot are old.
+        lab.run()
+        with open(lab.repo / "scripts/interop" / name, "a") as script:
+            script.write("\n")
+        listing = lab.runs[-1] / "source.sha256"
+        digest = hashlib.sha256((lab.repo / "scripts/interop" / name).read_bytes()).hexdigest()
+        lines = [
+            f"{digest}  scripts/interop/{name}"
+            if line.endswith(f"scripts/interop/{name}")
+            else line
+            for line in listing.read_text().splitlines()
+        ]
+        listing.write_text("\n".join(lines) + "\n")
+        result = lab.run("--status", str(lab.repo))
+        assert result.returncode == 3
+        assert name in result.stdout
+
+    def test_a_substitute_manifest_is_not_a_result(self, lab: Lab, tmp_path: Path) -> None:
+        other = tmp_path / "other.json"
+        other.write_text('{"files": {}}')
+        assert lab.run("--expected", str(other)).returncode == 0
+        result = lab.run("--status", str(lab.repo))
+        assert result.returncode == 3
+        assert "manifest" in result.stdout
 
     def test_an_interrupted_newest_run_hides_no_older_pass(self, lab: Lab) -> None:
         lab.run()

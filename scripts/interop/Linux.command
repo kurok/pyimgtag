@@ -2,6 +2,10 @@
 # Run the Linux checks without booting a Mac or touching other containers.
 # Linux.command [CHECKOUT [run-linux.py options]]   or   Linux.command --status [CHECKOUT]
 set -eu
+# A failure in this script is not a test result: 2, or 3 for --status.
+failure=2
+[[ "${1:-}" != --status ]] || failure=3
+trap 'exit $failure' ZERR
 umask 077
 cd "${0:A:h}"
 source ./host.zsh

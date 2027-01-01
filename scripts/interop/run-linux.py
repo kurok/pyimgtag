@@ -5,9 +5,10 @@ Usage, from a private copy of scripts/interop (see docs/testing/LOCAL-TESTING.md
     run-linux.py [--expected FILE] [--run-dir DIR]   test the snapshot in qa/project
     run-linux.py --status CHECKOUT                   judge the newest saved run
 
-Exit codes: 0 everything matched. 1 the harness worked, and a check failed or a
-reader differs from the manifest. 2 a stage broke, so there is no full result.
-3 (--status only) the newest run is unfinished or older than the checkout.
+Exit codes: 0 everything matched. 1 the harness worked, and a check failed, a
+test was skipped or a reader differs from the manifest. 2 the harness broke or
+is not the one of the tested source, so there is no usable result.
+3 (--status only) the newest run does not describe the checkout.
 
 Every run has its own directory below logs/. report.json describes the run with
 hashes, versions and durations. normalized.json holds only the outcomes, so two
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -32,8 +34,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CHECKS = ("fixture", "metadata", "focus", "lint", "format", "mypy", "bandit", "full")
 PYTEST_CHECKS = ("focus", "full")
-#: Catalog name -> (description_flag, or "" for darktable's default; graded or not).
-#: The probes only record what the flag does. The graded catalogs must match.
+#: The scripts that decide a result. They must be the ones of the tested source.
+HARNESS = (
+    *("Linux.command", "Refresh.command", "host.zsh", "run-linux.py"),
+    *("qa/Dockerfile", "qa/Photos.dockerfile", "qa/checks.sh", "qa/darktable.sh"),
+    *("qa/read-darktable.py", "qa/expected.json"),
+)
+#: Catalog name -> (description_flag, or "" for darktable's default; whether the
+#: caption must match). The other fields must match in every catalog.
 CATALOGS = {
     "default": ("", True),
     "caption": ("4", True),
@@ -95,15 +103,36 @@ class Run:
             "configuration": {
                 "isolation": list(ISOLATION),
                 "catalogs": {name: flag or "default" for name, (flag, _) in CATALOGS.items()},
-                "graded": [name for name, (_, graded) in CATALOGS.items() if graded],
+                "captions_graded": [name for name, (_, graded) in CATALOGS.items() if graded],
                 "expected_sha256": sha256(expected),
             },
         }
 
     def execute(self) -> int:
+        """Run every stage, save the reports and return the exit code."""
         started = time.monotonic()
-        self.describe_source()
+        try:
+            self.stages()
+        except Exception as exc:  # anything unexpected is a broken run, never a result
+            traceback.print_exc()
+            self.problems.append(f"unexpected {type(exc).__name__}: {exc}")
+        code = 2 if self.problems else 1 if self.differences else 0
+        verdict = {
+            "outcome": ("passed", "differs", "broken")[code],
+            "problems": self.problems,
+            "differences": self.differences,
+        }
+        seconds = round(time.monotonic() - started, 1)
+        self.report.update(verdict, exit_code=code, seconds=seconds)
+        self.normalized.update(verdict)
+        save(self.dir / "normalized.json", self.normalized)
         save(self.dir / "report.json", self.report)
+        self.conclude(code)
+        return code
+
+    def stages(self) -> None:
+        save(self.dir / "report.json", self.report)
+        self.describe_source()
         # An older fixture must not pass for the output of this run.
         updated = ROOT / "share/updated"
         updated.mkdir(parents=True, exist_ok=True)
@@ -114,23 +143,6 @@ class Run:
             for photo in photos.iterdir():
                 shutil.copy2(photo, updated)
             self.readers(photos)
-        code = 2 if self.problems else 1 if self.differences else 0
-        self.report.update(
-            outcome=("passed", "differs", "broken")[code],
-            exit_code=code,
-            seconds=round(time.monotonic() - started, 1),
-            problems=self.problems,
-            differences=self.differences,
-        )
-        self.normalized.update(
-            outcome=self.report["outcome"],
-            problems=self.problems,
-            differences=self.differences,
-        )
-        save(self.dir / "normalized.json", self.normalized)
-        save(self.dir / "report.json", self.report)
-        self.conclude(code)
-        return code
 
     def describe_source(self) -> None:
         """Record what is tested: the files on disk, not the commit."""
@@ -144,15 +156,13 @@ class Run:
             "files": len(source),
             "sha256": hashlib.sha256(listing.encode()).hexdigest(),
         }
-        harness = {"run-linux.py": sha256(Path(__file__))}
-        for path in sorted(p for p in (ROOT / "qa").iterdir() if p.is_file()):
-            harness[f"qa/{path.name}"] = sha256(path)
-        self.report["harness"] = {
-            "files": harness,
-            "differs_from_source": [
-                name for name in harness if source.get(f"scripts/interop/{name}") != harness[name]
-            ],
-        }
+        harness = {name: sha256(ROOT / name) for name in HARNESS}
+        changed = [n for n in HARNESS if source.get(f"scripts/interop/{n}") != harness[n]]
+        self.report["harness"] = {"files": harness, "differs_from_source": changed}
+        if changed:
+            self.problems.append(
+                f"the harness is not the one of the tested source: {', '.join(changed)}"
+            )
         command = [*self.docker, "version", "--format", "{{.Server.Version}}"]
         version = subprocess.run(command, capture_output=True, text=True, check=False)
         self.report["versions"]["docker"] = version.stdout.strip()
@@ -223,15 +233,22 @@ class Run:
                 continue
             code, seconds = (int(value) for value in rows[name])
             self.report["checks"][name] = {"exit": code, "seconds": seconds}
-            outcomes[name] = "failed" if code else "passed"
+            # The shell reports 126, 127 and 128 + signal when a command could not run.
+            broken = code >= 126 or code < 0
+            outcomes[name] = "broken" if broken else "failed" if code else "passed"
             print(f"  {name}: {outcomes[name]} ({seconds} s)")
-            if code:
+            if broken:
+                self.problems.append(f"check {name} did not run properly (exit {code})")
+            elif code:
                 self.differences.append(f"check {name} failed")
             if name in PYTEST_CHECKS:
                 tests[name] = self.test_results(results / f"{name}.xml", name)
         try:
-            workflows = json.loads((results / "workflows.json").read_text("utf-8"))["workflows"]
-            self.normalized["workflows"] = workflows
+            workflows = json.loads((results / "workflows.json").read_text("utf-8"))
+            self.normalized["workflows"] = workflows["workflows"]
+            self.normalized["workflow_run"] = {
+                key: workflows[key] for key in ("exit_status", "unattributed_failures")
+            }
         except (OSError, ValueError, KeyError):
             self.problems.append("the full check left no workflow report")
         if outcomes.get("fixture") != "passed" or not (results / "photos").is_dir():
@@ -257,6 +274,8 @@ class Run:
                 skipped.append(name)
         passed = len(cases) - len(failed) - len(skipped)
         print(f"    {passed} passed, {len(failed)} failed, {len(skipped)} skipped")
+        if skipped:  # the image has every tool, so nothing has a reason to skip
+            self.differences.append(f"check {check} skipped {len(skipped)} test(s)")
         return {"passed": passed, "failed": sorted(failed), "skipped": sorted(skipped)}
 
     def readers(self, photos: Path) -> None:
@@ -280,7 +299,7 @@ class Run:
         self.normalized["readers"] = {"darktable": {"version": version, "catalogs": catalogs}}
         rows = table(results / "catalogs.tsv")
         timings = self.report["catalogs"] = {}
-        for name, (_, graded) in CATALOGS.items():
+        for name, (_, captions_graded) in CATALOGS.items():
             found = results / f"{name}.json"
             if name not in rows or not found.is_file():
                 self.problems.append(f"{version}, {name} catalog left no result")
@@ -291,26 +310,27 @@ class Run:
                 self.problems.append(f"{version}, {name} catalog: the import exited with {code}")
             catalog = json.loads(found.read_text("utf-8"))
             files = catalog["files"]
-            captions = {f["file"]: bool((f["observed"] or {}).get("caption")) for f in files}
             catalogs[name] = {
                 "description_flag": flag,
-                "graded": graded,
-                "captions": captions,
+                "captions_graded": captions_graded,
+                "captions": {f["file"]: exact_caption(f) for f in files},
                 **catalog,
             }
-            if graded:
+            for file in files:
+                fields = set(file["differences"]) - (set() if captions_graded else {"caption"})
+                if fields:
+                    self.differences.append(
+                        f"{version}, {name} catalog: {file['file']} differs in "
+                        + ", ".join(sorted(fields))
+                    )
+            if captions_graded:
                 print(f"\n{version}, {name} catalog, description_flag={flag}")
                 print((results / f"{name}.txt").read_text("utf-8"), end="")
-                self.differences += [
-                    f"{version}, {name} catalog: {f['file']} differs"
-                    for f in files
-                    if f["differences"]
-                ]
         print(f"\nEffect of description_flag in {version}")
         for name, catalog in catalogs.items():
             count = sum(catalog["captions"].values())
             total = len(catalog["captions"])
-            print(f"  {name} ({catalog['description_flag']}): {count} of {total} captions")
+            print(f"  {name} ({catalog['description_flag']}): {count} of {total} exact captions")
         if hashes(photos) != self.report["fixtures"]:
             self.problems.append("the input photos changed while a reader used them")
 
@@ -320,9 +340,8 @@ class Run:
             print(f"BROKEN   {problem}")
         for difference in self.differences:
             print(f"DIFFERS  {difference}")
-        changed = self.report["harness"]["differs_from_source"]
-        if changed:
-            print(f"Note: these scripts differ from the tested source: {', '.join(changed)}")
+        if self.expected != ROOT / "qa/expected.json":
+            print(f"Note: this run used another manifest: {self.expected.name}")
         print(
             (
                 "All checks passed and every reader matched.",
@@ -333,6 +352,13 @@ class Run:
         print(f"Report: {self.dir / 'report.json'}")
 
 
+def exact_caption(file: dict) -> bool:
+    """Return whether the reader stored the caption that the manifest expects."""
+    seen, differences = file["observed"], file["differences"]
+    known = differences.get("file") != "unexpected"
+    return bool(seen and seen["caption"] and known and "caption" not in differences)
+
+
 def status(checkout: Path) -> int:
     """Judge the newest run. Anything but a finished, current run exits 3."""
     runs = sorted(p for p in (ROOT / "logs").glob("*") if p.is_dir())
@@ -340,21 +366,30 @@ def status(checkout: Path) -> int:
         print("No run yet.")
         return 3
     print(runs[-1])
-    try:
-        report = json.loads((runs[-1] / "report.json").read_text("utf-8"))
-        listing = (runs[-1] / "source.sha256").read_text("utf-8")
-    except OSError:
-        report, listing = {"outcome": "incomplete", "exit_code": None}, ""
+    path = runs[-1] / "report.json"
+    report = json.loads(path.read_text("utf-8")) if path.exists() else {"exit_code": None}
     if report["exit_code"] is None:
         print("The newest run is incomplete.")
         return 3
+    listing = (runs[-1] / "source.sha256").read_text("utf-8")
     tested = {name: digest for digest, name in (x.split("  ", 1) for x in listing.splitlines())}
     command = ["git", "-C", str(checkout), "ls-files", "-z"]
     tracked = subprocess.run(command, capture_output=True, check=True).stdout.decode().split("\0")
     now = {n: sha256(checkout / n) for n in {*tested, *tracked} if n and (checkout / n).is_file()}
     changed = sorted(n for n in {*tested, *now} if tested.get(n) != now.get(n))
+    # The run may have used older scripts than the snapshot that it tested.
+    used = report["harness"]["files"]
+    outdated = [n for n in HARNESS if used.get(n) != now.get(f"scripts/interop/{n}")]
+    manifest = now.get("scripts/interop/qa/expected.json")
+    stale = []
     if changed:
-        print(f"STALE: {len(changed)} file(s) changed since this run, such as {changed[0]}")
+        stale.append(f"{len(changed)} file(s) changed since this run, such as {changed[0]}")
+    if outdated:
+        stale.append(f"the run used other scripts than the checkout: {', '.join(outdated)}")
+    if report["configuration"]["expected_sha256"] != manifest:
+        stale.append("the run used another manifest than qa/expected.json of the checkout")
+    if stale:
+        print("\n".join(f"STALE: {reason}" for reason in stale))
         return 3
     print(f"The checkout is unchanged since this run. Outcome: {report['outcome']}")
     for line in (*report["problems"], *report["differences"]):
@@ -368,15 +403,20 @@ def main() -> int:
     parser.add_argument("--expected", type=Path, default=ROOT / "qa/expected.json")
     parser.add_argument("--run-dir", type=Path, help="an existing directory for this run")
     args = parser.parse_args()
-    if args.status:
-        return status(args.status.resolve())
-    if not (ROOT / "qa/project").is_dir():
-        parser.error("no snapshot in qa/project: run Refresh.command with the checkout path first")
-    os.umask(0o077)
-    (ROOT / "logs").mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f-")
-    directory = args.run_dir or Path(tempfile.mkdtemp(prefix=stamp, dir=ROOT / "logs"))
-    return Run(directory.resolve(), args.expected.resolve()).execute()
+    try:
+        if args.status:
+            return status(args.status.resolve())
+        if not (ROOT / "qa/project").is_dir():
+            print("No snapshot in qa/project: run Refresh.command with the checkout path first.")
+            return 2
+        os.umask(0o077)
+        (ROOT / "logs").mkdir(exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f-")
+        directory = args.run_dir or Path(tempfile.mkdtemp(prefix=stamp, dir=ROOT / "logs"))
+        return Run(directory.resolve(), args.expected.resolve()).execute()
+    except Exception:  # Python would exit with 1, which means "a result differs"
+        traceback.print_exc()
+        return 3 if args.status else 2
 
 
 if __name__ == "__main__":
