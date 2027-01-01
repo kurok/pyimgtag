@@ -12,19 +12,17 @@ from pathlib import Path
 from pyimgtag.models import ImageResult
 from pyimgtag.progress_db import ProgressDB
 from tests.e2e_support import run_cli
+from tests.workflows.library_seed import save_photo
 
 
 def _library(tmp_path: Path) -> Path:
     db_path = tmp_path / "p.db"
-    paths = []
     with ProgressDB(db_path) as db:
-        for name, size in (("keep.jpg", 900), ("a.jpg", 100), ("b.jpg", 100)):
-            p = tmp_path / "lib" / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(b"x" * size)
-            db.mark_done(p, ImageResult(file_path=str(p), file_name=name, phash="ffffffffffffffff"))
-            paths.append(str(p))
-        db.replace_unresolved_dedup_groups([("duplicate", paths)], 5)
+        for name, scale in (("keep.jpg", 2), ("a.jpg", 1), ("b.jpg", 1)):
+            p = save_photo(tmp_path / "lib" / name, 1, scale=scale)
+            db.mark_done(p, ImageResult(file_path=str(p), file_name=name))
+    scanned = run_cli("dedup", "scan", "--db", str(db_path), home=tmp_path)
+    assert scanned.returncode == 0, scanned.stderr
     return db_path
 
 

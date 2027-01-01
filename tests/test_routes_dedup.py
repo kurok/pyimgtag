@@ -20,6 +20,19 @@ HASH_A = "ffffffffffffffff"
 HASH_A_NEAR = "fffffffffffffff0"
 
 
+@pytest.fixture(autouse=True)
+def _fake_pictures(monkeypatch):
+    """The "photos" here are runs of one byte: give them the size and hash of a picture."""
+
+    def measure(path):
+        content = Path(path).read_bytes()
+        if not content or content.strip(b"x"):
+            return None, None, None
+        return HASH_A, 10, 10
+
+    monkeypatch.setattr("pyimgtag.dedup.measure_image", measure)
+
+
 def _record(db: ProgressDB, path: Path, phash: str) -> str:
     db.mark_done(
         path,
@@ -30,6 +43,7 @@ def _record(db: ProgressDB, path: Path, phash: str) -> str:
             phash=phash,
         ),
     )
+    db.set_phash(str(path), phash, 10, 10)
     return str(path)
 
 
@@ -363,6 +377,49 @@ def test_api_undo_keeps_the_record_when_another_photo_has_the_name(tmp_path):
     assert "another file has this name now" in refused["errors"][0]
     assert Path(small).read_bytes() == b"newcomer"
 
+    Path(small).unlink()
+    assert _post(db, "undo", group_id=group_id)["restored"] == 1
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()
+
+
+def test_api_apply_compares_the_pictures_and_not_the_records(tmp_path, monkeypatch):
+    """A later run stored the hash of the replaced photo; the plan is older."""
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    other = "0f0f0f0f0f0f0f0f"
+    _record(db, Path(big), other)
+    monkeypatch.setattr(
+        "pyimgtag.dedup.measure_image",
+        lambda path: (other if str(path) == big else HASH_A, 10, 10),
+    )
+    body = {"group_ids": [group_id], "move_to": str(tmp_path / "q")}
+
+    report = _post(db, "apply", **body)
+    assert report["ok"] is False and report["moved"] == 0
+    assert "is not like" in report["errors"][0]
+
+    db.set_phash(big, other, None, None)
+    unknown = _post(db, "apply", **body)
+    assert unknown["ok"] is False and unknown["moved"] == 0
+    assert "size in pixels of big.jpg is not known" in unknown["errors"][0]
+    assert Path(small).exists() and Path(big).exists()
+    db.close()
+
+
+def test_api_undo_waits_for_the_quarantine_when_the_name_is_taken(tmp_path):
+    db, small, _big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    assert _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))["moved"] == 1
+    (tmp_path / "q").rename(tmp_path / "away")
+    Path(small).write_bytes(b"newcomer")
+    _record(db, Path(small), HASH_A)
+
+    refused = _post(db, "undo", group_id=group_id)
+    assert refused["ok"] is False
+    assert "not reachable" in refused["errors"][0]
+
+    (tmp_path / "away").rename(tmp_path / "q")
     Path(small).unlink()
     assert _post(db, "undo", group_id=group_id)["restored"] == 1
     assert Path(small).read_bytes() == b"x" * 100

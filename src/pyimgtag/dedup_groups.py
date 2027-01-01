@@ -252,16 +252,42 @@ def action_never_completed(member: dict) -> bool:
     original only as its very last step, so an original that still exists
     means the action never finished, whatever is at the destination (an
     interrupted cross-device copy can leave a partial file there). A different
-    photo that took the name after a finished move is not that original.
+    photo that took the name after a finished move is not that original, also
+    when the destination is out of sight.
     """
     if member.get("action") not in (ACTION_MOVE, ACTION_TRASH):
         return False
     if not Path(member["file_path"]).exists():
         return False
     moved_to = member.get("moved_to")
-    return (
-        not moved_to or not Path(moved_to).exists() or is_leftover_of(moved_to, member["file_path"])
-    )
+    if moved_to and Path(moved_to).exists():
+        return is_leftover_of(moved_to, member["file_path"])
+    return is_recorded_original(member)
+
+
+def is_recorded_original(member: dict) -> bool:
+    """True when the file at the old path is the one that was to be moved or trashed.
+
+    It has the recorded size and time, and that record is older than the action:
+    a later ``run`` may have stored another photo under the same name.
+    """
+    stored, acted = member.get("processed_at"), member.get("acted_at")
+    if not stored or not acted or stored > acted:
+        return False
+    try:
+        found = os.stat(member["file_path"])
+    except OSError:
+        return False
+    return (found.st_size, found.st_mtime) == (member.get("file_size"), member.get("file_mtime"))
+
+
+def lacks_dimensions(group: dict) -> list[str]:
+    """Copies in their place whose size in pixels is unknown, so the best is unknown too."""
+    return [
+        m["file_path"]
+        for m in group["members"]
+        if in_place(m) and not m.get("action") and not (m.get("width") and m.get("height"))
+    ]
 
 
 def is_leftover_of(copy: str | Path, original: str | Path) -> bool:

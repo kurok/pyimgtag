@@ -25,7 +25,7 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
-from pyimgtag.dedup import removal_problem
+from pyimgtag.dedup import RemovalCheck
 from pyimgtag.dedup_groups import (
     CRITERIA,
     action_never_completed,
@@ -33,6 +33,8 @@ from pyimgtag.dedup_groups import (
     in_place,
     is_leftover_of,
     is_photos_library_path,
+    is_recorded_original,
+    lacks_dimensions,
     parse_prefer,
     quarantine_destination,
     safe_move,
@@ -110,6 +112,7 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
     errors: list[str] = []
     acted = False
     kept = next(m for m in group["members"] if m["file_path"] == keep_path)
+    check = RemovalCheck(group, kept)
     if group.get("keep_path") != keep_path:
         # Pin the keeper before acting, so a re-run keeps the same copy.
         db.set_dedup_keep_path(group["id"], keep_path)
@@ -137,7 +140,7 @@ def _apply_group(db: ProgressDB, group: dict, keep_path: str, move_to: str) -> d
                 f"{Path(path).name}: quarantine folder must differ from the photo's directory"
             )
             continue
-        problem = removal_problem(kept, member)
+        problem = check.problem(member)
         if problem:
             errors.append(f"{Path(path).name}: left in place, {problem}")
             continue
@@ -177,6 +180,12 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
                 errors.append(
                     f"{target.name}: another file has this name now; the copy stays at {source}"
                 )
+            elif not source.exists() and not is_recorded_original(member):
+                errors.append(
+                    f"{target.name}: another file has this name now, and the copy {source} is not "
+                    "reachable. Connect its drive and undo again; if that copy is gone for good, "
+                    f"run 'pyimgtag dedup undo --group {group['id']} --forget-missing'"
+                )
             continue
         if not source.exists() and not source.parent.is_dir():
             # Unplugged or unmounted quarantine: keep the record for later.
@@ -201,6 +210,7 @@ def _undo_group(db: ProgressDB, group: dict) -> dict:
             logger.warning("dedup undo: restore failed for %s: %s", target, exc)
             errors.append(f"{target.name}: {exc}")
             continue
+        db.clear_dedup_action(group["id"], member["file_path"])
         restored += 1
     if not errors:
         db.undo_dedup_group(group["id"])
@@ -310,6 +320,13 @@ def build_dedup_router(db: ProgressDB, api_base: str = "") -> Any:
                         errors.append(
                             f"group {group_id}: the copy to keep was already moved or is gone; "
                             "undo the group or scan again first"
+                        )
+                        continue
+                    unmeasured = lacks_dimensions(group)
+                    if unmeasured:
+                        errors.append(
+                            f"group {group_id}: the size in pixels of {Path(unmeasured[0]).name} "
+                            "is not known; run 'pyimgtag dedup scan' again"
                         )
                         continue
                     stored = raw.get("keep_path")

@@ -191,7 +191,7 @@ class DedupDB:
     _MEMBER_SQL = (
         "SELECT dm.group_id, dm.file_path, dm.action, dm.moved_to, dm.acted_at, "
         "pi.file_size, pi.file_mtime, pi.width, pi.height, "
-        "COALESCE(js.score, js.weighted_score), pi.phash "
+        "COALESCE(js.score, js.weighted_score), pi.phash, pi.processed_at "
         "FROM dedup_members dm "
         "LEFT JOIN processed_images pi ON pi.file_path = dm.file_path "
         "LEFT JOIN judge_scores js ON js.file_path = dm.file_path "
@@ -210,6 +210,7 @@ class DedupDB:
             "height": row[8],
             "judge_score": float(row[9]) if row[9] is not None else None,
             "phash": row[10],
+            "processed_at": row[11],
         }
 
     def list_groups(self, include_resolved: bool = False) -> list[dict]:
@@ -223,7 +224,8 @@ class DedupDB:
             One dict per group: ``id``, ``kind``, ``threshold``, ``created_at``,
             ``resolved_at``, ``keep_path``, and a ``members`` list carrying
             ``file_path``, ``file_size``, ``file_mtime``, ``width``, ``height``,
-            ``judge_score``, ``phash``, ``action``, ``moved_to``, ``acted_at``.
+            ``judge_score``, ``phash``, ``processed_at``, ``action``, ``moved_to``,
+            ``acted_at``.
         """
         if include_resolved:
             group_rows = self._conn.execute(

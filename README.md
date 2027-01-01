@@ -1183,13 +1183,19 @@ pyimgtag dedup undo                                # move quarantined copies bac
    `pyimgtag dedup undo --group ID --forget-missing` forgets those copies so the
    group can be planned again; it never forgets while the library folder itself
    is unreachable too. Undo never overwrites: if another photo has taken the
-   name, the copy stays in the quarantine until you rename one of them.
+   name, the copy stays in the quarantine until you rename one of them, and
+   the record stays even when the quarantine is not reachable.
+   Undo brings back the file only. If `cleanup-drift --prune` ran in between,
+   the tags, score and faces of that photo are gone from the database; `run`
+   tags it again.
 3. **Trash is opt-in twice.** `--delete` needs `--yes` and uses `send2trash`
    (the OS trash) — pyimgtag never calls `os.remove` on your photos. Undo can
    clear the DB record but cannot un-trash files; restore those from the trash.
-   Before a move or trash both files are checked again. A copy stays where it
-   is, and the command exits 1, when the copy to keep is gone or when either
-   file changed since the scan. Scan again to get a new plan.
+   Right before each move or trash both pictures are read again and compared,
+   by the command and by the `/dedup` page. A copy stays where it is, and the
+   command exits 1, when the copy to keep is gone, when either picture changed
+   since the scan, or when the two are not alike any more. A group with a copy
+   whose size in pixels is not known is skipped. Scan again to get a new plan.
 4. **Apple Photos originals are never touched on disk.** Any path inside a
    `.photoslibrary` bundle is recorded with the `tag` action instead; with
    `--write-back` on macOS the keyword `pyimgtag:duplicate` is added to the

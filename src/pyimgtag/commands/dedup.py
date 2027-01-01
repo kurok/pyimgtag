@@ -27,13 +27,15 @@ from pathlib import Path
 from typing import Any
 
 from pyimgtag.db.dedup_db import ACTION_MOVE, ACTION_TAG, ACTION_TRASH
-from pyimgtag.dedup import removal_problem
+from pyimgtag.dedup import RemovalCheck, measure_image
 from pyimgtag.dedup_groups import (
     DEFAULT_THRESHOLD,
     action_never_completed,
     free_destination,
     is_leftover_of,
     is_photos_library_path,
+    is_recorded_original,
+    lacks_dimensions,
     parse_prefer,
     pick_keeper,
     quarantine_destination,
@@ -66,23 +68,6 @@ def cmd_dedup(args: argparse.Namespace) -> int:
 
 
 # --- helpers ---------------------------------------------------------------
-
-
-def _measure(path: Path) -> tuple[str | None, int | None, int | None]:
-    """Return ``(phash, width, height)`` for an image in a single open."""
-    import imagehash
-    from PIL import Image
-
-    # Importing pyimgtag.dedup registers pillow_heif when installed.
-    import pyimgtag.dedup  # noqa: F401
-
-    try:
-        with Image.open(path) as img:
-            width, height = img.size
-            phash = str(imagehash.phash(img))
-            return phash, width, height
-    except Exception:  # noqa: BLE001 — includes PIL.Image.DecompressionBombError, zlib.error, etc.
-        return None, None, None
 
 
 def _without_links(records: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -128,7 +113,7 @@ def _handle_scan(args: argparse.Namespace) -> int:
             if not path.exists():
                 missing += 1
                 continue
-            phash, width, height = _measure(path)
+            phash, width, height = measure_image(path)
             if phash is None:
                 db.set_phash(raw_path, None)  # a hash it had is not true any more
                 failed += 1
@@ -307,12 +292,22 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                 )
                 errors += 1
                 continue
+            unmeasured = lacks_dimensions(group)
+            if unmeasured:
+                _say(
+                    f"{prefix}  skipped: the size in pixels of {unmeasured[0]} is not known, so "
+                    "the best copy is not either; run 'pyimgtag dedup scan' again",
+                    file=sys.stderr,
+                )
+                errors += 1
+                continue
             _say(f"{prefix}  keep {keeper}")
             if acting and group.get("keep_path") != keeper:
                 # Pin the keeper before acting, so a re-run keeps the same copy.
                 db.set_dedup_keep_path(group["id"], keeper)
             group_acted = False
             kept = next(m for m in group["members"] if m["file_path"] == keeper)
+            check = RemovalCheck(group, kept) if acting else None
             for member in group["members"]:
                 path = member["file_path"]
                 if path == keeper:
@@ -344,8 +339,10 @@ def _handle_resolve(args: argparse.Namespace) -> int:  # noqa: C901 — one plan
                         db.record_dedup_action(group["id"], path, ACTION_TAG)
                         group_acted = True
                     continue
-                problem = removal_problem(kept, member) if acting else None
-                if problem and (args.delete or args.move_to):
+                problem = None
+                if check is not None and (args.delete or args.move_to):
+                    problem = check.problem(member)
+                if problem:
                     _say(f"  left in place: {path}\n       {problem}", file=sys.stderr)
                     errors += 1
                     continue
@@ -452,7 +449,21 @@ def _handle_undo(args: argparse.Namespace) -> int:
                     # The original is in place (an earlier undo put it back, or
                     # the move never finished), or another photo has its name
                     # now. Never overwrite either.
-                    if source.exists() and not is_leftover_of(source, target):
+                    unproven = not source.exists() and not is_recorded_original(member)
+                    if unproven and forget_missing:
+                        _say(f"forgot: {target} (its quarantine copy {source} is gone)")
+                        group_forgotten += 1
+                    elif unproven:
+                        _say(
+                            f"not restored: {target} is in use by another file, and the copy "
+                            f"{source} is not reachable. Connect its drive, rename the other "
+                            "file and run undo again. Only if that copy is gone for good, run "
+                            f"'pyimgtag dedup undo --group {group['id']} --forget-missing'",
+                            file=sys.stderr,
+                        )
+                        errors += 1
+                        group_failed = True
+                    elif source.exists() and not is_leftover_of(source, target):
                         _say(
                             f"not restored: {target} is in use by another file. The copy "
                             f"stays at {source}; rename one of them and run undo again",
@@ -520,6 +531,8 @@ def _handle_undo(args: argparse.Namespace) -> int:
                     errors += 1
                     group_failed = True
                     continue
+                # At once: after this the file has no copy to compare it with.
+                db.clear_dedup_action(group["id"], member["file_path"])
                 restored += 1
             if group_failed:
                 # Leave the DB record alone so the undo can be retried.
