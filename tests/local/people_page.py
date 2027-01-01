@@ -5,8 +5,10 @@ the [face] extra find them and tell them apart: the three in ``PEOPLE`` are 0.61
 or more apart at tile sizes from 150 to 600 pixels, and one person at two sizes
 0.17 or less. They say nothing about how well photos of real people work.
 
-The page has the layout of Photos 12 (sidebar, title, square tiles, the name over
-the lower left of the picture) or the older one with the name under the tile.
+The page copies a real one of Photos 12.0 at twice the size, as on a Retina
+display: sidebar, *Groups*, upright tiles with the name over the lower left of the
+picture, and "Finding People" below the last row. The other layout has square
+tiles with the name under them.
 """
 
 from __future__ import annotations
@@ -98,33 +100,44 @@ def draw_page(
     path: Path,
     tiles: list[tuple[str | None, str | None]],
     *,
-    columns: int = 4,
-    size: int = 480,
+    columns: int = 5,
+    width: int = 320,
     over_picture: bool = True,
 ) -> Path:
-    """Draw a People page with ``(person, name)`` tiles; no person gives a pet's tile."""
-    gap, sidebar, top = 32, 440, 200
-    row = size + gap + (0 if over_picture else 60)
-    left = sidebar + gap
-    rows = -(-len(tiles) // columns)
-    page = Image.new("RGB", (left + columns * (size + gap), top + rows * row), "white")
+    """Draw a People page with ``(person, name)`` tiles; no person gives a pet's tile.
+
+    The face detector misses a drawn face at some widths. At 320 it finds all three.
+    """
+    gap, sidebar, top = 34, 432, 700
+    left = sidebar + 68
+    height = width * 4 // 3 if over_picture else width
+    row = height + (gap if over_picture else 2 * gap + 20)
+    bottom = top - (-len(tiles) // columns) * row
+    page = Image.new("RGB", (left + max(columns * (width + gap), 1000), bottom + 140), "white")
     draw = ImageDraw.Draw(page)
     draw.rectangle((0, 0, sidebar, page.height), fill=(238, 238, 240))
     for index, entry in enumerate(_SIDEBAR):
-        draw.text((60, 120 + index * 56), entry, (40, 40, 40), ImageFont.truetype(FONT, 26))
-    draw.text((left, 70), "People & Pets", "black", ImageFont.truetype(FONT, 44))
-    font = ImageFont.truetype(FONT, 30)
+        draw.text((90, 120 + index * 64), entry, (40, 40, 40), ImageFont.truetype(FONT, 26))
+    title, font = ImageFont.truetype(FONT, 36), ImageFont.truetype(FONT, 26)
+    draw.text((left, 140), "Groups", "black", title)
+    draw.text((left + 40, 410), "No Groups Available", (120, 120, 120), font)
+    draw.text((left, 610), "People", "black", title)
     for index, (who, name) in enumerate(tiles):
-        x, y = left + index % columns * (size + gap), top + index // columns * row
-        tile = draw_face(who) if who else Image.new("RGB", (600, 600), (110, 140, 90))
-        tile = tile.resize((size, size), Image.Resampling.LANCZOS)
-        if name and over_picture:  # Photos darkens the picture behind the name
-            dark = Image.linear_gradient("L").resize((size, size // 3)).point(lambda v: v * 0.6)
-            tile.paste((0, 0, 0), (0, size - size // 3), dark)
+        x, y = left + index % columns * (width + gap), top + index // columns * row
+        tile = Image.new("RGB", (width, height), (110, 140, 90))
+        if who:
+            crop = (110, 70, 490, 577) if over_picture else (110, 130, 490, 510)
+            size = (width, height)
+            tile = draw_face(who).crop(crop).resize(size, Image.Resampling.LANCZOS)
+        if over_picture:  # Photos darkens the lower part of the picture
+            shade = Image.linear_gradient("L").resize((width, height // 2))
+            tile.paste((0, 0, 0), (0, height - height // 2), shade.point(lambda v: v * 0.5))
         page.paste(tile, (x, y))
         if name and over_picture:
-            draw.text((x + 20, y + size - 50), name, "white", font)
+            draw.text((x + 24, y + height - 42), name, "white", font, anchor="lm")
         elif name:
-            draw.text((x + size / 2, y + size + 30), name, "black", font, anchor="mm")
+            draw.text((x + width / 2, y + height + 34), name, "black", font, anchor="mm")
+    middle = (left + page.width) / 2
+    draw.text((middle, bottom + 42), "Finding People", (120, 120, 120), font, anchor="mm")
     page.save(path)
     return path

@@ -185,23 +185,25 @@ def test_an_uncertain_match_names_nobody(faces: Faces, tmp_path: Path) -> None:
 
 @pytest.mark.workflow("CLI-15", case="safety", kind="real")
 @pytest.mark.parametrize("over_picture", [True, False], ids=["photos-12", "name-under-tile"])
-def test_a_face_without_a_name_does_not_get_the_next_one(
+def test_a_face_without_a_name_does_not_get_another_text(
     faces: Faces, tmp_path: Path, over_picture: bool
 ) -> None:
-    before = faces.people()
-    page = draw_page(
-        tmp_path / "people.png",
-        [("alice", None), (None, "Rex"), ("bo", None), (None, "Minka")],
-        columns=4,
-        size=300,
-        over_picture=over_picture,
-    )
+    # To the right of Bo is a named pet, below is "Finding People".
+    def page(name_of_bo: str | None) -> Path:
+        tiles = [("alice", "Alice Marques"), (None, "Minka"), ("bo", name_of_bo), (None, "Rex")]
+        return draw_page(tmp_path / "people.png", tiles, columns=4, over_picture=over_picture)
 
-    done = faces.capture(page, "--apply")
+    # Without this the test would also pass when the face of Bo is not found.
+    control = faces.capture(page("Bo Nilsson"))
+    assert "from 2 face(s): Alice Marques, Bo Nilsson\n" in control.stderr
 
-    assert done.returncode == 1
-    assert "No named faces found in the screenshot." in done.stderr
-    assert faces.people() == before
+    done = faces.capture(page(None), "--apply")
+
+    assert done.returncode == 0, done.stderr
+    assert "Read 1 name(s) from 1 face(s): Alice Marques\n" in done.stderr
+    people = faces.people()
+    assert people.pop("Alice Marques") == (True, ALICE)
+    assert list(people.values()) == [(False, BO)]
 
 
 @pytest.mark.workflow("CLI-15", case="safety", kind="real")
