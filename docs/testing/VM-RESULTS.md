@@ -183,7 +183,7 @@ The misses were `clock` on a motion-blurred clock, which the model read as a nig
 
 1 January 2027, macOS 27.2 with Photos 12.0 in a virtual Mac (`VirtualMac2,1`), Python 3.12.16. The library was new, without iCloud or an Apple account, and held only images made for the test and the face photos named [above](#library-workflows-with-real-models). Only the tagging model was a stand-in. Reproduce it with [`scripts/native/check.py`](LOCAL-TESTING.md#native-macos-checks).
 
-19 scenarios checked 178 claims and all held. 17 of them ran on commit `923ddcf`, after which only this page changed. `import-people` and `no-screen` ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
+19 scenarios checked 178 claims and all held. The four `edit` scenarios ran on commit `9e2c6b5`, after which only this page changed. 13 others ran on `923ddcf`, before the last changes to the delete script and the Edit page. `import-people` and `no-screen` ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
 
 ### Write into Photos and press Ctrl-C
 
