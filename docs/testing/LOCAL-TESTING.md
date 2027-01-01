@@ -289,6 +289,38 @@ Use Finder **inside the Tart window** and open **My Shared Files → pyimgtag**.
 
 Reports stay in the guest under `~/Desktop/pyimgtag.*/`. Look for `report.txt`, `tags.txt`, `checksums.log` and `import.log`. The `paths` and `flat` columns count matching expected names. `tree` is the exact Óbidos path and `city` is the separate flat tag. A value of 1 in `caption` confirms an exact match. The untagged control should have no paths, flat tags or caption.
 
+## Native macOS checks
+
+`scripts/native/check.py` tests the parts that only macOS has: Apple Photos through the real `osascript`, the Trash, launchd, Vision and detached volumes. It changes the Photos library and deletes photos in it. **Run it in a disposable guest only.** It stops on a Mac that is not virtual, and when the library has a photo that it did not import. pytest never collects it.
+
+Use a clone of the working guest, without an Apple account, and delete the clone afterwards. Copy the checkout into the guest, then install the tools and three environments there:
+
+```zsh
+brew install uv exiftool ffmpeg cmake libpng jpeg-turbo
+export CMAKE_PREFIX_PATH=/opt/homebrew   # dlib does not build without it
+for name in all face bare; do uv venv --python 3.12 ~/env-$name; done
+uv pip install --python ~/env-all/bin/python -e '.[all,dev]'
+uv pip install --python ~/env-face/bin/python -e '.[face]'
+uv pip install --python ~/env-bare/bin/python -e .
+export PYIMGTAG_FACE_PYTHON=~/env-face/bin/python PYIMGTAG_MINIMAL_PYTHON=~/env-bare/bin/python
+~/env-all/bin/python scripts/native/check.py --list
+~/env-all/bin/python scripts/native/check.py --out native.json write-back ctrl-c albums edit
+```
+
+The first run asks whether the terminal may control Photos and System Events. `edit` and `drift` also need the Accessibility permission. Answer on the screen of the guest. Do not use the guest while the checks run: they press keys in Photos.
+
+| Scenario | Needs |
+|---|---|
+| `write-back`, `ctrl-c`, `albums`, `open-in-photos`, `trash`, `volume`, `service` | Nothing more |
+| `edit`, `drift` | Accessibility |
+| `missing-parts` | The two smaller environments and `PYIMGTAG_FACES` |
+| `capture-names` | `PYIMGTAG_FACES`, a folder with `native-alice-1.jpg`, `native-alice-2.jpg`, at least two photos of a second person as `native-bo-N.jpg` and one of a third as `native-stranger-1.jpg` |
+| `import-people` | Those photos and a `native-group-1.jpg` with Alice on the left and Bo on the right, imported into Photos. Name the faces `Alice Marques` and `Bo Nilsson` by hand: open a photo, then **Info**, then **Add Faces**. Leave one photo of Bo without a name |
+| `denied` | Automation refused. Run `tccutil reset AppleEvents` and answer **Don't Allow** |
+| `no-accessibility`, `no-screen` | A terminal without Accessibility and Screen Recording |
+
+Exit code 0 means that every claim holds, 1 that one does not, 2 that this is not a virtual Mac, and 3 that the guest lacks something. [The results](VM-RESULTS.md#native-macos-in-a-tart-guest) say what was seen.
+
 ## Check the photo applications
 
 Inside the guest, look in **Finder → My Shared Files → pyimgtag** or under `/Volumes/My Shared Files`. Use `updated/` from the latest successful run. The launcher does not install applications, sign in or start a trial. For local-only testing, use the guest scripts above and leave online activation pending.

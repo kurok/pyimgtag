@@ -178,3 +178,68 @@ The `tags` step tagged the images. Its scoring then stopped on a fault in the sc
 The misses were `clock` on a motion-blurred clock, which the model read as a night sky, and `document` on a printed page. Of the 23 tags that were not on a label list, 7 were `pattern` and 9 were space words (`stars`, `galaxy`, `space`). The lists were not changed after seeing the answers.
 
 `events name` asked the model through a recording proxy in the script. Both requests held one message with only `role` and `content`, the larger of them 680 bytes, so no image was sent. The two events without a name got one from the model, the event renamed by hand kept its name through a second run and a new detection, and `--fallback-only` sent no request.
+
+## Native macOS in a Tart guest
+
+1 January 2027, macOS 27.2 with Photos 12.0 in a virtual Mac (`VirtualMac2,1`), Python 3.12.16. The library was new, without iCloud or an Apple account, and held only images made for the test and the face photos named [above](#library-workflows-with-real-models). Only the tagging model was a stand-in. Reproduce it with [`scripts/native/check.py`](LOCAL-TESTING.md#native-macos-checks).
+
+15 scenarios checked 141 claims and all held. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
+
+### Write into Photos and press Ctrl-C
+
+`run --write-back` replaced the keywords, title and description of the photos of one day and of no other photo. Names with accents, quotes and backslashes arrived unchanged. `append` kept a keyword set by hand and added each new one once.
+
+Ctrl-C was pressed in a real terminal while `osascript` waited for Photos to start: once and twice with one job, and once with two. Each time the photo being written was complete, no `osascript` was left, every photo that the database called done had its keywords, and the next run did the rest.
+
+### Albums for events
+
+`events apply --photos-albums` made one album for each event, added to an album made by hand without taking anything out, and changed nothing when repeated. A dry run made no album. Two events of one name got two albums. Before the fix, their photos were mixed in one.
+
+### Delete on the Edit page
+
+| Check | Result |
+|---|---|
+| A dialog is open in Photos | All 3 deletes refused, all photos and rows kept |
+| Retry, with the Info panel open and the first-delete explanation | 3 of 3 deleted, no dialog left open |
+| Second job or prune while one runs | `job_already_running` |
+| Automation refused | `automation_denied`, photo and row kept |
+| Accessibility refused | `accessibility_denied`, photo and row kept |
+| Drift check | Told a live photo, a file unknown to Photos and a lost file apart. The prune removed the lost one only |
+
+With the version before the fix, the page reported 3 of 3 as deleted in the first case and removed the rows, while Photos still had all three photos.
+
+**Open:** the page finds a photo by its file name. A marked file in an ordinary folder deleted another picture with the same name in Photos.
+
+### Open in Photos
+
+The button on `/review` selected the right one of two photos and brought Photos to the front. A file that Photos does not have gave `photo_not_in_library`.
+
+### People from Photos
+
+Two people were named by hand in five photos. `faces import-photos` read the names with osxphotos and matched each to the right face, also in a group photo with both. A third person and a photo without a name stayed unmatched. A repeat changed nothing. With Automation refused and no readable library it exited 1 and made no person.
+
+Photos 12 does not show its people to AppleScript, so the import needs the `[photos-db]` extra there.
+
+### Names from a People page
+
+**Incomplete.** Vision fails at the accurate level that pyimgtag asks for, in this guest and for every program: a few lines of Swift get `nilError`. `capture-names` then exits 1 and names nobody.
+
+With Vision's fast level in its place, `capture-names` read three names from a prepared page, named both clusters with `--apply` only, and named nobody for an unknown face or a match above the threshold. On a capture of the real People page it found the four faces and their captions, but the fast level misread the names, which Photos 12 prints over the picture. A Mac where the accurate level works is needed to check that.
+
+Without the Screen Recording permission, `--live` exited 1, named the permission and kept no picture.
+
+### Trash
+
+`dedup resolve --delete --yes` moved the smaller copy to the macOS Trash, byte for byte. Without `--yes`, and without the `[dedup]` extra, it refused and touched nothing.
+
+### Drift and a detached volume
+
+`cleanup-drift` asked the real Photos and told a deleted photo from a lost file. Each `--prune` option removed only its own kind. With a disk image detached, all its rows were kept. Attached again, only the row of the missing file went. With Automation refused it said that the lookup was degraded and removed nothing.
+
+### Watch as a launchd service
+
+The installed agent tagged a photo that was there and a new one, each once. launchd started it again after `SIGKILL`, and it took over the old lock. It also started by itself after a restart of the guest. A second install was refused without `--force`. The uninstall removed the agent and ended the process. Before the fix, a relative `--input-dir` made the service fail on every poll.
+
+### Without the optional parts
+
+With no extra installed and no ExifTool, `run` worked. `run --write-exif`, `faces scan`, `faces capture-names` and `review` exited with an error that names what is missing, and changed no photo.
