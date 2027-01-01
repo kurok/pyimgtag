@@ -1038,14 +1038,16 @@ class TestPhotoscriptFallbackEdgeCases:
 
 
 class TestListPhotosFailure:
-    """Cover _list_photos exception handling (lines 557-559)."""
+    """The last way to read the library fails as well."""
 
-    def test_enumeration_failure_returns_empty_list(self):
+    def test_a_library_that_cannot_be_read_is_an_error(self):
+        """Without the permission the import said that it imported 0 persons."""
         from pyimgtag.face.photos_importer import _list_photos
 
         library = MagicMock()
-        library.photos.side_effect = RuntimeError("AppleScript bridge died")
-        assert _list_photos(library) == []
+        library.photos.side_effect = RuntimeError("Not authorized (-1743)")
+        with pytest.raises(RuntimeError, match=r"Could not read .*-1743"):
+            _list_photos(library)
 
 
 class TestPhotoPersonNames:

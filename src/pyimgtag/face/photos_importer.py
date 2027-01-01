@@ -810,18 +810,22 @@ def _materialize_persons(
 
 
 def _list_photos(library: object) -> list:
-    """Return every photo in the library, or an empty list if the call fails.
+    """Return every photo in the library.
 
     photoscript's ``PhotosLibrary.photos()`` is the single supported way
     to enumerate the library; older versions sometimes returned a
     generator and newer ones a list. We hand back a concrete list either
-    way and surface OS errors as a warning rather than a traceback.
+    way.
+
+    Raises:
+        RuntimeError: If Photos does not answer, for example because macOS does
+            not let this program control it. An empty list would look like a
+            library without people.
     """
     try:
         return list(library.photos())  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 — bubbled from AppleScript/Photos
-        logger.error("Could not enumerate Photos library: %s", exc)
-        return []
+        raise RuntimeError(f"Could not read the Photos library: {exc}") from exc
 
 
 def _photo_person_names(photo: object) -> list[str]:
