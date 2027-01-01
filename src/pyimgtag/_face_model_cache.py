@@ -15,6 +15,7 @@ before ``face_recognition`` is imported for the first time.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import importlib.machinery
 import os
@@ -23,7 +24,9 @@ import sys
 import tempfile
 import types
 import urllib.request
+import uuid
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 # The repository of the ``face_recognition_models`` package, by the author of
@@ -62,6 +65,9 @@ _SHA256: dict[str, str] = {
 }
 
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "pyimgtag" / "face_models"
+# Where the package folder for face_recognition 1.4 goes when it cannot be made
+# beside the model files.
+_PACKAGE_CACHE_DIR = Path.home() / ".cache" / "pyimgtag" / "face_package"
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
 
@@ -131,19 +137,8 @@ def ensure_models_cached(cache_dir: Path | None = None) -> dict[str, Path]:
     return paths
 
 
-def _package_root(paths: dict[str, Path]) -> Path:
-    """A directory whose ``models`` subdirectory holds the model files.
-
-    face_recognition 1.4 does not ask the module for the paths. It finds the
-    package and reads ``models/<file>`` below it. When the files are not in a
-    directory of that name, they are linked (or else copied) into
-    ``package/models`` beside them.
-    """
-    directory = next(iter(paths.values())).parent
-    if directory.name == "models":
-        return directory.parent
-    root = directory / "package"
-    models = root / "models"
+def _fill_package(models: Path, paths: dict[str, Path], link: Callable[[Path, Path], None]) -> None:
+    """Put each model file in *models*, made by *link* or else copied."""
     models.mkdir(parents=True, exist_ok=True)
     for name, source in paths.items():
         target = models / name
@@ -153,14 +148,57 @@ def _package_root(paths: dict[str, Path]) -> Path:
             # A link is the same file; a copy made by copy2 keeps size and time.
             if (held.st_size, held.st_mtime_ns) == (wanted.st_size, wanted.st_mtime_ns):
                 continue
-        staging = models / f".{name}.{os.getpid()}.tmp"
-        staging.unlink(missing_ok=True)
+        # Unique: processes in separate containers can share a folder and a PID.
+        staging = models / f".{name}.{uuid.uuid4().hex}.tmp"
         try:
-            os.link(source, staging)
-        except OSError:  # no hard links on this file system
-            shutil.copy2(source, staging)
-        staging.replace(target)
+            try:
+                link(source.resolve(), staging)  # a relative symlink would not follow
+            except OSError:  # this file system has no such links
+                shutil.copy2(source, staging)
+            staging.replace(target)
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+def _temporary_package_root() -> Path:
+    """A private temporary directory that is removed when the process ends."""
+    root = Path(tempfile.mkdtemp(prefix="pyimgtag-face-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
     return root
+
+
+def _package_root(paths: dict[str, Path]) -> Path | None:
+    """A directory whose ``models`` subdirectory holds the model files.
+
+    face_recognition 1.4 does not ask the module for the paths. It finds the
+    package and reads ``models/<file>`` below it. When the files are not in a
+    directory of that name, ``package/models`` is filled beside them. If the
+    model folder cannot be written, the package goes to the user cache, or to a
+    temporary directory. Returns None when none of them can be written.
+    """
+    directory = next(iter(paths.values())).parent
+    if directory.name == "models":
+        return directory.parent
+    key = hashlib.sha256(os.fsencode(directory.resolve())).hexdigest()[:16]
+    places: tuple[tuple[Callable[[], Path], Callable[[Path, Path], None]], ...] = (
+        (lambda: directory / "package", os.link),
+        (lambda: _PACKAGE_CACHE_DIR / key, os.symlink),
+        (_temporary_package_root, os.symlink),
+    )
+    reason: OSError | None = None
+    for place, link in places:
+        try:
+            root = place()
+            _fill_package(root / "models", paths, link)
+            return root
+        except OSError as exc:
+            reason = exc
+    warnings.warn(
+        "pyimgtag: cannot build the face_recognition_models package folder that "
+        f"face_recognition 1.4 or later reads: {reason}",
+        stacklevel=3,
+    )
+    return None
 
 
 def inject_shim(cache_dir: Path | None = None) -> None:
@@ -196,7 +234,8 @@ def inject_shim(cache_dir: Path | None = None) -> None:
         paths["mmod_human_face_detector.dat"]
     )
     spec = importlib.machinery.ModuleSpec("face_recognition_models", None, is_package=True)
-    spec.submodule_search_locations = [str(_package_root(paths))]
+    root = _package_root(paths)
+    spec.submodule_search_locations = [] if root is None else [str(root)]
     shim.__spec__ = spec
     shim.__path__ = spec.submodule_search_locations
     sys.modules["face_recognition_models"] = shim
