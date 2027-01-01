@@ -201,7 +201,8 @@ class ClipOnnxEmbedder:
                     tok = tokenizers.Tokenizer.from_file(str(self._tokenizer_path))
                     if hasattr(tok, "enable_truncation"):
                         tok.enable_truncation(max_length=_MAX_TEXT_TOKENS)
-                    self._tokenizer = tok
+                    # tokenizers 1.0 encodes only through a compiled tokenizer.
+                    self._tokenizer = tok.compile() if hasattr(tok, "compile") else tok
         ids = self._tokenizer.encode(text).ids
         if len(ids) > _MAX_TEXT_TOKENS:
             # Preserve the trailing EOS token (CLIP pools at argmax(input_ids)).
