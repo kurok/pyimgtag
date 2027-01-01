@@ -154,6 +154,25 @@ def _not_found(path: str) -> dict:
     }
 
 
+def _untagged_row(db: ProgressDB, path: str) -> dict | None:
+    """A row for a photo that was judged or indexed but never tagged, else None.
+
+    ``judge_ranking`` and ``search_photos`` return such paths, so ``get_photo``
+    has to know them: only the path and the judge fields are filled in.
+    """
+    if db.get_known_file_path(path) is None:
+        return None
+    judged = db.get_judge_result(path) or {}
+    score = judged.get("weighted_score")
+    return {
+        "file_path": path,
+        "file_name": Path(path).name,
+        "judge_score": None if score is None else int(round(float(score))),
+        "judge_verdict": judged.get("verdict"),
+        "judge_reason": judged.get("reason"),
+    }
+
+
 def _import_mcp() -> tuple[type[MCPServer], type[Image]]:
     """Import the MCP SDK, converting a missing extra into a friendly error.
 
@@ -302,7 +321,7 @@ def _register_read_tools(
 
     @server.tool(description="Full metadata for one photo, addressed by its database path.")
     def get_photo(path: str) -> dict:
-        row = db.get_image(path)
+        row = db.get_image(path) or _untagged_row(db, path)
         if row is None:
             return _not_found(path)
         return _photo_detail(row)
@@ -545,6 +564,13 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
         if db.get_image(path) is None:
             return _not_found(path)
         cleaned = normalize_tags(tags, max_tags=max(1, len(tags)))
+        if tags and not cleaned:
+            # Only an empty list means "clear the tags".
+            return {
+                "error": "no usable tags",
+                "path": path,
+                "hint": "Every tag was blank. Send an empty list to clear the tags.",
+            }
         db.update_image_tags(path, cleaned)
         return {"ok": True, "path": path, "tags": cleaned}
 
@@ -580,6 +606,7 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
                 "person_id": person_id,
                 "hint": "Unknown person id. Use list_people to see the available clusters.",
             }
+        label = label.strip()  # answer with the label as it is stored
         db.update_person_label(person_id, label)
         return {"ok": True, "person_id": person_id, "label": label}
 
