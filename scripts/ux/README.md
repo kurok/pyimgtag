@@ -40,6 +40,22 @@ gh run list --workflow windows-ux-audit.yml
 gh run download <run-id> --name windows-ux-audit-log
 ```
 
+## Windows acceptance checks
+
+`windows_acceptance.py` passes or fails. It checks an installed wheel: non-ASCII
+file names, redirected output in the default code page, the XP keywords as
+written and as Windows reads them, `watch`, and the scheduled task that
+`watch --install-service` prints. It creates and removes that task, so run it on
+a disposable machine only:
+
+```bash
+gh workflow run windows-ux-audit.yml -f part=acceptance
+gh run download <run-id> --pattern 'windows-acceptance-*'
+```
+
+A pass is a green job for both Python versions: on Windows a `failed` or a
+`skipped` check fails the job. See `report.json` for the details.
+
 ## Notes for anyone editing these
 
 - The scripts are saved **UTF-8 with a BOM**. Windows PowerShell 5.1 reads a

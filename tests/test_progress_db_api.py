@@ -30,6 +30,9 @@ from pyimgtag.progress_db import ProgressDB
 # Added by #450: clear_dedup_action, which forgets a move recorded just before
 # it failed (moves are recorded before they happen), and set_dedup_keep_path,
 # which pins the kept copy from a group's first action on.
+#
+# Added by #541: embedded_paths and delete_embeddings, so that `index` can drop
+# the files that were deleted from the scanned folder.
 EXPECTED_PUBLIC_API = [
     "all_phashes",
     "capture_date_rows",
@@ -46,11 +49,13 @@ EXPECTED_PUBLIC_API = [
     "count_images",
     "count_unassigned_faces",
     "create_person",
+    "delete_embeddings",
     "delete_image",
     "delete_image_rows",
     "delete_person",
     "delete_persons",
     "delete_tag",
+    "embedded_paths",
     "embedding_stats",
     "event_for_path",
     "event_paths",

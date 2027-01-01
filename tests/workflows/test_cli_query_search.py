@@ -9,8 +9,10 @@ in docs/testing/VM-RESULTS.md.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -258,6 +260,117 @@ def test_incremental_index_equals_a_clean_rebuild(tmp_path: Path) -> None:
     assert calls == 4  # two at first, then the new and the changed file
     assert vectors(stand.db) == vectors(tmp_path / "clean.db")
     assert sorted(vectors(stand.db)) == ["added.jpg", "changing.jpg", "red.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="success", kind="simulated")
+def test_a_removed_file_leaves_the_index_as_a_clean_rebuild_would(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    removed = stand.picture("removed.jpg", (20, 220, 20))
+    assert stand.index().returncode == 0
+    removed.unlink()
+
+    incremental = stand.index()
+    calls = stand.calls()
+    clean = stand.index(db=tmp_path / "clean.db")
+
+    assert (incremental.returncode, clean.returncode) == (0, 0), incremental.stderr
+    assert "0 embedded, 1 unchanged, 1 removed" in incremental.stderr
+    assert calls == 2
+    assert vectors(stand.db) == vectors(tmp_path / "clean.db")
+    assert sorted(vectors(stand.db)) == ["red.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_keeps_what_it_cannot_see(tmp_path: Path) -> None:
+    """A drive that is not connected looks like a missing or an empty folder."""
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    drive = stand.photos / "drive"
+    drive.mkdir()
+    away = stand.picture("drive/away.jpg", (20, 220, 20))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for name in ("kept.jpg", "gone.jpg"):
+        Image.new("RGB", (64, 64), (20, 20, 220)).save(elsewhere / name)
+    assert stand.run("index", "--input-dir", str(elsewhere)).returncode == 0
+    assert stand.index().returncode == 0
+    (elsewhere / "gone.jpg").unlink()  # not below the folder that is indexed next
+    away.unlink()  # the folder stays behind, empty, like a mount point
+
+    empty = stand.index()
+    drive.rmdir()
+    missing = stand.index()
+
+    assert (empty.returncode, missing.returncode) == (0, 0), empty.stderr + missing.stderr
+    assert "removed" not in empty.stderr + missing.stderr
+    assert sorted(vectors(stand.db)) == ["away.jpg", "gone.jpg", "kept.jpg", "red.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_keeps_photos_that_are_only_in_icloud(tmp_path: Path) -> None:
+    """macOS takes an original off the disk to save space; the photo is not deleted."""
+    stand = Stand(tmp_path)
+    stand.picture("stays.jpg", (220, 20, 20))
+    library = stand.photos / "Photos Library.photoslibrary" / "originals" / "A"
+    library.mkdir(parents=True)
+    for name in ("evicted.jpg", "other.jpg"):
+        Image.new("RGB", (64, 64), (20, 220, 20)).save(library / name)
+    drive = stand.picture("drive.jpg", (20, 20, 220))
+    assert stand.index().returncode == 0
+    (library / "evicted.jpg").unlink()  # "Optimise Mac Storage"
+    drive.unlink()
+    (stand.photos / ".drive.jpg.icloud").write_bytes(b"placeholder of iCloud Drive")
+
+    again = stand.index()
+    inside = stand.run("index", "--input-dir", str(library.parent))
+
+    assert (again.returncode, inside.returncode) == (0, 0), again.stderr + inside.stderr
+    assert "removed" not in again.stderr + inside.stderr
+    assert sorted(vectors(stand.db)) == ["drive.jpg", "evicted.jpg", "other.jpg", "stays.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_reports_its_work_when_the_database_is_busy_at_the_end(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    removed = stand.picture("removed.jpg", (20, 220, 20))
+    assert stand.index().returncode == 0
+    removed.unlink()
+
+    with contextlib.closing(sqlite3.connect(stand.db, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        busy = stand.index()
+        other.execute("ROLLBACK")
+    kept = sorted(vectors(stand.db))
+    later = stand.index()
+
+    assert busy.returncode == 0, busy.stderr
+    assert "Traceback" not in busy.stderr
+    assert "the next run tries again" in busy.stderr
+    assert "0 embedded, 1 unchanged" in busy.stderr
+    assert kept == ["red.jpg", "removed.jpg"]
+    assert "1 removed" in later.stderr
+
+
+@pytest.mark.workflow("CLI-21", case="success", kind="simulated")
+def test_the_last_deleted_photo_of_a_folder_leaves_the_index(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    only = stand.picture("only.jpg", (220, 20, 20))
+    assert stand.index().returncode == 0
+    only.unlink()
+    empty = stand.index()  # an empty folder can be a drive that is not connected
+    kept = sorted(vectors(stand.db))
+    (stand.photos / "notes.txt").write_text("the folder is in use", "utf-8")
+
+    result = stand.index()
+    unused = stand.index(db=tmp_path / "unused.db")
+
+    assert (empty.returncode, result.returncode, unused.returncode) == (0, 0, 0), result.stderr
+    assert kept == ["only.jpg"]
+    assert "1 removed" in result.stderr
+    assert vectors(stand.db) == {}
+    assert not (tmp_path / "unused.db").exists()
 
 
 @pytest.mark.workflow("CLI-21", case="safety", kind="simulated")

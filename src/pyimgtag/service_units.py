@@ -179,15 +179,49 @@ WantedBy=default.target
 """
 
 
+_WINDOWS_TASK = "pyimgtag watch"
+#: PowerShell takes each of these as a single quote, also in a path.
+_PS_QUOTES = re.compile("(['\u2018\u2019\u201a\u201b])")
+_WINDOWS_REMOVAL = (
+    f"  Stop-ScheduledTask -TaskName '{_WINDOWS_TASK}'\n"
+    f"  Unregister-ScheduledTask -TaskName '{_WINDOWS_TASK}' -Confirm:$false\n"
+)
+
+
+def _powershell_string(value: str) -> str:
+    """*value* as a single-quoted PowerShell string: nothing in it is expanded."""
+    return "'" + _PS_QUOTES.sub(r"\1\1", value) + "'"
+
+
 def _windows_recipe(argv: Sequence[str]) -> str:
-    cmd = subprocess.list2cmdline(list(argv)).replace('"', '\\"')
-    return (
-        "Windows: service automation is not implemented. Create a scheduled task that\n"
-        "starts at logon and keeps running, e.g. from an elevated PowerShell:\n\n"
-        f'  schtasks /Create /TN "pyimgtag watch" /SC ONLOGON /RL LIMITED /TR "{cmd}"\n\n'
-        "Remove it with:\n\n"
-        '  schtasks /Delete /TN "pyimgtag watch" /F\n'
+    # A task that starts at logon must not open a dashboard, as on the other systems.
+    if not {"--web", "--no-web"} & set(argv):
+        argv = [*argv, "--no-web"]
+    # The cmdlets, not schtasks: Windows PowerShell and PowerShell 7 pass quotes to
+    # a program differently, and schtasks takes no command over 261 characters.
+    program = _powershell_string(subprocess.list2cmdline(list(argv[:1])))
+    arguments = _powershell_string(subprocess.list2cmdline(list(argv[1:])))
+    # A task is ended after three days, and is not run on battery, unless told.
+    line = (
+        f"Register-ScheduledTask -TaskName '{_WINDOWS_TASK}' -RunLevel Limited "
+        "-Trigger (New-ScheduledTaskTrigger -AtLogOn) "
+        f"-Action (New-ScheduledTaskAction -Execute {program} -Argument {arguments}) "
+        "-Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) "
+        "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)"
     )
+    text = (
+        "Windows: service automation is not implemented. Create a scheduled task that\n"
+        "starts at logon and keeps running, from an elevated PowerShell:\n\n"
+        f"  {line}\n\n"
+        "Remove it with:\n\n"
+        f"{_WINDOWS_REMOVAL}"
+    )
+    if any("%" in arg for arg in argv):
+        text += (
+            "\nThe command has a percent sign. PowerShell takes it as text, but Task Scheduler\n"
+            "replaces %name% of an environment variable when the task starts.\n"
+        )
+    return text
 
 
 def install_service(
@@ -260,7 +294,11 @@ def uninstall_service(
     plat = platform or get_platform_name()
     path = unit_path(plat, home)
     if path is None:
-        print('Windows: run  schtasks /Delete /TN "pyimgtag watch" /F', file=sys.stderr)
+        print(
+            f"Windows: run in an elevated PowerShell:\n\n{_WINDOWS_REMOVAL}",
+            end="",
+            file=sys.stderr,
+        )
         return 0
     if not path.exists():
         print(f"Nothing to do: {path} does not exist.", file=sys.stderr)
