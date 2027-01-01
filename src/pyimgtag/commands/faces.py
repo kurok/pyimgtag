@@ -489,7 +489,7 @@ def _handle_faces_cluster(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         try:
             result = cluster_faces(db, eps=args.eps, min_samples=args.min_samples)
         except (ImportError, ValueError) as exc:

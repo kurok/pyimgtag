@@ -342,6 +342,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_no_clusters_prints_message(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0
@@ -350,6 +351,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_with_clusters_reports_counts(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {1: [10, 11], 2: [12]}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0

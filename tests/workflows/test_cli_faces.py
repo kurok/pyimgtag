@@ -241,12 +241,22 @@ def test_cluster_keeps_unrelated_and_ambiguous_faces_apart(tmp_path: Path) -> No
 
 
 @pytest.mark.workflow("CLI-10", case="safety", kind="real")
+def test_cluster_refuses_a_missing_database(tmp_path: Path) -> None:
+    result = cli(tmp_path, tmp_path / "typo.db", "faces", "cluster")
+
+    assert result.returncode == 1
+    assert "no database at" in result.stderr
+    assert not (tmp_path / "typo.db").exists()
+
+
+@pytest.mark.workflow("CLI-10", case="safety", kind="simulated")
 def test_a_second_cluster_run_does_not_reuse_a_person_label(tmp_path: Path) -> None:
     """``apply`` and ``search --person`` go by label: two people must not share one."""
     pytest.importorskip("sklearn", reason="scikit-learn ([face] extra) is not installed")
     db = tmp_path / "faces.db"
     seed_embeddings(db, tmp_path, {"ann-1": (0, 1), "ann-2": (0, 2)})
-    assert cli(tmp_path, db, "faces", "cluster").returncode == 0
+    first = cli(tmp_path, db, "faces", "cluster")
+    assert first.returncode == 0, first.stderr
     seed_embeddings(db, tmp_path, {"bo-1": (1, 1), "bo-2": (1, 2)})
 
     result = cli(tmp_path, db, "faces", "cluster")
