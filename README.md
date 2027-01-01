@@ -1840,7 +1840,12 @@ hosts a single top-nav with these pages:
   out and stays in the database: Photos can have a different photo of the same
   name. The page says how many are left out. Delete those files yourself. A copy
   of the open library has the same ids, so a photo marked in the copy is deleted
-  in the open library.
+  in the open library. The page shows the library of each photo. It deletes the
+  photos that it showed: when other photos are marked by then, it loads the list
+  again and asks again. **Do not use the Mac while the job runs.** pyimgtag
+  brings Photos to the front, selects each photo and presses its *Delete Photo*
+  menu item. When you work in another app or in Photos meanwhile, it does not
+  delete the photo and reports it as failed.
 - `/about` — installed version, latest PyPI release, update check, wiki links.
 - `/health` — plain JSON liveness probe (`{ok, version, db}`); used by
   the pre-PR + CI smoke runners.
