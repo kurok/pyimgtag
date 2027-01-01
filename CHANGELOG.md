@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
 - **`immich-sync` could lose tags** (#539): immich rewrites an asset's sidecar after each tagging call, so a photo with two or more tags often kept only some of them although the command reported success. All tags of an asset are now sent in one call. Run `immich-sync --apply` again to restore missing tags.
 - **Semantic search with tokenizers 1.0** (#539): `search`, the dashboard search and MCP `search_photos` no longer fail with `'Tokenizer' object has no attribute 'encode'`.
+- **MCP `export_photos`** (#539): two exports running at once no longer lose one of two files with the same name, a failed copy leaves no partial file, and a folder name with a NUL character is reported as an error on Windows too.
+- **`immich-sync` counts** (#539): the summary counts only assets the server accepted, also when a run fails part way.
 - **MCP tools** (#539): `get_photo` knows photos that were only judged or indexed, `set_tags` refuses a list of blank tags instead of clearing the photo's tags, `rename_person` answers with the stored label, and a failed tag, cleanup or rename write no longer leaves the database locked.
 
 ## [0.30.1] - 2026-12-26
