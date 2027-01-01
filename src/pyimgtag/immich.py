@@ -20,6 +20,7 @@ Only four endpoints are touched, all documented in immich 3.2.0:
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -218,7 +219,12 @@ class ImmichClient:
             raise ImmichError("PUT /tags returned unexpected JSON shape")
         return {str(r["value"]): str(r["id"]) for r in raw if r.get("id") and r.get("value")}
 
-    def tag_assets(self, tag_ids: list[str], asset_ids: list[str]) -> None:
+    def tag_assets(
+        self,
+        tag_ids: list[str],
+        asset_ids: list[str],
+        on_done: Callable[[list[str]], None] | None = None,
+    ) -> None:
         """Attach tags to assets in bulk, chunked to avoid payload limits.
 
         ``PUT /tags/assets`` is set semantics on immich's side, so running
@@ -230,14 +236,23 @@ class ImmichClient:
         for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
             chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
             self._request("PUT", "/tags/assets", {"tagIds": tag_ids, "assetIds": chunk})
+            if on_done:
+                on_done(chunk)
 
-    def set_favorite(self, asset_ids: list[str], favorite: bool = True) -> None:
+    def set_favorite(
+        self,
+        asset_ids: list[str],
+        favorite: bool = True,
+        on_done: Callable[[list[str]], None] | None = None,
+    ) -> None:
         """Mark assets as favourites, chunked to avoid payload limits."""
         if not asset_ids:
             return
         for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
             chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
             self._request("PUT", "/assets", {"ids": chunk, "isFavorite": favorite})
+            if on_done:
+                on_done(chunk)
 
 
 def _isoformat(value: datetime) -> str:

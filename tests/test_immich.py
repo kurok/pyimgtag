@@ -587,6 +587,35 @@ class TestCommand(CommandCase):
         self.assertIn(sorted([HILL_ID, uuid_for(77)]), shared)
         self.assertEqual(len(shared), 2)
 
+    def test_a_failure_midway_says_how_many_assets_were_tagged(self):
+        server = self._server()
+        tagging = []
+
+        def _second_tagging_fails(method, path, payload):
+            if (method, path) == ("PUT", "/tags/assets"):
+                tagging.append(payload)
+                if len(tagging) == 2:
+                    return 500, {"message": "boom"}
+            return server(method, path, payload)
+
+        code, err, _ = self.run_sync(_second_tagging_fails, "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("PUT /tags/assets returned 500", err)
+        self.assertIn("Pushed tags for 1 of 2 asset(s) and 0 favourite(s) before", err)
+
+    def test_an_asset_whose_tags_got_no_id_is_not_counted(self):
+        server = self._server()
+
+        def _no_id_for_hills(method, path, payload):
+            status, body = server(method, path, payload)
+            if (method, path) == ("PUT", "/tags"):
+                body = [tag for tag in body if tag["value"] != "hills"]
+            return status, body
+
+        code, err, _ = self.run_sync(_no_id_for_hills, "--apply")
+        self.assertEqual(code, 0)
+        self.assertIn("Pushed tags for 1 asset(s)", err)
+
     def test_all_tags_are_resolved_in_one_call(self):
         _, _, session = self.run_sync(self._server(), "--apply")
         (payload,) = session.sent("PUT", "/tags")

@@ -176,6 +176,10 @@ def _run_sync(args: argparse.Namespace, client: Any, rows: list[dict], *, apply:
         print("Dry run complete. Re-run with --apply to push.", file=sys.stderr)
         return 0
 
+    # Only what the server has accepted, so a failure part way reports the truth.
+    tagged: list[str] = []
+    favorited: list[str] = []
+    assets_by_tags: dict[tuple[str, ...], list[str]] = {}
     try:
         tag_ids = _resolve_tag_ids(client, wanted, apply=True)
         missing = sorted(wanted - set(tag_ids))
@@ -190,23 +194,27 @@ def _run_sync(args: argparse.Namespace, client: Any, rows: list[dict], *, apply:
         # rewrites the asset's sidecar in the background and reads the tags back
         # from it, so a second call for the same asset can lose tags. Assets
         # with the same set of tags share a call.
-        assets_by_tags: dict[tuple[str, ...], list[str]] = {}
         for asset_id, names in plan.tags_by_asset.items():
             ids = tuple(sorted({tag_ids[name] for name in names if name in tag_ids}))
             if ids:
                 assets_by_tags.setdefault(ids, []).append(asset_id)
         for ids, asset_ids in sorted(assets_by_tags.items()):
-            client.tag_assets(list(ids), sorted(asset_ids))
+            client.tag_assets(list(ids), sorted(asset_ids), on_done=tagged.extend)
 
         if plan.favorites:
-            client.set_favorite(sorted(set(plan.favorites)), True)
+            client.set_favorite(sorted(set(plan.favorites)), True, on_done=favorited.extend)
     except ImmichError as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        total = sum(len(ids) for ids in assets_by_tags.values())
+        print(
+            f"Pushed tags for {len(tagged)} of {total} asset(s) and "
+            f"{len(favorited)} favourite(s) before the failure.",
+            file=sys.stderr,
+        )
         return 1
 
     print(
-        f"Pushed tags for {len(plan.tags_by_asset)} asset(s) and "
-        f"{len(set(plan.favorites))} favourite(s).",
+        f"Pushed tags for {len(tagged)} asset(s) and {len(favorited)} favourite(s).",
         file=sys.stderr,
     )
     return 0
