@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import random
+import signal
 import sqlite3
 import subprocess  # nosec B404 — the tests run the package's own entry point
 import sys
@@ -267,6 +268,9 @@ def start_cli(
     *args: str, home: Path, env: Mapping[str, str] | None = None
 ) -> subprocess.Popen[str]:
     """Start ``python -m pyimgtag *args`` and return the running process."""
+    if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        # A shell starts background jobs like this, and a child inherits it.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     return subprocess.Popen(  # nosec B603 — fixed interpreter and module
         [sys.executable, "-m", "pyimgtag", *args],
         stdout=subprocess.PIPE,
