@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from pyimgtag import run_registry
+from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.scanner import scan_directory, scan_photos_library
 from pyimgtag.webapp.bootstrap import start_dashboard_for
@@ -554,6 +555,8 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
 def _handle_faces_apply(args: argparse.Namespace) -> int:
     """Write person keywords to image metadata.
 
+    A photo that is only in iCloud is skipped.
+
     Returns:
         1 when a write that was asked for failed, else 0.
     """
@@ -590,8 +593,13 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         print("No face-to-person assignments to write.", file=sys.stderr)
         return 0
 
-    written = failed = 0
+    written = failed = skipped = 0
     for image_path, keywords in sorted(image_keywords.items()):
+        if (args.dry_run or args.write_exif or args.sidecar_only) and only_in_icloud(image_path):
+            skipped += 1
+            print(f"  {Path(image_path).name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
+            continue
+
         if args.dry_run:
             print(f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
             continue
@@ -608,10 +616,15 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
             written += 1
             print(f"  {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
 
+    extra = f"; {failed} failed" if failed else ""
+    if skipped:
+        extra += f"; {skipped} skipped"
     if args.dry_run:
-        print(f"\n[dry-run] Would write to {len(image_keywords)} image(s).", file=sys.stderr)
+        print(
+            f"\n[dry-run] Would write to {len(image_keywords) - skipped} image(s){extra}.",
+            file=sys.stderr,
+        )
     elif args.write_exif or args.sidecar_only:
-        extra = f"; {failed} failed" if failed else ""
         print(
             f"\nWrote person keywords to {written}/{len(image_keywords)} image(s){extra}.",
             file=sys.stderr,

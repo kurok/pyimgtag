@@ -940,7 +940,12 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     faces_review.add_argument("--db", help=_DEFAULT_DB_HELP)
     _add_format_arg(faces_review)
 
-    faces_apply = faces_sub.add_parser("apply", help="Write person keywords to image metadata")
+    faces_apply = faces_sub.add_parser(
+        "apply",
+        help="Write person keywords to image metadata",
+        description="Write person keywords to image metadata. Exits 1 when a write failed. "
+        "A photo that may be only in iCloud is skipped, which is no failure.",
+    )
     faces_apply.add_argument("--db", help=_DEFAULT_DB_HELP)
     faces_apply.add_argument(
         "--hierarchical-keywords",

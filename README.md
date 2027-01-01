@@ -817,8 +817,10 @@ hierarchy in both applications' formats. The same rules apply to
 `--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
 keyword lists of a file, while the other two add to them. After you tag a photo
 again, repeat `faces apply` and `events apply`. Both exit 1 when a keyword write
-failed, also when others worked, and the last line says how many failed. Photos
-that they skip on purpose do not count.
+failed, also when others worked, and the last line says how many failed. A file
+that is missing from a Photos library, or that has an `.icloud` file in its
+place, may be only in iCloud: it is skipped and counted as skipped, not as
+failed. Any other missing file is a failure.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|

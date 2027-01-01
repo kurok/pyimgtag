@@ -796,6 +796,58 @@ class TestHandleFacesApplyMore:
         assert "FAILED - read-only" in err
         assert err.splitlines()[-1] == "Wrote person keywords to 1/2 image(s); 1 failed."
 
+    def _photos_on_and_off_the_disk(self, tmp_path):
+        """Two originals of a library and two ordinary files; one of each is missing."""
+        originals = tmp_path / "L.photoslibrary" / "originals" / "A"
+        originals.mkdir(parents=True)
+        drive = tmp_path / "drive"
+        drive.mkdir()
+        here, cloud = originals / "here.heic", originals / "cloud.heic"
+        plain, offloaded = drive / "plain.jpg", drive / "offloaded.jpg"
+        for path in (here, plain, drive / ".offloaded.jpg.icloud"):
+            path.write_bytes(b"x")
+        for path in (here, cloud, plain, offloaded):
+            self._setup_person_with_face(tmp_path, label=path.stem, image=str(path))
+        return tmp_path / "test.db", {str(here), str(plain)}
+
+    def test_photos_that_are_only_in_icloud_are_skipped(self, tmp_path, capsys):
+        db_path, here = self._photos_on_and_off_the_disk(tmp_path)
+        asked = []
+
+        def write(path, *_args):
+            asked.append(path)
+            return None if path in here else f"File not found: {path}"
+
+        args = _make_args(db=str(db_path), write_exif=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", write):
+            rc = _handle_faces_apply(args)
+        err = capsys.readouterr().err
+        assert rc == 0, err
+        assert set(asked) == here
+        assert "cloud.heic: skipped, it may be only in iCloud" in err
+        assert "offloaded.jpg: skipped, it may be only in iCloud" in err
+        assert err.splitlines()[-1] == "Wrote person keywords to 2/4 image(s); 2 skipped."
+
+    def test_an_ordinary_missing_file_is_a_failure(self, tmp_path, capsys):
+        db_path, here = self._photos_on_and_off_the_disk(tmp_path)
+        self._setup_person_with_face(tmp_path, image=str(tmp_path / "drive" / "gone.jpg"))
+
+        def write(path, *_args):
+            return None if path in here else f"File not found: {path}"
+
+        args = _make_args(db=str(db_path), sidecar_only=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", write):
+            assert _handle_faces_apply(args) == 1
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "Wrote person keywords to 2/5 image(s); 1 failed; 2 skipped."
+
+    def test_dry_run_does_not_count_what_it_would_skip(self, tmp_path, capsys):
+        db_path, _ = self._photos_on_and_off_the_disk(tmp_path)
+        args = _make_args(db=str(db_path), write_exif=True, dry_run=True)
+        assert _handle_faces_apply(args) == 0
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "[dry-run] Would write to 2 image(s); 2 skipped."
+
     def test_dry_run_summary_message(self, tmp_path, capsys):
         db_path = self._setup_person_with_face(tmp_path)
         args = _make_args(db=str(db_path), dry_run=True)

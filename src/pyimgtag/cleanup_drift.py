@@ -292,6 +292,17 @@ def _may_be_in_icloud(path: Path) -> bool:
     return photos_package(path) is not None or _has_placeholder(path)
 
 
+ICLOUD_SKIP_NOTE = "skipped, it may be only in iCloud (the file is not on this disk)"
+
+
+def only_in_icloud(path: str) -> bool:
+    """True when the file is not on the disk and macOS may have taken it off.
+
+    A command that writes to photos skips such a file: that is no failed write.
+    """
+    return not _may_be_on_disk(path) and _may_be_in_icloud(Path(path))
+
+
 def gone_below(root: Path, paths: Iterable[str]) -> list[str]:
     """The *paths* below *root* whose file is gone, by the rules of :func:`_classify`.
 
