@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`cleanup-drift --prune` and the Edit page forgot photos that are only in iCloud** (#535). "Optimise Mac Storage" takes originals out of a Photos library, and their rows were deleted with all tags, scores and faces. A file missing from a Photos library now counts as gone only when that library is open in Photos and Photos does not know the photo. Photos that it knows are kept, and so are files with an `.icloud` placeholder. When Photos gives no answer, or has another library open, the row is kept and reported; `--prune-unreachable` deletes it. `GET /edit/api/drift` has two new counts, `in_icloud` and `not_confirmed`; the second is a part of `unreachable`.
+- **`tags rename` changed the other tags of a photo to lower case** (#535), on the command line and on the Tags page. They stay as they are now.
+- **Tag counts** (#535) no longer list `Óbidos` and `óbidos` as two tags. `tags list`, the Tags page, `insights` and the MCP tag list now ignore the case of accented letters too, as `query --tag` does, and count a photo once when it has a tag in two spellings.
 
 ## [0.31.0] - 2027-01-01
 

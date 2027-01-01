@@ -619,17 +619,17 @@ class ImageDB:
     def get_tag_counts(self) -> list[tuple[str, int]]:
         """Return (tag, count) pairs sorted by count descending.
 
-        Counts how many images have each distinct tag.
+        Counts how many images have each distinct tag. Spellings that differ only
+        in case are one tag, accented letters too, as for ``query --tag``.
 
         Returns:
             List of (tag_name, image_count) tuples.
         """
         rows = self._conn.execute(
-            "SELECT LOWER(value), COUNT(*) AS cnt "
+            f"SELECT {TEXT_LOWER_SQL}(value) AS tag, COUNT(DISTINCT file_path) AS cnt "  # nosec B608
             "FROM processed_images, json_each(tags) "
             "WHERE tags IS NOT NULL AND json_valid(tags) "
-            "GROUP BY LOWER(value) "
-            "ORDER BY cnt DESC, LOWER(value)"
+            "GROUP BY tag ORDER BY cnt DESC, tag"
         ).fetchall()
         return [(r[0], r[1]) for r in rows]
 
@@ -681,8 +681,8 @@ class ImageDB:
         """Rename a tag across all images.
 
         Replaces every occurrence of *old_tag* (case-insensitive) with *new_tag*
-        (lowercased). Images that already contain *new_tag* are de-duplicated so
-        the tag only appears once.
+        (lowercased). An image that already has *new_tag* keeps that one and only
+        loses *old_tag*. All other tags stay as they are.
 
         Args:
             old_tag: The tag to rename.
@@ -699,14 +699,9 @@ class ImageDB:
                 tags_lower = [t.lower() for t in tags]
                 if old_lower not in tags_lower:
                     continue
-                new_tags: list[str] = []
-                seen: set[str] = set()
-                for t in tags:
-                    val = t.lower()
-                    replacement = new_lower if val == old_lower else val
-                    if replacement not in seen:
-                        seen.add(replacement)
-                        new_tags.append(replacement)
+                new_tags = [t for t in tags if t.lower() != old_lower]
+                if new_lower not in tags_lower:
+                    new_tags.insert(tags_lower.index(old_lower), new_lower)
                 self._write_tags(file_path, new_tags)
                 updated += 1
         return updated
