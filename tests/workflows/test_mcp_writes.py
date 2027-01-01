@@ -15,6 +15,7 @@ from mcp import ClientSession  # noqa: E402
 
 from tests.e2e_support import dashboard, run_cli  # noqa: E402
 from tests.workflows.mcp_support import (  # noqa: E402
+    NO_TABS,
     READ_TOOLS,
     WRITE_TOOLS,
     answer,
@@ -35,7 +36,9 @@ WRITES = ["--enable-writes"]
 
 
 def cli(library: dict, *args: str) -> Any:
-    done = run_cli(*args, "--db", str(library["db"]), "--format", "json", home=library["root"])
+    done = run_cli(
+        *args, "--db", str(library["db"]), "--format", "json", home=library["root"], env=NO_TABS
+    )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 

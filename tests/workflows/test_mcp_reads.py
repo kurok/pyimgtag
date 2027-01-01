@@ -19,7 +19,14 @@ from PIL import Image  # noqa: E402
 
 from pyimgtag.progress_db import ProgressDB  # noqa: E402
 from tests.e2e_support import run_cli  # noqa: E402
-from tests.workflows.mcp_support import READ_TOOLS, ask, seed, serve, snapshot  # noqa: E402
+from tests.workflows.mcp_support import (  # noqa: E402
+    NO_TABS,
+    READ_TOOLS,
+    ask,
+    seed,
+    serve,
+    snapshot,
+)
 
 
 @pytest.fixture(scope="module")
@@ -28,7 +35,9 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
 
 def cli_json(library: dict, *args: str) -> Any:
-    done = run_cli(*args, "--db", str(library["db"]), "--format", "json", home=library["root"])
+    done = run_cli(
+        *args, "--db", str(library["db"]), "--format", "json", home=library["root"], env=NO_TABS
+    )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
@@ -400,7 +409,7 @@ def test_an_empty_library_answers_with_empty_results(tmp_path: Path) -> None:
         [("library_stats", {}), ("list_people", {}), ("list_tags", {}), ("list_events", {})],
     )
     stats, people, tags, events = [json.loads(r.content[0].text) for r in results]
-    done = run_cli("insights", "--db", str(empty), "--format", "json", home=tmp_path)
+    done = run_cli("insights", "--db", str(empty), "--format", "json", home=tmp_path, env=NO_TABS)
     assert stats == json.loads(done.stdout)
     assert (stats["empty"], stats["overview"]["total"]) == (True, 0)
     assert people == {"count": 0, "people": []}

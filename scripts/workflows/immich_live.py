@@ -15,6 +15,7 @@ No key or password is printed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import secrets
@@ -85,11 +86,10 @@ def _write_private(path: Path, text: str) -> None:
 def _wait_for_server(base: str, timeout: float = 600) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
+        # A refused or reset connection only means the server is still starting.
+        with contextlib.suppress(requests.RequestException):
             if requests.get(f"{base}/server/ping", timeout=5).status_code == 200:
                 return
-        except requests.RequestException:
-            pass
         time.sleep(2)
     raise SystemExit("immich did not answer in time")
 
@@ -160,6 +160,7 @@ def main() -> int:
                 raise SystemExit(f"expected immich {VERSION}")
             env = {
                 **os.environ,
+                "BROWSER": "true",  # no child may open a tab in the user's browser
                 "PYIMGTAG_TEST_IMMICH_URL": f"http://127.0.0.1:{port}",
                 "PYIMGTAG_TEST_IMMICH_ADMIN_KEY": admin,
                 "PYIMGTAG_TEST_IMMICH_SYNC_KEY": sync,

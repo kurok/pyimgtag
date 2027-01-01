@@ -20,6 +20,9 @@ from tests.e2e_support import child_env
 
 T = TypeVar("T")
 
+#: For child processes: nothing may open a tab in the developer's browser.
+NO_TABS = {"BROWSER": "true"}
+
 READ_TOOLS = {
     "query_photos",
     "get_event",
@@ -47,7 +50,7 @@ def with_session(
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "pyimgtag", "mcp", "--db", str(db), *flags],
-        env=child_env(home, env),
+        env=child_env(home, {**NO_TABS, **(env or {})}),
     )
 
     async def _run() -> T:

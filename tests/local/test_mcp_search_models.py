@@ -22,7 +22,7 @@ pytest.importorskip("tokenizers")
 from PIL import Image  # noqa: E402
 
 from tests.e2e_support import run_cli  # noqa: E402
-from tests.workflows.mcp_support import ask  # noqa: E402
+from tests.workflows.mcp_support import NO_TABS, ask  # noqa: E402
 
 
 @pytest.mark.workflow("MCP-10", case="success", kind="real")
@@ -44,6 +44,7 @@ def test_search_photos_finds_the_matching_picture_like_the_cli(tmp_path: Path) -
         "--model-dir",
         models,
         home=tmp_path,
+        env=NO_TABS,
     )
     assert indexed.returncode == 0, indexed.stderr
 
@@ -66,6 +67,7 @@ def test_search_photos_finds_the_matching_picture_like_the_cli(tmp_path: Path) -
             "--format",
             "json",
             home=tmp_path,
+            env=NO_TABS,
         )
         assert done.returncode == 0, done.stderr
         expected = json.loads(done.stdout)

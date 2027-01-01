@@ -13,11 +13,12 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
-import requests
 from PIL import Image
 
 from pyimgtag.models import ImageResult, JudgeResult, JudgeScores
@@ -29,15 +30,20 @@ class Backend(Protocol):
     url: str
     sync_key: str
 
-    def upload(self, photo: Path, taken_at: datetime) -> str: ...
+    def upload(self, photo: Path, taken_at: datetime) -> str:
+        """Add a photo taken at *taken_at*; return the asset id."""
 
-    def add_tag(self, asset_id: str, tag: str) -> None: ...
+    def add_tag(self, asset_id: str, tag: str) -> None:
+        """Tag an asset, as a user of the server would."""
 
-    def favorite(self, asset_id: str) -> None: ...
+    def favorite(self, asset_id: str) -> None:
+        """Mark an asset as a favourite."""
 
-    def asset(self, asset_id: str) -> tuple[list[str], bool]: ...
+    def asset(self, asset_id: str) -> tuple[list[str], bool]:
+        """The asset's sorted tag names and its favourite flag."""
 
-    def tag_names(self) -> list[str]: ...
+    def tag_names(self) -> list[str]:
+        """Every tag the server holds."""
 
 
 def make_photo(path: Path, taken_at: datetime) -> Path:
@@ -140,7 +146,7 @@ class Scenario:
             "8",
             *flags,
             home=self.root,
-            env={"IMMICH_API_KEY": key or self.backend.sync_key},
+            env={"IMMICH_API_KEY": key or self.backend.sync_key, "BROWSER": "true"},
         )
 
     def state(self) -> dict[str, tuple[list[str], bool]]:
@@ -291,39 +297,55 @@ def serving(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
         thread.join(5)
 
 
+#: What ``immich-sync`` calls. The proxy forwards nothing else.
+_ROUTES = (
+    ("POST", "/api/search/metadata"),
+    ("GET", "/api/tags"),
+    ("PUT", "/api/tags"),
+    ("PUT", "/api/tags/assets"),
+    ("PUT", "/api/assets"),
+)
+_INJECTED = b'{"message": "injected failure"}'
+
+
 @contextmanager
 def fault_proxy(upstream: str) -> Iterator[_Proxy]:
-    """Forward to *upstream*, failing the requests the test asks to fail."""
+    """Forward to the loopback server *upstream*, failing what the test asks to fail."""
     proxy = _Proxy("")
-    session = requests.Session()
-    session.trust_env = False
+    port = urlsplit(upstream).port
+
+    def forward(route: tuple[str, str], body: bytes, headers: dict) -> tuple[int, bytes]:
+        # Host, method and path are constants of this module, never request text.
+        connection = HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            connection.request(route[0], route[1], body=body, headers=headers)
+            answer = connection.getresponse()
+            return answer.status, answer.read()
+        finally:
+            connection.close()
 
     class Handler(BaseHTTPRequestHandler):
+        def _answer(self, body: bytes) -> tuple[int, bytes]:
+            route = next((r for r in _ROUTES if r == (self.command, self.path)), None)
+            if route is None:
+                return 404, b'{"message": "not a route of the proxy"}'
+            headers = {
+                k: v
+                for k, v in self.headers.items()
+                if k.lower() in ("x-api-key", "content-type", "accept")
+            }
+            rule = next((r for r in proxy._rules if r["match"] == route and r["times"] > 0), None)
+            if rule is None:
+                return forward(route, body, headers)
+            if rule["after"]:
+                forward(route, body, headers)  # applied, and the answer is lost
+            rule["times"] -= 1
+            proxy.failed += 1
+            return rule["status"], _INJECTED
+
         def _handle(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            rule = next(
-                (
-                    r
-                    for r in proxy._rules
-                    if r["match"] == (self.command, self.path) and r["times"] > 0
-                ),
-                None,
-            )
-            status, content = 0, b'{"message": "injected failure"}'
-            if rule is None or rule["after"]:
-                headers = {
-                    k: v
-                    for k, v in self.headers.items()
-                    if k.lower() in ("x-api-key", "content-type", "accept")
-                }
-                answer = session.request(
-                    self.command, upstream + self.path, data=body, headers=headers, timeout=30
-                )
-                status, content = answer.status_code, answer.content
-            if rule is not None:
-                rule["times"] -= 1
-                proxy.failed += 1
-                status, content = rule["status"], b'{"message": "injected failure"}'
+            status, content = self._answer(body)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(content)))
@@ -338,4 +360,3 @@ def fault_proxy(upstream: str) -> Iterator[_Proxy]:
     with serving(Handler) as url:
         proxy.url = url
         yield proxy
-    session.close()
