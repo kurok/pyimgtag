@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
@@ -41,6 +42,10 @@ def _new_run_id() -> str:
 
 def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+#: Seconds between two looks at the stop flag while paused.
+_STOP_POLL = 0.5
 
 
 class RunSession:
@@ -129,12 +134,20 @@ class RunSession:
     def request_stop(self) -> None:
         """Signal workers to stop after the current item finishes.
 
-        Sets the stop flag without acquiring ``self._lock`` (so it is safe to
-        call from a signal handler without deadlocking) and unblocks any paused
-        worker so it can raise ``KeyboardInterrupt`` on its next check.
+        Unblocks any paused worker so it can raise ``KeyboardInterrupt`` on its
+        next check. Not for signal handlers, see
+        :meth:`request_stop_from_signal`.
         """
         self._stop_requested = True
         self._resume_event.set()
+
+    def request_stop_from_signal(self) -> None:
+        """:meth:`request_stop` for a signal handler: takes no lock at all.
+
+        ``Event.set`` is not safe there. The handler runs in the main thread,
+        which may be inside ``wait`` of that event and hold its lock.
+        """
+        self._stop_requested = True
 
     def is_stop_requested(self) -> bool:
         return self._stop_requested
@@ -158,7 +171,12 @@ class RunSession:
                 state = self._state
             if state != RunState.PAUSED:
                 return
-            self._resume_event.wait(timeout=timeout)
+            # In slices: a signal handler sets only the flag and wakes nobody.
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while not self._stop_requested:
+                left = _STOP_POLL if deadline is None else deadline - time.monotonic()
+                if left <= 0 or self._resume_event.wait(timeout=min(_STOP_POLL, left)):
+                    break
             with self._lock:
                 if self._stop_requested:
                     raise KeyboardInterrupt

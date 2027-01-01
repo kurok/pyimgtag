@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Folders that cannot be read** were left out of a scan without a word; each one is now named in a warning (#538).
 - **`cleanup-drift --prune` emptied the database when a drive was not connected** (#538). Rows whose folder is missing, empty or unreadable are now kept and reported; `--prune-unreachable` deletes them when the photos are really gone. The Edit page keeps them too.
 - **`watch` refused to start after a crash or a restart** when another program had got the PID in the old lock file (#538). The lock is now one that the system frees with the process. Stop a running `watch` before you update: an older version does not hold the new lock.
+- **`watch` could hang on Ctrl-C or SIGTERM** (#538) when the signal arrived at one moment of the wait between two polls.
 
 ## [0.30.1] - 2026-12-26
 

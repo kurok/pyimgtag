@@ -18,7 +18,6 @@ import errno
 import os
 import signal
 import sys
-import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -229,7 +228,6 @@ class _Watcher:
         self,
         args: argparse.Namespace,
         session: RunSession,
-        stop: threading.Event,
         prompt_builder: Any,
         extensions: set[str],
         vocabulary: Vocabulary | None = None,
@@ -237,7 +235,6 @@ class _Watcher:
     ) -> None:
         self.args = args
         self.session = session
-        self.stop = stop
         self.prompt_builder = prompt_builder
         self.extensions = extensions
         self.vocabulary = vocabulary
@@ -366,7 +363,7 @@ class _Watcher:
             f"pending {summary['pending']} · new {summary['new']} · "
             f"tagged {summary['tagged']} · errors {summary['errors']}{writes}"
         )
-        if self.interrupted or self.stop.is_set() or self.session.is_stop_requested():
+        if self.interrupted or self.session.is_stop_requested():
             return False
         return not (self.args.max_cycles and self.cycles >= self.args.max_cycles)
 
@@ -441,19 +438,16 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         run_registry.set_current(session)
     session.mark_running()
 
-    stop = threading.Event()
-
     def _on_signal(signum: int, _frame: object) -> None:
         # Write directly to fd 2 (avoiding buffered sys.stderr reentrancy) and
-        # signal stop without acquiring session._lock.
+        # set a plain flag: no lock, no Event, which could deadlock here.
         msg = f"[watch] received signal {signum}; finishing the in-flight image then exiting\n"
         try:
             os.write(2, msg.encode("utf-8", "replace"))
         except OSError:
             # stderr may be closed; the message is optional, stopping is not.
             pass
-        stop.set()
-        session.request_stop()
+        session.request_stop_from_signal()
 
     previous_handlers: dict[int, Any] = {}
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -465,7 +459,6 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     watcher = _Watcher(
         args,
         session,
-        stop,
         prompt_builder,
         extensions,
         vocabulary,
@@ -478,7 +471,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     exit_code = 0
     try:
         while True:
-            if stop.is_set() or session.is_stop_requested():
+            if session.is_stop_requested():
                 break
             try:
                 session.wait_if_paused()
@@ -490,16 +483,15 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 break
             deadline = time.monotonic() + args.interval
             while True:
-                if stop.is_set() or session.is_stop_requested():
+                if session.is_stop_requested():
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                if stop.wait(min(0.5, remaining)):
-                    break
-            if stop.is_set() or session.is_stop_requested():
+                time.sleep(min(0.5, remaining))
+            if session.is_stop_requested():
                 break
-        if watcher.interrupted or stop.is_set() or session.is_stop_requested():
+        if watcher.interrupted or session.is_stop_requested():
             session.mark_interrupted()
             _log("stopped")
         else:

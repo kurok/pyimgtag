@@ -91,7 +91,7 @@ def test_lock_release_does_not_remove_foreign_lock(tmp_path):
 
 def _watcher(tmp_path: Path, db: Path) -> _Watcher:
     args = build_parser().parse_args(["watch", "--input-dir", str(tmp_path), "--db", str(db)])
-    return _Watcher(args, RunSession(command="watch"), MagicMock(), None, {"jpg"})
+    return _Watcher(args, RunSession(command="watch"), None, {"jpg"})
 
 
 def test_candidates_stability_gate_and_change_detection(tmp_path):
@@ -287,6 +287,37 @@ def test_watch_second_instance_exits_with_holder_pid(tmp_path, capsys):
     assert rc == 1
     err = capsys.readouterr().err
     assert f"pid {os.getpid()}" in err and "already using this DB" in err
+
+
+def test_a_signal_during_any_moment_of_the_wait_ends_watch(tmp_path):
+    """SIGTERM used to hang: the handler set the event the loop was waiting on.
+
+    The child sends itself the signal at the one point where that wait holds
+    the lock of the event.
+    """
+    script = textwrap.dedent(
+        """
+        import signal, sys, threading
+        from pyimgtag.main import main
+
+        owned = threading.Condition._is_owned
+
+        def interrupted(condition):
+            if callable(signal.getsignal(signal.SIGTERM)):  # watch is in its loop
+                threading.Condition._is_owned = owned
+                signal.raise_signal(signal.SIGTERM)
+            return owned(condition)
+
+        threading.Condition._is_owned = interrupted
+        sys.exit(main(sys.argv[1:]))
+        """
+    )
+    args = ["watch", "--input-dir", str(tmp_path), "--db", str(tmp_path / "p.db")]
+    args += ["--interval", "0.1", "--max-cycles", "3", "--no-web"]
+    done = subprocess.run(  # nosec B603
+        [sys.executable, "-c", script, *args], capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_watch_dashboard_stop_request_ends_loop(tmp_path):
