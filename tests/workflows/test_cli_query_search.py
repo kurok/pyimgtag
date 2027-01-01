@@ -28,7 +28,8 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, dict[
     """The shared library with events detected; the id is the Óbidos event."""
     root = tmp_path_factory.mktemp("query")
     db, paths = build_library(root)
-    assert cli(root, db, "events", "detect").returncode == 0
+    detected = cli(root, db, "events", "detect")
+    assert detected.returncode == 0, detected.stderr
     with ProgressDB(db) as progress:
         event = progress._conn.execute(
             "SELECT event_id FROM event_members WHERE file_path = ?", (paths["obidos-1.jpg"],)
@@ -243,7 +244,8 @@ def test_incremental_index_equals_a_clean_rebuild(tmp_path: Path) -> None:
     stand = Stand(tmp_path)
     stand.picture("red.jpg", (220, 20, 20))
     changing = stand.picture("changing.jpg", (20, 220, 20))
-    assert stand.index().returncode == 0
+    first = stand.index()
+    assert first.returncode == 0, first.stderr
     stand.picture("added.jpg", (20, 20, 220))
     Image.new("RGB", (96, 96), (200, 200, 20)).save(changing)
 

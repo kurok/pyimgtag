@@ -311,7 +311,8 @@ def test_a_name_given_by_hand_survives_failed_and_repeated_naming(detected, tmp_
     db = copy_of(detected[0], tmp_path)
     generated = names(db)
     chosen = min(generated)
-    assert cli(tmp_path, db, "events", "rename", str(chosen), "Our week").returncode == 0
+    renamed = cli(tmp_path, db, "events", "rename", str(chosen), "Our week")
+    assert renamed.returncode == 0, renamed.stderr
 
     with fake_ollama(chat_status=500) as url:
         failed = cli(tmp_path, db, "events", "name", "--ollama-url", url)

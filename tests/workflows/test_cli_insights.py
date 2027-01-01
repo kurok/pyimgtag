@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess  # nosec B404
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
 from pyimgtag.progress_db import ProgressDB
-from tests.e2e_support import run_cli
+from tests.e2e_support import child_env, run_cli
 from tests.workflows.library import build_library, cli, snapshot
 
 _SRC = Path(__file__).resolve().parents[2] / "src"
@@ -43,26 +45,54 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, dict[
     return root, db, paths
 
 
-def insights(home: Path, db: Path, *args: str):
-    """Run ``insights`` with the network refused; fail if it was asked for."""
+def guarded_env(home: Path) -> tuple[dict[str, str], Path]:
+    """The environment of a child that may not use the network, and its log."""
     hook = home / "no-network"
     hook.mkdir(exist_ok=True)
     (hook / "sitecustomize.py").write_text(_NO_NETWORK, "utf-8")
     log = home / "network.log"
-    result = run_cli(
-        "insights",
-        *args,
-        home=home,
-        env={
-            "PYIMGTAG_DB": str(db),
-            "PYTHONPATH": os.pathsep.join([str(hook), str(_SRC)]),
-            "NETWORK_LOG": str(log),
-            "BROWSER": "true",
-        },
-    )
+    env = {
+        "PYTHONPATH": os.pathsep.join([str(hook), str(_SRC)]),
+        "NETWORK_LOG": str(log),
+        "BROWSER": "true",
+    }
+    return env, log
+
+
+def insights(home: Path, db: Path, *args: str):
+    """Run ``insights`` with the network refused; fail if it was asked for."""
+    env, log = guarded_env(home)
+    result = run_cli("insights", *args, home=home, env={**env, "PYIMGTAG_DB": str(db)})
     assert not log.exists(), log.read_text("utf-8")
     assert "Traceback" not in result.stderr, result.stderr
     return result
+
+
+@pytest.mark.parametrize(
+    "attempt",
+    [
+        "socket.socket().connect(('127.0.0.1', 9))",
+        "socket.socket().connect_ex(('127.0.0.1', 9))",
+        "socket.getaddrinfo('host.invalid', 443)",
+    ],
+    ids=["connect", "connect_ex", "getaddrinfo"],
+)
+def test_the_network_guard_refuses_and_records(tmp_path: Path, attempt: str) -> None:
+    """The control for ``insights``: without it an absent log would prove nothing."""
+    env, log = guarded_env(tmp_path)
+
+    result = subprocess.run(  # nosec B603 — fixed interpreter and code
+        [sys.executable, "-c", f"import socket\n{attempt}"],
+        capture_output=True,
+        text=True,
+        env=child_env(tmp_path, env),
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "this test allows no network" in result.stderr
+    assert len(log.read_text("utf-8").splitlines()) == 1
 
 
 class _Links(HTMLParser):
