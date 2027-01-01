@@ -120,7 +120,8 @@ def _print_reset_preview(counts: dict[str, int], applied: bool) -> None:
 
 def _handle_faces_reset(args: argparse.Namespace) -> int:
     """Delete ALL faces, persons (including trusted), and the scan cache."""
-    with ProgressDB(db_path=args.db) as db:
+    # A mistyped --db must not become a new, empty database that "resets" fine.
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         counts = db.reset_all_faces(dry_run=not args.yes)
     _print_reset_preview(counts, applied=args.yes)
     return 0
@@ -128,7 +129,7 @@ def _handle_faces_reset(args: argparse.Namespace) -> int:
 
 def _handle_faces_reset_untrusted(args: argparse.Namespace) -> int:
     """Delete non-trusted faces and clusters, keeping trusted/named people."""
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         counts = db.reset_untrusted_faces(dry_run=not args.yes)
     _print_reset_preview(counts, applied=args.yes)
     return 0
@@ -142,7 +143,7 @@ def _handle_faces_recluster(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         auto = db.count_auto_persons()
         if not args.yes:
             print(
@@ -513,6 +514,7 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
     with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         persons = db.get_persons()
         total_faces = db.get_face_count()
+        unassigned = db.count_unassigned_faces()
 
     if getattr(args, "format", "table") == "json":
         doc = [
@@ -531,11 +533,12 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
         return 0
 
     assigned = sum(len(p.face_ids) for p in persons)
-    unassigned = total_faces - assigned
-
-    print(
-        f"Faces: {total_faces} total, {assigned} assigned, {unassigned} unassigned", file=sys.stderr
-    )
+    # Faces in the trash are neither: clustering never picks them up again.
+    trashed = total_faces - assigned - unassigned
+    summary = f"Faces: {total_faces} total, {assigned} assigned, {unassigned} unassigned"
+    if trashed:
+        summary += f", {trashed} in the trash"
+    print(summary, file=sys.stderr)
     if persons:
         print(f"\nPersons ({len(persons)}):", file=sys.stderr)
         for p in persons:
@@ -733,7 +736,7 @@ def _handle_faces_match_references(args: argparse.Namespace) -> int:
 
     raw_threshold = getattr(args, "threshold", None)
     threshold = 0.5 if raw_threshold is None else raw_threshold
-    with ProgressDB(db_path=args.db) as db:
+    with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         matches = match_clusters_to_references(db, references, threshold=threshold)
         return _apply_cluster_matches(
             db, matches, "No clusters matched a reference within the threshold.", args

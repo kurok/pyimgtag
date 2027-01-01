@@ -1151,6 +1151,7 @@ class TestHandleFacesMatchReferences:
         self, _mock_load, mock_match, _mock_check, tmp_path
     ):
         """`--threshold 0` (strictest) must not be silently replaced by 0.5."""
+        ProgressDB(tmp_path / "faces.db").close()  # a named database has to exist
         args = _make_args(
             faces_action="match-references",
             reference_dir=str(tmp_path),

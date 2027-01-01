@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reproducible local test reports** (#536): the Docker checks save hashes, versions, durations and every darktable field for both catalogs, with exit codes that separate a broken run from a real difference. Tests can name the feature checklist row they cover.
 
 ### Fixed
+- **Faces bookkeeping** (#538): a later `faces cluster` run no longer gives a second person a label such as `Person 1` that is already taken, `faces review` no longer counts faces in the trash as unassigned, and `faces reset`, `reset-untrusted`, `recluster` and `match-references` refuse a `--db` that does not exist instead of creating an empty one.
 - **Face model download** (#538): the fallback that fetches the dlib model files when `face_recognition_models` is not importable asked a host that answers 404. It now downloads from one pinned commit of the package's repository, checks each file against a pinned SHA-256, and names the reason when it fails.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
