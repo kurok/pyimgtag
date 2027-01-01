@@ -22,6 +22,7 @@ from pyimgtag.exit_codes import exit_code_for
 from pyimgtag.judge_scorer import compute_scores
 from pyimgtag.models import JudgeResult, JudgeScores
 from pyimgtag.ollama_client import DEFAULT_OLLAMA_MODEL, OllamaClient
+from pyimgtag.output_writer import output_path_problem
 from pyimgtag.preflight import check_ollama, check_ollama_model
 from pyimgtag.scanner import scan_directory, scan_photos_library
 from pyimgtag.webapp.bootstrap import start_dashboard_for
@@ -198,9 +199,15 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
 
     Returns:
         Exit code: ``0`` on success (or nothing to do), ``1`` if interrupted
-        or on a fatal scan or backend error, ``3`` when every model call
-        failed.
+        or on a fatal scan, backend or output file error, ``3`` when every
+        model call failed.
     """
+    output = Path(args.output_json).expanduser() if args.output_json else None
+    problem = output_path_problem(output) if output else None
+    if problem:
+        print(f"Error: {problem}", file=sys.stderr)
+        return 1
+
     backend = getattr(args, "backend", "ollama")
     if not isinstance(backend, str):
         backend = "ollama"
@@ -414,11 +421,16 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
         else:
             results.sort(key=lambda r: r.file_name)
 
-        if args.output_json:
-            Path(args.output_json).expanduser().write_text(
-                json.dumps([_result_to_dict(r) for r in results], indent=2),
-                encoding="utf-8",
-            )
+        output_failed = False
+        if output:
+            try:
+                output.write_text(
+                    json.dumps([_result_to_dict(r) for r in results], indent=2),
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                output_failed = True
+                print(f"Error: cannot write {output}: {exc}", file=sys.stderr)
 
         if session is not None and not interrupted:
             session.mark_completed()
@@ -440,7 +452,7 @@ def cmd_judge(args: argparse.Namespace, _db: Any) -> int:
         min_score=args.min_score,
         interrupted=interrupted,
     )
-    if interrupted:
+    if interrupted or output_failed:
         return 1
     return exit_code_for(attempts["called"], attempts["failed"])
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import sqlite3
 import sys
 from typing import Any
 
@@ -1978,6 +1979,24 @@ def main(argv: list[str] | None = None) -> int:
         # turns it into a message instead of a traceback.
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in _STORAGE_ERRORS:
+            raise
+        print(
+            f"Error: {exc}. Everything stored before this is kept; "
+            "run the same command again when the database can be written.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+#: SQLite result codes for a full, read-only, failing or missing disk.
+_STORAGE_ERRORS = {
+    sqlite3.SQLITE_FULL,
+    sqlite3.SQLITE_READONLY,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CANTOPEN,
+}
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

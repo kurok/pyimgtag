@@ -347,3 +347,48 @@ def test_a_failed_metadata_write_is_reported_and_can_be_repeated(
     assert repeated.returncode == 0, repeated.stderr
     assert read_keywords(album.photos / "1.jpg") == ["photo-1", "castle"]
     assert model.calls == dict.fromkeys(range(1, 6), 1)
+
+
+# --- output and database failures ------------------------------------------
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+@pytest.mark.parametrize("flag", ["--output-json", "--output-csv"])
+def test_an_unusable_output_path_is_refused_before_any_work(
+    album: Album, model: FakeModel, flag: str
+) -> None:
+    for target in (album.home / "missing" / "out", album.photos):
+        result = album.tag(model, flag, str(target))
+        assert result.returncode == 1
+        assert f"Error: cannot write {target}" in result.stderr
+        assert "Traceback" not in result.stderr
+    assert not model.calls
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+def test_a_full_disk_stops_the_run_with_a_message_and_keeps_what_is_stored(
+    album: Album,
+    model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """SQLite's answer to a full disk is raised in this process for photo 3."""
+    from pyimgtag.progress_db import ProgressDB
+
+    store = ProgressDB.mark_done
+
+    def full(self: ProgressDB, path: Path, result: object) -> None:
+        if path.name == "3.jpg":
+            error = sqlite3.OperationalError("database or disk is full")
+            error.sqlite_errorcode = sqlite3.SQLITE_FULL
+            raise error
+        store(self, path, result)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ProgressDB, "mark_done", full)
+        assert main(album.tag_args(model)) == 1
+    assert "Error: database or disk is full" in capsys.readouterr().err
+    assert list(images(album.db)) == ["1.jpg", "2.jpg"]
+
+    assert album.tag(model).returncode == 0
+    assert model.calls == {1: 1, 2: 1, 3: 2, 4: 1, 5: 1}

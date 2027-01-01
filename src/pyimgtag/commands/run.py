@@ -32,7 +32,7 @@ from pyimgtag.filters import passes_date_filter
 from pyimgtag.geocoder import ReverseGeocoder
 from pyimgtag.models import ExifData, ImageResult
 from pyimgtag.ollama_client import DEFAULT_OLLAMA_MODEL, OllamaClient
-from pyimgtag.output_writer import result_to_jsonl, write_csv, write_json
+from pyimgtag.output_writer import output_path_problem, result_to_jsonl, write_csv, write_json
 from pyimgtag.place_names import distinct_place_parts
 from pyimgtag.preflight import check_ollama, check_ollama_model
 from pyimgtag.progress_db import ProgressDB
@@ -236,6 +236,11 @@ def _write_run_outputs(
     args: argparse.Namespace,
     vocabulary: Vocabulary | None = None,
 ) -> None:
+    """Write the result files.
+
+    Raises:
+        OSError: If one of them cannot be written.
+    """
     if args.output_json:
         write_json(results, args.output_json)
         print(f"Wrote {len(results)} results to {args.output_json}", file=sys.stderr)
@@ -261,6 +266,12 @@ def _validate_run_args(args: argparse.Namespace, parser: argparse.ArgumentParser
     """Emit warnings and validate args. Returns non-zero exit code on hard error, else None."""
     if not args.input_dir and not args.photos_library:
         parser.error("one of the arguments --input-dir --photos-library is required")
+
+    for output in (args.output_json, args.output_csv):
+        problem = output_path_problem(output) if output else None
+        if problem:
+            print(f"Error: {problem}", file=sys.stderr)
+            return 1
 
     if args.write_back and args.input_dir:
         print("Warning: --write-back has no effect with --input-dir", file=sys.stderr)
@@ -794,7 +805,12 @@ def cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         )
         try:
             interrupted = _tag(ctx)
-            _write_run_outputs(results, args, vocabulary)
+            output_failed = False
+            try:
+                _write_run_outputs(results, args, vocabulary)
+            except OSError as exc:
+                output_failed = True
+                print(f"Error: {exc}", file=sys.stderr)
             _print_summary(stats, args)
             if vocabulary is not None:
                 report = getattr(args, "output_json", None)
@@ -811,7 +827,7 @@ def cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if dashboard is not None:
                 dashboard.stop()
             run_registry.set_current(None)
-    if interrupted:
+    if interrupted or output_failed:
         return 1
     return run_exit_code(stats)
 
