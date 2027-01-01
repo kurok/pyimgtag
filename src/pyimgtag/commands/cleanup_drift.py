@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 
 from pyimgtag.cleanup_drift import (
+    CAT_DISK_MISSING,
+    CAT_NOT_CONFIRMED,
+    CAT_UNREACHABLE,
     PLATFORM_UNSUPPORTED,
     photos_package,
     prune_drift,
@@ -64,16 +67,22 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
             for sample in report.sample():
                 print(sample)
 
-            deleted = changed = 0
+            not_confirmed = set(report.not_confirmed_paths)
+            out_of_sight = [path for path in report.unreachable_paths if path not in not_confirmed]
+            doomed: list[tuple[str, list[str]]] = []
             if do_prune:
+                doomed.append((CAT_DISK_MISSING, report.disk_missing_paths))
+            if do_prune_unreachable:
+                doomed.append((CAT_NOT_CONFIRMED, report.not_confirmed_paths))
+                doomed.append((CAT_UNREACHABLE, out_of_sight))
+            deleted = 0
+            changed: list[str] = []
+            for category, paths in doomed:
                 deleted += prune_drift(
-                    db, report.disk_missing_paths, only_missing=True, photos=report.photos
+                    db, paths, still=category, kept=changed, photos=report.photos
                 )
-                changed = report.disk_missing - deleted
-                if do_prune_photos:
-                    deleted += prune_drift(db, report.photos_missing_paths)
-                if do_prune_unreachable:
-                    deleted += prune_drift(db, report.unreachable_paths)
+            if do_prune_photos:
+                deleted += prune_drift(db, report.photos_missing_paths)
     except FileNotFoundError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -95,15 +104,14 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
     print(summary)
     if changed:
         _emit(
-            f"note: {changed} row(s) kept: their folder went away, or the file came back, "
-            "after the scan. Run again to see the present state."
+            f"note: {len(changed)} row(s) kept: something changed after the scan. Their file "
+            "or folder came back or went away. Run again to see the present state."
         )
     if report.in_icloud:
         _emit(
             f"note: {report.in_icloud} row(s) kept: the file is not on this Mac, but Photos "
             "or iCloud Drive still has it."
         )
-    not_confirmed = set(report.not_confirmed_paths)
     if not_confirmed and not do_prune_unreachable:
         _emit(
             f"note: {len(not_confirmed)} row(s) kept: the file is missing from a Photos library, "
@@ -112,7 +120,6 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
             "--prune-unreachable if the photos are really gone:"
         )
         _emit_folders({str(photos_package(Path(path))) for path in not_confirmed})
-    out_of_sight = [path for path in report.unreachable_paths if path not in not_confirmed]
     if out_of_sight and not do_prune_unreachable:
         _emit(
             f"note: {len(out_of_sight)} row(s) kept: their folder is missing, empty or "

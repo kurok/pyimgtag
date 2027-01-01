@@ -372,7 +372,7 @@ def prune_drift(
     paths: Iterable[str],
     *,
     batch_size: int = 500,
-    only_missing: bool = False,
+    still: str | None = None,
     kept: list[str] | None = None,
     photos: PhotosAnswer | None = None,
 ) -> int:
@@ -383,8 +383,8 @@ def prune_drift(
     keeps the DB writer single-statement-per-batch — that matters when the
     dead set is in the thousands.
 
-    With *only_missing* each batch is classified once more right before its
-    statement, and only rows that are still ``disk_missing`` go: a drive can be
+    With *still* each batch is classified once more right before its statement, and
+    only rows that are still of that category go: a drive can be connected or
     disconnected, or a file come back, while a long scan runs. The others are added
     to *kept*. *photos* is ``DriftReport.photos`` of the scan; without it no row of a
     Photos library is ``disk_missing``.
@@ -395,7 +395,7 @@ def prune_drift(
     deleted = 0
     for batch in itertools.batched(paths, batch_size):
         chosen = list(batch)
-        if only_missing:
+        if still is not None:
             in_use = functools.cache(_in_use)
             chosen = []
             for path in batch:
@@ -406,7 +406,7 @@ def prune_drift(
                     _folder_in_use=in_use,
                     _open_libraries=photos.libraries if photos else frozenset(),
                 )
-                if category == CAT_DISK_MISSING:
+                if category == still:
                     chosen.append(path)
                 elif kept is not None:
                     kept.append(path)

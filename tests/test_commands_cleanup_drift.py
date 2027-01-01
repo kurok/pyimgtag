@@ -428,7 +428,7 @@ def _after_prune(
     """Scan and prune as ``cleanup-drift --prune`` does; the report and what is left."""
     with ProgressDB(db_path=db_path) as db:
         report = scan_drift(db, fetch_membership=lambda: answer)
-        prune_drift(db, report.disk_missing_paths, only_missing=True, photos=report.photos)
+        prune_drift(db, report.disk_missing_paths, still=CAT_DISK_MISSING, photos=report.photos)
         return report, set(db.iter_image_paths())
 
 
@@ -559,7 +559,7 @@ class TestPhotosThatAreOnlyInICloud:
             assert report.disk_missing_paths == [cloud]
             (folder / ".cloud.jpg.icloud").write_bytes(b"x")
             kept: list[str] = []
-            deleted = prune_drift(db, report.disk_missing_paths, only_missing=True, kept=kept)
+            deleted = prune_drift(db, report.disk_missing_paths, still=CAT_DISK_MISSING, kept=kept)
             assert (deleted, kept) == (0, [cloud])
 
     def test_a_prune_without_the_answer_of_photos_keeps_a_library(self, tmp_path: Path) -> None:
@@ -568,7 +568,7 @@ class TestPhotosThatAreOnlyInICloud:
         _store(tmp_path / "t.db", [here, gone])
         with ProgressDB(db_path=tmp_path / "t.db") as db:
             kept: list[str] = []
-            assert prune_drift(db, [gone], only_missing=True, kept=kept) == 0
+            assert prune_drift(db, [gone], still=CAT_DISK_MISSING, kept=kept) == 0
             assert kept == [gone]
 
 
@@ -624,3 +624,39 @@ class TestICloudInTheCommand:
         assert "1 deleted" in capsys.readouterr().out
         with ProgressDB(db_path=tmp_path / "t.db") as db:
             assert set(db.iter_image_paths()) == {here, cloud}
+
+    @pytest.mark.parametrize("window", ["file back", "library away", "folder back"])
+    def test_prune_unreachable_looks_again_before_the_delete(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        window: str,
+    ) -> None:
+        """A long scan, and then the person connects or disconnects a drive."""
+        library = _Library(tmp_path)
+        here, cloud = library.original(1, on_disk=True), library.original(2)
+        away = tmp_path / "drive" / "x.jpg"
+        _store(tmp_path / "t.db", [here, cloud, str(away)])
+
+        def scan_then_change(db, **_options):
+            report = scan_drift(db, fetch_membership=lambda: (set(), "timeout"))
+            assert report.unreachable_paths == [cloud, str(away)]
+            if window == "file back":
+                Path(cloud).write_bytes(b"x")
+            elif window == "library away":
+                library.package.rename(tmp_path / "gone")
+            else:
+                away.parent.mkdir()
+                away.write_bytes(b"x")
+            return report
+
+        monkeypatch.setattr("pyimgtag.commands.cleanup_drift.scan_drift", scan_then_change)
+        assert self._run(tmp_path / "t.db", monkeypatch, None, "--prune-unreachable") == 0
+
+        shown = capsys.readouterr()
+        kept = str(away) if window == "folder back" else cloud
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            assert set(db.iter_image_paths()) == {here, kept}
+        assert "1 deleted" in shown.out
+        assert "note: 1 row(s) kept: something changed after the scan" in shown.err

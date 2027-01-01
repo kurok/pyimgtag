@@ -251,7 +251,12 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
     when applicable) but never abort the run: the disk-only fallback
     still removes the rows whose file is gone from an ordinary folder.
     """
-    from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, prune_drift, scan_drift
+    from pyimgtag.cleanup_drift import (
+        CAT_DISK_MISSING,
+        PLATFORM_UNSUPPORTED,
+        prune_drift,
+        scan_drift,
+    )
 
     try:
         # Only ``disk_missing_paths`` are pruned by the web action, so skip
@@ -294,7 +299,9 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
 
     try:
         kept: list[str] = []
-        deleted = prune_drift(db, prune_paths, only_missing=True, kept=kept, photos=report.photos)
+        deleted = prune_drift(
+            db, prune_paths, still=CAT_DISK_MISSING, kept=kept, photos=report.photos
+        )
     except Exception as exc:  # noqa: BLE001 — propagate as job error
         logger.exception("drift job: prune failed")
         with _JOB_LOCK:
