@@ -568,12 +568,26 @@ really deleted such a folder, pass `--prune-unreachable`.
 Photos that are only in iCloud are kept too. "Optimise Mac Storage" takes
 originals out of a Photos library, and older macOS versions leave a
 `.<name>.icloud` file in iCloud Drive. So a file missing from a Photos library
-counts as gone only when Photos answers that it does not know the photo. Photos
-answers for the library that is open, and only on a Mac. In every other case the
-row is kept and the library is listed: another library, a copy of the open one
-on the same Mac, a file that is not named by its Photos id, or no answer.
-`--prune-unreachable` deletes those rows as well, so look at both lists of the
-dry run first. It keeps a photo that the open library still has, unless the
+counts as gone only when all of this is true:
+
+- Photos on this Mac answers, and does not know the photo.
+- Photos knows at least one original of that library, and every original of it
+  that is in the database and on the disk. Otherwise another library is open, or
+  the answer has gaps.
+- The file is named by its Photos id, and no second library in the database fits.
+
+In every other case the row is kept and the library is listed. That is normal
+after you delete photos: those in *Recently Deleted* stay on the disk for up to
+30 days, and until then no missing photo of that library is called gone. Try
+again later.
+
+One case is left where this is wrong: an older copy of the library is open in
+Photos, and all originals that are still on the disk are in that copy too. Then
+newer photos that are only in iCloud look deleted. Check which library is open
+before you prune, and compare the numbers of the dry run with what you expect.
+
+`--prune-unreachable` deletes the kept rows of both lists, missing folders and
+Photos libraries, so look at the dry run first. It keeps a photo that the open library still has, unless the
 library is not at the stored path any more.
 
 #### `pyimgtag query` — search tagged images
@@ -1246,8 +1260,8 @@ pyimgtag dedup undo                                # move quarantined copies bac
    An original that is only in iCloud cannot be compared, so it is not marked
    and its group stays open. Download it in Photos, then run `resolve` again.
    If you deleted that original for good, `cleanup-drift --prune` removes it
-   from the database while that library is open in Photos. Photos that are only
-   in iCloud stay.
+   from the database while that library is open in Photos, and once no photo of
+   it is in *Recently Deleted* any more. Photos that are only in iCloud stay.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 

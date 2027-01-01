@@ -15,13 +15,14 @@ The CLI and the Edit web page both use this module:
   - ``disk_missing``: file is gone from a folder that is there and still
     holds other files. Inside a Photos library that is not enough, because
     "Optimise Mac Storage" takes originals away: there Photos must also have
-    answered, for this very library, that it does not know the photo.
+    answered, for this very library and with no photo of it left out that is
+    on the disk, that it does not know the photo.
   - ``unreachable``: nobody can tell. The folder is missing, empty or
     unreadable, or the file is a link into such a place: a drive that is not
     mounted looks exactly like this. Deleted only on explicit opt-in.
   - ``not_confirmed``: file is missing from a Photos library, and Photos did
-    not answer or its answer is about another library. Reported and deleted
-    together with ``unreachable``.
+    not answer, or its answer is about another library or has gaps. Reported
+    and deleted together with ``unreachable``.
   - ``photos_missing``: file is on disk but Photos.app does not index
     a media item with this UUID/filename. The DB row is stale even
     though the bytes still exist.
@@ -85,15 +86,18 @@ CAT_NOT_CONFIRMED = "not_confirmed"
 
 @dataclass(frozen=True)
 class PhotosAnswer:
-    """What Apple Photos said about the library that it has open.
+    """What Apple Photos said, and for which library it counts (:func:`_weigh_answer`).
 
-    ``membership`` holds the case-folded ids and file names of its photos.
-    ``libraries`` holds the paths in the DB of that library, usually one. It is
-    empty when nobody can tell which library Photos has open.
+    ``membership`` holds the case-folded ids and file names that Photos listed.
+    ``libraries`` holds the library for which the list is good enough to call a
+    missing photo gone; more than one path only when they lead to the same folder.
+    ``incomplete`` holds a library that Photos knows, but not every photo of it that
+    is on the disk. Both are empty when no library of the DB fits, or two do.
     """
 
     membership: frozenset[str]
     libraries: frozenset[str] = frozenset()
+    incomplete: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -159,8 +163,8 @@ def _classify(
     media-item ids and filenames). When it is ``None`` (non-macOS,
     parse error, etc.) the on-disk presence check is the only signal
     available — every existing file collapses into ``present``, and no file
-    of a Photos library is ``disk_missing``. ``_open_libraries`` names the
-    library that the membership is about (see :class:`PhotosAnswer`).
+    of a Photos library is ``disk_missing``. ``_open_libraries`` is
+    :attr:`PhotosAnswer.libraries`.
     """
     p = Path(path)
     folded_membership = (
@@ -217,22 +221,56 @@ def _classify_missing(
     return CAT_DISK_MISSING if in_use(str(path.parent)) else CAT_UNREACHABLE
 
 
-def _libraries_of_answer(
-    paths: Iterable[str], membership: Set[str], in_use: Callable[[str], bool]
-) -> frozenset[str]:
-    """Return which Photos library of *paths* the *membership* is about.
+def _weigh_answer(
+    paths: Iterable[str], membership: frozenset[str], in_use: Callable[[str], bool]
+) -> PhotosAnswer:
+    """Return what the *membership* can prove about the Photos libraries of *paths*.
 
-    Photos does not say which library it has open. It is the one whose photos it
-    knows. A copy of a library has the same ids, so when two libraries on this Mac
-    fit, neither is certain. Two paths of one library are both returned.
+    Photos does not say which library it has open, or that it left photos out. So
+    its answer confirms that a photo is gone from a library only when it knows one
+    original of that library or more, and every original that is on the disk. An
+    older copy of the library, or a list with gaps, fails the second part as soon as
+    one newer or missing photo is on the disk. A copy on this Mac has the same ids:
+    when two libraries fit, neither is certain.
     """
-    known = {
-        original[0]
-        for original in map(library_original, paths)
-        if original and original[1].casefold() in membership
-    }
-    here = frozenset(library for library in known if in_use(library))
-    return here if len({os.path.realpath(library) for library in here}) == 1 else frozenset()
+    known: set[str] = set()
+    unknown: dict[str, list[str]] = {}
+    for path in paths:
+        original = library_original(path)
+        if original is None:
+            continue
+        library, photo_id = original
+        unheard_of = unknown.setdefault(library, [])
+        if photo_id.casefold() in membership:
+            known.add(library)
+        else:
+            unheard_of.append(path)
+    here = [library for library in known if in_use(library)]
+    if not here or not all(_same_folder(here[0], library) for library in here):
+        return PhotosAnswer(membership)
+    # One library can be stored under several paths: links, capitals, mount points.
+    libraries = frozenset(library for library in unknown if _same_folder(here[0], library))
+    if any(_may_be_on_disk(path) for library in libraries for path in unknown[library]):
+        return PhotosAnswer(membership, incomplete=libraries)
+    return PhotosAnswer(membership, libraries)
+
+
+def _same_folder(one: str, other: str) -> bool:
+    try:
+        return one == other or os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
+def _may_be_on_disk(path: str) -> bool:
+    """False only when there is certainly no file."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return True
 
 
 def photos_package(path: Path) -> Path | None:
@@ -326,8 +364,9 @@ def scan_drift(
     in_use = functools.cache(_in_use)
     libraries: frozenset[str] = frozenset()
     if usable is not None:
-        libraries = _libraries_of_answer(db.iter_image_paths(), usable, in_use)
-        report.photos = PhotosAnswer(usable, libraries)
+        # All rows first: a photo that Photos does not know can be the last one.
+        report.photos = _weigh_answer(db.iter_image_paths(), usable, in_use)
+        libraries = report.photos.libraries
     started = time.monotonic()
 
     for path in db.iter_image_paths():

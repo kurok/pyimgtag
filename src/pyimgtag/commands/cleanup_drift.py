@@ -113,13 +113,28 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
             "or iCloud Drive still has it."
         )
     if not_confirmed and not do_prune_unreachable:
-        _emit(
-            f"note: {len(not_confirmed)} row(s) kept: the file is missing from a Photos library, "
-            "but may still be in iCloud, and Photos could not confirm that the photo is gone. "
-            "Open that library in Photos and run this on that Mac again, or pass "
-            "--prune-unreachable if the photos are really gone:"
-        )
-        _emit_folders({str(photos_package(Path(path))) for path in not_confirmed})
+        incomplete = report.photos.incomplete if report.photos else frozenset()
+        packages = {path: str(photos_package(Path(path))) for path in report.not_confirmed_paths}
+        with_gaps = [package for package in packages.values() if package in incomplete]
+        others = [package for package in packages.values() if package not in incomplete]
+        if with_gaps:
+            _emit(
+                f"note: {len(with_gaps)} row(s) kept: the file is missing from a Photos library, "
+                "but may still be in iCloud. Photos does not know every photo that is in the "
+                "library on the disk, so its answer does not prove that one is gone. That is "
+                "normal after you delete photos: those in Recently Deleted stay on the disk for "
+                "up to 30 days, so try again later. It also happens when an older copy of the "
+                "library is open. Pass --prune-unreachable if the photos are really gone:"
+            )
+            _emit_folders(set(with_gaps))
+        if others:
+            _emit(
+                f"note: {len(others)} row(s) kept: the file is missing from a Photos library, "
+                "but may still be in iCloud, and Photos could not confirm that the photo is "
+                "gone. Open that library in Photos and run this on that Mac again, or pass "
+                "--prune-unreachable if the photos are really gone:"
+            )
+            _emit_folders(set(others))
     if out_of_sight and not do_prune_unreachable:
         _emit(
             f"note: {len(out_of_sight)} row(s) kept: their folder is missing, empty or "

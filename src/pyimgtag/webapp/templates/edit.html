@@ -256,7 +256,9 @@ async function loadDrift() {
       'the file is not on this Mac, but Photos or iCloud Drive still has it.');
     showKept('driftNotConfirmed', d.not_confirmed,
       'the file is missing from a Photos library, but may still be in iCloud, and Photos could ' +
-      'not confirm that the photo is gone.');
+      'not confirm that the photo is gone. Its answer counts only while that library is open ' +
+      'and when it knows every photo of it that is on the disk. Photos in Recently Deleted ' +
+      'stay on the disk for up to 30 days, so try again later.');
     showKept('driftUnreachable', d.unreachable - d.not_confirmed,
       'their folder is missing, empty or cannot be read, as when a drive is not connected.');
     const numEl = document.getElementById('driftDeadCount');

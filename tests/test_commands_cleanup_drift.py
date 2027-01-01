@@ -9,6 +9,7 @@ out to ``osascript`` and runs identically on Linux CI runners.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import pytest
@@ -493,6 +494,77 @@ class TestPhotosThatAreOnlyInICloud:
         assert report.unreachable_paths == [str(moved)]
         assert report.not_confirmed_paths == []
 
+    def test_one_unknown_photo_on_the_disk_makes_the_answer_incomplete(
+        self, tmp_path: Path
+    ) -> None:
+        """An older copy is open, or AppleScript left photos out: the answer proves nothing."""
+        library = _Library(tmp_path)
+        here = [library.original(n, on_disk=True) for n in range(1, 6)]
+        lost = [library.original(n) for n in range(6, 9)]
+        _store(tmp_path / "t.db", here + lost)
+        report, left = _after_prune(tmp_path / "t.db", _answer(1, 2, 3, 4))
+        assert left == {*here, *lost}
+        assert report.not_confirmed_paths == lost
+        assert report.photos is not None
+        assert report.photos.incomplete == {str(library.package)}
+
+        # 30 days later it has left Recently Deleted, and the disk.
+        Path(here[4]).unlink()
+        _, left = _after_prune(tmp_path / "t.db", _answer(1, 2, 3, 4))
+        assert left == set(here[:4])
+
+    def test_an_original_that_cannot_be_checked_makes_the_answer_incomplete(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = _Library(tmp_path)
+        here, locked, lost = (
+            library.original(1, on_disk=True),
+            library.original(2),
+            library.original(3),
+        )
+        _store(tmp_path / "t.db", [here, locked, lost])
+        real = os.stat
+
+        def stat(path, *args, **kwargs):
+            if str(path) == locked:
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr("pyimgtag.cleanup_drift.os.stat", stat)
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, locked, lost}
+
+    def test_two_spellings_of_one_library_are_one_library(self, tmp_path: Path) -> None:
+        """As on a disk that takes capitals and small letters as the same."""
+        library = _Library(tmp_path)
+        here, gone = library.original(1, on_disk=True), library.original(2)
+        also = tmp_path / "PHOTOS LIBRARY.PHOTOSLIBRARY"
+        if not also.exists():
+            pytest.skip("this disk tells capitals and small letters apart")
+        spelled = [str(also / Path(path).relative_to(library.package)) for path in (here, gone)]
+        _store(tmp_path / "t.db", [here, gone, *spelled])
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, spelled[0]}
+
+    def test_an_unknown_photo_under_another_path_of_the_library_counts(
+        self, tmp_path: Path
+    ) -> None:
+        library = _Library(tmp_path)
+        link = tmp_path / "Link.photoslibrary"
+        try:
+            link.symlink_to(library.package, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"this system cannot create symbolic links here: {exc}")
+        here, unknown, lost = (
+            library.original(1, on_disk=True),
+            library.original(2, on_disk=True),
+            library.original(3),
+        )
+        through_link = str(link / Path(unknown).relative_to(library.package))
+        _store(tmp_path / "t.db", [here, through_link, lost])
+        _, left = _after_prune(tmp_path / "t.db", _answer(1))
+        assert left == {here, through_link, lost}
+
     def test_two_paths_of_one_library_are_one_library(self, tmp_path: Path) -> None:
         library = _Library(tmp_path)
         link = tmp_path / "Link.photoslibrary"
@@ -608,6 +680,23 @@ class TestICloudInTheCommand:
         assert "1 deleted" in capsys.readouterr().out
         with ProgressDB(db_path=tmp_path / "t.db") as db:
             assert set(db.iter_image_paths()) == {*paths} - {paths[2]}
+
+    def test_an_incomplete_answer_is_explained(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = _Library(tmp_path)
+        paths = [library.original(1, on_disk=True), library.original(2, on_disk=True)]
+        _store(tmp_path / "t.db", [*paths, library.original(3)])
+        assert self._run(tmp_path / "t.db", monkeypatch, _answer(1), "--prune") == 0
+        shown = capsys.readouterr()
+        assert "0 deleted" in shown.out
+        assert "note: 1 row(s) kept: the file is missing from a Photos library" in shown.err
+        assert "Photos does not know every photo that is in the library on the disk" in shown.err
+        assert (
+            "Recently Deleted stay on the disk for up to 30 days, so try again later" in shown.err
+        )
+        assert f"  {library.package}\n" in shown.err
+        assert "Open that library in Photos" not in shown.err
 
     def test_prune_unreachable_never_deletes_what_photos_has(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
