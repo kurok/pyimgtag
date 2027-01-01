@@ -125,6 +125,7 @@ OBJECTS: dict[str, tuple[Path, str, str, str]] = {
     ),
 }
 #: The other half of a stereo pair: indexed to give "--similar-to" a known answer.
+#: For the motorcycle text query either half counts as the right answer.
 STEREO = ("motorcycle-2", _SKIMAGE / "motorcycle_right.png")
 
 # Groups of photos that get one capture day each, for "events".
@@ -270,7 +271,14 @@ def line_with(text: str, needle: str) -> str:
 
 def labels() -> dict[str, tuple[set[str], set[str]]]:
     """name -> (tags it must have, tags that are also right)."""
-    return {name: (set(entry[2].split()), set(entry[3].split())) for name, entry in OBJECTS.items()}
+    return {
+        name: (words(entry[2].split()), words(entry[3].split())) for name, entry in OBJECTS.items()
+    }
+
+
+def words(tags: list[str]) -> set[str]:
+    """Tags as they are compared: without regard to case."""
+    return {tag.casefold() for tag in tags}
 
 
 def vocabulary_words() -> list[str]:
@@ -280,7 +288,7 @@ def vocabulary_words() -> list[str]:
 def score_tags(cli: Cli, work: Path) -> dict:
     """Compare the stored tags with the labels."""
     rows = json.loads(cli("query", "--format", "json", "--limit", "100").stdout)
-    answers = {Path(row["file_path"]).stem: set(row["tags_list"]) for row in rows}
+    answers = {Path(row["file_path"]).stem: words(row["tags_list"]) for row in rows}
     hit = said = right = wanted = complete = 0
     for name, (must, also) in labels().items():
         got = answers.get(name, set())
@@ -339,16 +347,24 @@ def rescore_step(work: Path, source_db: Path, url: str, model: str) -> dict:
     return {"model": model, **score_tags(cli, work), "naming": naming_check(cli, work, url, model)}
 
 
+#: The one request ``events name`` makes of Ollama.
+_CHAT_PATH = "/api/chat"
+
+
 @contextmanager
 def recording_proxy(target: str, bodies: list[bytes]) -> Iterator[str]:
-    """Forward POST requests to *target* and keep every request body."""
+    """Forward chat requests to *target* and keep every request body."""
+    upstream = target.rstrip("/") + _CHAT_PATH  # nothing of a request goes into it
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
+            if self.path != _CHAT_PATH:
+                self.send_error(404)
+                return
             body = self.rfile.read(int(self.headers["Content-Length"]))
             bodies.append(body)
             request = urllib.request.Request(  # noqa: S310  # nosec B310
-                target + self.path, body, {"Content-Type": "application/json"}
+                upstream, body, {"Content-Type": "application/json"}
             )
             with urllib.request.urlopen(request, timeout=1200) as answer:  # noqa: S310  # nosec B310
                 reply = answer.read()
