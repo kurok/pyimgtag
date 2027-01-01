@@ -267,7 +267,7 @@ def test_the_last_page_of_an_exact_multiple_has_no_next(page: Page, tmp_path: Pa
         library_rows = "DELETE FROM processed_images WHERE file_path > ?"
         lib.execute(library_rows, lib.path("p007.jpg"))
         _button(page, "Next").click()
-        expect(page.locator("#count")).to_have_text("7 results")
+        expect(page.locator("#count")).to_have_text("The results changed. 7 results")
         expect(_files(page)).to_have_text(_names(1, 7))
 
 
@@ -360,3 +360,49 @@ def test_a_page_that_fails_to_load_can_be_asked_for_again(page: Page, tmp_path: 
         page.unroute("**/query/api/images?*")
         page.get_by_role("button", name="Retry").click()
         _expect_page(page, 21, 25)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_next_does_not_skip_results_that_have_left_the_list(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=30)
+    lib.execute("UPDATE processed_images SET cleanup_class = 'review'")
+    with S.serve(lib) as base:
+        page.goto(base + "/query?cleanup=review&limit=10")
+        _expect_page(page, 1, 10)
+        # The ten on screen are decided, as on the review page.
+        keep = "UPDATE processed_images SET cleanup_class = 'keep' WHERE file_path <= ?"
+        lib.execute(keep, lib.path("p010.jpg"))
+
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(11, 20))
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("Results 11\u201320")
+        expect(_files(page)).to_have_text(_names(21, 30))
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
+def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=25)
+
+    def drop(route: Route) -> None:
+        route.abort("connectionfailed")
+
+    with S.serve(lib) as base:
+        page.goto(base + "/query?limit=10")
+        _expect_page(page, 1, 10)
+        # The check is made again when a failed Next is retried.
+        page.route("**/query/api/images?*", drop)
+        _button(page, "Next").click()
+        expect(page.get_by_role("alert")).to_be_visible()
+        with ProgressDB(lib.db) as db:
+            path = lib.photos / "p000.jpg"
+            path.write_bytes(b"x")
+            db.mark_done(path, ImageResult(file_path=str(path), file_name=path.name))
+        page.unroute("**/query/api/images?*")
+
+        page.get_by_role("button", name="Retry").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(0, 9))
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(10, 19))

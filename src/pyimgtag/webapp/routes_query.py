@@ -146,7 +146,7 @@ __NAV__
   <button type="button" id="prevPage" class="btn btn-secondary btn-sm"
           onclick="search(Math.max(0, shown.offset - shown.size))">Previous</button>
   <button type="button" id="nextPage" class="btn btn-secondary btn-sm"
-          onclick="search(shown.offset + shown.size)">Next</button>
+          onclick="search(shown.offset + shown.size, {after: shown.last})">Next</button>
 </nav>
 <div id="results"></div>
 <script>
@@ -159,8 +159,9 @@ document.querySelectorAll('.filter-card input').forEach(el => {
   });
 });
 
-// The page of results on screen: its filters, where it starts and how long it is.
-let shown = {filters: '', offset: 0, size: 0};
+// The page of results on screen: its filters, where it starts, how long it is and
+// its last file.
+let shown = {filters: '', offset: 0, size: 0, last: null};
 let latest = 0;  // number of the newest search; answers to older ones are dropped
 
 function showPager(hasPrevious, hasNext) {
@@ -184,7 +185,9 @@ async function libraryIsEmpty() {
   }
 }
 
-async function search(offset = 0) {
+// after: the last file on screen, when the page that follows it is asked for.
+// changed: say that the results are not what they were on the page before.
+async function search(offset = 0, {after = null, changed = false} = {}) {
   const turn = ++latest;
   const params = new URLSearchParams();
   const add = (id, key) => {
@@ -210,7 +213,10 @@ async function search(offset = 0) {
 
   // Another filter, sort or limit starts again at the first page.
   const filters = params.toString();
-  if (filters !== shown.filters) offset = 0;
+  if (filters !== shown.filters) {
+    offset = 0;
+    after = null;
+  }
   const size = params.has('limit') ? Number(params.get('limit')) : 100;
   params.set('offset', offset);
 
@@ -218,35 +224,51 @@ async function search(offset = 0) {
   const wrap = document.getElementById('results');
   count.textContent = 'Searching\u2026';
   const fetchRows = () => apiFetch('__API_BASE__/api/images?' + params.toString());
+  const fetchRow = (at) => {
+    params.set('limit', 1);
+    params.set('offset', at);
+    return fetchRows();
+  };
   let rows;
   let hasNext = false;
+  let moved = false;
   try {
     rows = await fetchRows();
+    // Rows that left or joined the list would be skipped or shown again: the file
+    // that was last on screen must still stand right before this page.
+    if (after !== null) {
+      const before = await fetchRow(offset - 1);
+      moved = !before.length || before[0].file_path !== after;
+    }
     // A full page may have more behind it: ask for the one row after it.
-    if (size > 0 && rows.length === size) {
-      params.set('limit', 1);
-      params.set('offset', offset + size);
-      hasNext = (await fetchRows()).length > 0;
+    if (!moved && size > 0 && rows.length === size) {
+      hasNext = (await fetchRow(offset + size)).length > 0;
     }
   } catch (err) {
     if (turn !== latest) return;
     // e.g. a 400 for year=abc: show the server's reason, never "undefined results".
     count.textContent = 'Search failed';
-    showLoadError(wrap, err.message, retryFor(err, () => search(offset)));
+    showLoadError(wrap, err.message, retryFor(err, () => search(offset, {after, changed})));
     return;
   }
+  if (turn !== latest) return;
+  if (moved) return search(shown.offset, {changed: true});
   const libraryEmpty = !rows.length && await libraryIsEmpty();
   if (turn !== latest) return;
   // The photos of this page are gone meanwhile: go back to the one before.
-  if (!rows.length && offset > 0) return search(Math.max(0, offset - size));
-  shown = {filters, offset, size};
+  if (!rows.length && offset > 0) {
+    return search(Math.max(0, offset - size), {changed: true});
+  }
+  shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
+  let text;
   if (offset > 0 || hasNext) {
-    count.textContent = rows.length === 1
+    text = rows.length === 1
       ? 'Result ' + (offset + 1)
       : 'Results ' + (offset + 1) + '\u2013' + (offset + rows.length);
   } else {
-    count.textContent = rows.length === 1 ? '1 result' : rows.length + ' results';
+    text = rows.length === 1 ? '1 result' : rows.length + ' results';
   }
+  count.textContent = (changed ? 'The results changed. ' : '') + text;
   showPager(offset > 0, hasNext);
   hideHoverThumb();
   wrap.innerHTML = '';

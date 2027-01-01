@@ -612,7 +612,9 @@ pyimgtag query --tag beach --format paths --limit 50 --offset 50  # the next 50
 ```
 
 Without `--offset` the results start at the first match. They are ordered by
-path, so pages do not overlap.
+path. `GET /query/api/images` takes the same `offset` with `limit`. Pages read
+one after another neither repeat nor skip a result only while the library does
+not change between the calls.
 
 | Filter | Value | Notes |
 |---|---|---|
@@ -1833,7 +1835,8 @@ hosts a single top-nav with these pages:
 - `/tags` — list, rename, merge, delete tags across the DB.
 - `/query` — full-text/tag/scene/judge filters (plus `bbox` / `year` /
   `month` / `day`) with hover thumbnails. *Limit* sets the page size, and
-  **Previous** and **Next** page through the rest.
+  **Previous** and **Next** page through the rest. When results have left or
+  joined the list, **Next** loads the current page again and says so.
 - `/search` — semantic natural-language photo search over the CLIP index.
 - `/events` — browse, rename, and inspect detected events and trips.
 - `/judge` — judge-score grid with rating filter / sort / pager.
