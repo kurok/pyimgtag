@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -297,15 +298,80 @@ def test_a_busy_server_is_asked_again_and_a_failed_photo_next_time(
 # --- metadata --------------------------------------------------------------
 
 
+WRITES = [
+    pytest.param(["--write-exif"], id="embedded"),
+    pytest.param(["--write-exif", "-j", "3"], id="embedded-parallel"),
+    pytest.param(["--sidecar-only"], id="sidecar"),
+    pytest.param(["--sidecar-only", "-j", "3"], id="sidecar-parallel"),
+]
+
+
 @needs_exiftool
 @pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
-def test_writing_metadata_does_not_make_a_photo_look_new(album: Album, model: FakeModel) -> None:
-    for _ in range(2):
-        result = album.tag(model, "--write-exif")
-        assert result.returncode == 0, result.stderr
-        assert model.calls == dict.fromkeys(range(1, 6), 1)
+@pytest.mark.parametrize("options", WRITES)
+def test_writing_metadata_does_not_make_a_photo_look_new(
+    album: Album, model: FakeModel, options: list[str]
+) -> None:
+    first = album.tag(model, *options)
+    assert first.returncode == 0, first.stderr
+    assert model.calls == dict.fromkeys(range(1, 6), 1)
+    suffix = "xmp" if "--sidecar-only" in options else "jpg"
     for number in range(1, 6):
-        assert read_keywords(album.photos / f"{number}.jpg") == [f"photo-{number}", "castle"]
+        written = read_keywords(album.photos / f"{number}.{suffix}")
+        assert written == [f"photo-{number}", "castle"]
+
+    model.calls.clear()
+    for again in (options, [], [*options, "--resume-from-db"], []):
+        result = album.tag(model, *again)
+        assert result.returncode == 0, result.stderr
+        assert not model.calls, again
+
+
+PLACE = {
+    "gps_lat": 38.7,
+    "gps_lon": -9.1,
+    "nearest_city": "Lisboa",
+    "nearest_region": "Lisboa",
+    "nearest_country": "Portugal",
+    "nearest_country_code": "pt",
+    "image_date": "2026-04-01 09:00:00",
+}
+RESUMES = [
+    pytest.param([], id="serial"),
+    pytest.param(["-j", "3"], id="parallel"),
+    pytest.param(["--resume-threaded"], id="threaded"),
+]
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+@pytest.mark.parametrize("options", RESUMES)
+def test_a_resume_keeps_the_stored_facts_the_file_does_not_have(
+    tmp_path: Path, model: FakeModel, options: list[str]
+) -> None:
+    album = Album(tmp_path)
+    save_photo(album.photos / "plain.jpg", 1)
+    save_photo(album.photos / "castle.jpg", 2, gps=OBIDOS)
+    assert album.tag(model).returncode == 0
+    connection = sqlite3.connect(album.db)
+    with connection:
+        connection.execute(
+            f"UPDATE processed_images SET {', '.join(f'{key} = ?' for key in PLACE)} "  # nosec B608
+            "WHERE file_path LIKE '%plain.jpg'",
+            tuple(PLACE.values()),
+        )
+    connection.close()
+    before = stable(album)
+    assert {key: before["plain.jpg"][key] for key in PLACE} == PLACE
+    assert before["castle.jpg"]["nearest_city"] == "Óbidos"
+
+    # No cached answer and no network: looking the castle up again fails.
+    shutil.rmtree(album.cache)
+    result = album.tag(model, "--resume-from-db", *options)
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(r"Geocode failures:\s+1", result.stderr)
+    assert stable(album) == before
+    assert model.calls == {1: 1, 2: 1}
 
 
 @pytest.mark.workflow("CLI-02", case="safety", kind="simulated")

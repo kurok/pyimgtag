@@ -1137,7 +1137,9 @@ class ImageDB:
             SELECT tags, scene_summary, status, error_message,
                    scene_category, emotional_tone, cleanup_class,
                    has_text, text_summary, event_hint, significance,
-                   phash, media_type, duration_sec
+                   phash, media_type, duration_sec,
+                   image_date, gps_lat, gps_lon, nearest_city, nearest_region,
+                   nearest_country, nearest_country_code
             FROM processed_images
             WHERE file_path = ?
             """,
@@ -1160,6 +1162,13 @@ class ImageDB:
             phash,
             media_type,
             duration_sec,
+            image_date,
+            gps_lat,
+            gps_lon,
+            nearest_city,
+            nearest_region,
+            nearest_country,
+            nearest_country_code,
         ) = row
         try:
             tags: list[str] = json.loads(tags_raw) if tags_raw else []
@@ -1182,6 +1191,13 @@ class ImageDB:
             phash=phash,
             media_type=media_type or "image",
             duration_sec=duration_sec,
+            image_date=image_date,
+            gps_lat=gps_lat,
+            gps_lon=gps_lon,
+            nearest_city=nearest_city,
+            nearest_region=nearest_region,
+            nearest_country=nearest_country,
+            nearest_country_code=nearest_country_code,
         )
 
     def is_complete_cached(self, file_path: Path) -> bool:

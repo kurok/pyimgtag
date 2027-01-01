@@ -1238,7 +1238,11 @@ def _hydrate_from_db(
     stats: dict,
     progress_db: ProgressDB,
 ) -> ImageResult | None:
-    """Load a cached ImageResult from DB and enrich it with fresh EXIF/geocode data."""
+    """Load a cached ImageResult from DB and enrich it with fresh EXIF/geocode data.
+
+    The file is unchanged since the row was stored, so a date or place it does
+    not have came from somewhere else and stays, also when a lookup fails.
+    """
     result = progress_db.get_cached_result(file_path)
     if result is None:
         return None
@@ -1249,9 +1253,7 @@ def _hydrate_from_db(
     result.file_name = file_path.name
 
     exif = _read_capture_metadata(file_path, args)
-    result.image_date = exif.date_original
-    result.gps_lat = exif.gps_lat
-    result.gps_lon = exif.gps_lon
+    result.image_date = exif.date_original or result.image_date
 
     skip = _capture_skips(exif, file_path, args)
     if skip:
@@ -1260,6 +1262,12 @@ def _hydrate_from_db(
         return None
 
     if exif.has_gps:
+        if (result.gps_lat, result.gps_lon) not in ((exif.gps_lat, exif.gps_lon), (None, None)):
+            # The stored place belongs to other coordinates.
+            result.nearest_city = result.nearest_region = None
+            result.nearest_country = result.nearest_country_code = None
+        result.gps_lat = exif.gps_lat
+        result.gps_lon = exif.gps_lon
         geo = geocoder.resolve(exif.gps_lat, exif.gps_lon)
         if not geo.error:
             result.nearest_place = geo.nearest_place

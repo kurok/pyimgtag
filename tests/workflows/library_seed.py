@@ -30,6 +30,8 @@ from pyimgtag.cache import DiskCache
 from tests.e2e_support import child_env, run_cli
 
 MODEL = "gemma4:e4b"
+#: No test may open a page in the browser of the person who runs it.
+_NO_BROWSER = {"BROWSER": "true"}
 _BITS = 8
 _BLOCK = 40
 _WIDTH = _BITS * _BLOCK
@@ -271,7 +273,7 @@ def start_cli(
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-        env=child_env(home, env),
+        env=child_env(home, {**_NO_BROWSER, **(env or {})}),
     )
 
 
@@ -299,13 +301,17 @@ class Album:
         self, model: FakeModel, *args: str, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         """Run ``pyimgtag run`` to its end."""
-        return run_cli(*self.tag_args(model, *args), home=self.home, env=env)
+        return run_cli(
+            *self.tag_args(model, *args), home=self.home, env={**_NO_BROWSER, **(env or {})}
+        )
 
     def cli(
         self, command: str, *args: str, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         """Run another subcommand on this album's database."""
-        return run_cli(command, *args, "--db", str(self.db), home=self.home, env=env)
+        return run_cli(
+            command, *args, "--db", str(self.db), home=self.home, env={**_NO_BROWSER, **(env or {})}
+        )
 
 
 def read_keywords(path: Path) -> list[str]:
