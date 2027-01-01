@@ -1037,7 +1037,9 @@ the library's size to exist. Two events that share a generated name — the
 consecutive days of one trip do — get distinct folders rather than silently
 merging. You can repeat the command: it skips the links and copies it made
 before. With `--copy` it knows a copy only while the photo is unchanged. After
-you edit or tag the photo, the next run adds a second copy.
+you edit or tag the photo, the next run adds a second copy. The command exits 1
+when a link or a copy failed, also when others worked. `--copy` skips photos that
+may be only in iCloud.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.

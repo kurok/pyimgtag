@@ -1415,7 +1415,13 @@ def _add_events_subcommand(subparsers: Any) -> None:
     rename.add_argument("name", help="The new name")
     rename.add_argument("--db", help=_DEFAULT_DB_HELP)
 
-    apply_p = events_sub.add_parser("apply", help="Materialize events as albums")
+    apply_p = events_sub.add_parser(
+        "apply",
+        help="Materialize events as albums",
+        description="Materialize events as albums, folders or keywords. Exits 1 when an album, "
+        "a link, a copy or a keyword write failed. A photo that may be only in iCloud is "
+        "skipped, which is no failure.",
+    )
     apply_p.add_argument("--db", help=_DEFAULT_DB_HELP)
     apply_target = apply_p.add_mutually_exclusive_group()
     apply_target.add_argument(

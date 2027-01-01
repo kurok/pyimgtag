@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import shutil
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -118,6 +119,71 @@ def test_events_apply_keywords_fails_when_any_write_failed(
             args = argparse.Namespace(dry_run=dry_run, hierarchical_keywords=False)
             assert _apply_keywords(args, db, [{"id": 1, "name": "Lisbon"}]) == code
     assert capsys.readouterr().err.splitlines()[-1] == last_line
+
+
+@pytest.mark.parametrize("copy", [True, False], ids=["copy", "link"])
+def test_events_apply_export_fails_when_any_photo_failed(tmp_path, capsys, monkeypatch, copy):
+    photos = [tmp_path / name for name in ("a.jpg", "b.jpg", "c.jpg")]
+    for photo in photos:
+        photo.write_bytes(photo.name.encode())
+    real_copy = shutil.copy2
+
+    def all_but_b(source, dest):
+        """A copy stands in for a link too: Windows may not allow links here."""
+        if Path(source).name == "b.jpg":
+            raise OSError("disk full")
+        real_copy(source, dest)
+
+    monkeypatch.setattr("shutil.copy2", all_but_b)
+    monkeypatch.setattr("os.symlink", all_but_b)
+    args = argparse.Namespace(export_dir=str(tmp_path / "out"), copy=copy, dry_run=False)
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with patch.object(db, "event_paths", return_value=[str(p) for p in photos]):
+            first = _apply_export(args, db, [{"id": 1, "name": "Trip"}])
+            first_err = capsys.readouterr().err
+            again = _apply_export(args, db, [{"id": 1, "name": "Trip"}])
+            again_err = capsys.readouterr().err
+    verb = "copied" if copy else "linked"
+    assert first == 1
+    assert "b.jpg: disk full" in first_err
+    assert first_err.endswith(f"; 2 photo(s) {verb}, 0 skipped, 1 failed.\n")
+    # What an earlier run made is still a skip, and no failure.
+    assert again == 1
+    assert again_err.endswith(f"; 0 photo(s) {verb}, 2 skipped, 1 failed.\n")
+
+
+def _one_photo_only_in_icloud(tmp_path):
+    originals = tmp_path / "L.photoslibrary" / "originals" / "A"
+    originals.mkdir(parents=True)
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    (drive / ".b.jpg.icloud").write_bytes(b"x")
+    return [str(originals / "a.heic"), str(drive / "b.jpg")]
+
+
+def test_events_apply_export_skips_photos_that_are_only_in_icloud(tmp_path, capsys):
+    paths = _one_photo_only_in_icloud(tmp_path)
+    args = argparse.Namespace(export_dir=str(tmp_path / "out"), copy=True, dry_run=False)
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with patch.object(db, "event_paths", return_value=paths):
+            assert _apply_export(args, db, [{"id": 1, "name": "Trip"}]) == 0
+            paths.append(str(tmp_path / "drive" / "gone.jpg"))
+            assert _apply_export(args, db, [{"id": 1, "name": "Trip"}]) == 1
+    err = capsys.readouterr().err
+    assert "b.jpg: skipped, it may be only in iCloud" in err
+    assert "; 0 photo(s) copied, 2 skipped.\n" in err
+    assert err.endswith("; 0 photo(s) copied, 2 skipped, 1 failed.\n")
+
+
+def test_events_apply_keywords_skips_photos_that_are_only_in_icloud(tmp_path, capsys):
+    path = _one_photo_only_in_icloud(tmp_path)[1]
+    args = argparse.Namespace(write_keywords=True, dry_run=False)
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with patch.object(db, "event_paths", return_value=[path]):
+            assert _apply_keywords(args, db, [{"id": 1, "name": "Trip"}]) == 0
+    err = capsys.readouterr().err
+    assert "b.jpg: skipped, it may be only in iCloud" in err
+    assert err.splitlines()[-1] == "wrote 0 keyword(s); 0 failed; 1 skipped."
 
 
 def test_events_apply_export_disambiguates_colliding_basenames(tmp_path):
