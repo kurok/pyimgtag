@@ -190,14 +190,13 @@ class TestHierarchicalExifArgs(unittest.TestCase):
         ok.stderr = ""
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with patch("pyimgtag.exif_writer._run_exiftool", return_value=ok) as run:
-                with patch("pyimgtag.exif_writer._read_date_fields", return_value=None):
-                    write_exif_description(
-                        "/photos/a.jpg",
-                        description="d",
-                        keywords=["sunset"],
-                        hierarchical=["Tags|sunset"],
-                        rating=4,
-                    )
+                write_exif_description(
+                    "/photos/a.jpg",
+                    description="d",
+                    keywords=["sunset"],
+                    hierarchical=["Tags|sunset"],
+                    rating=4,
+                )
         self.assertEqual(run.call_count, 1, "hierarchical keywords cost an extra exiftool run")
 
     def test_merge_uses_the_remove_then_add_idiom(self):
@@ -249,6 +248,7 @@ class TestSidecarHierarchical(unittest.TestCase):
         ok.returncode = 0
         ok.stdout = ""
         ok.stderr = ""
+        (tmp / "raw.dng").touch()
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with patch("pyimgtag.exif_writer._run_exiftool", return_value=ok) as run:
                 write_xmp_sidecar(str(tmp / "raw.dng"), **kwargs)

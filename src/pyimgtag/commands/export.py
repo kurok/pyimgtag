@@ -1,8 +1,9 @@
 """Handler for the ``export`` subcommand: get the whole library out.
 
 Three formats, one job: hand the enrichment to whatever the user keeps their
-photos in. ``csv``/``json`` are the flat dumps; ``digikam`` is a tag-tree XML
-for digiKam's tag importer.
+photos in. ``csv``/``json`` are the flat dumps; ``digikam`` is a tag-tree XML.
+digiKam 8.6.0 has no command that imports such a file, see
+``docs/interop-verification.md``. It reads the tree from the photos' own XMP.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def _sanitize_xml_text(value: str) -> str:
 
 
 def tag_tree_to_xml(tree: dict) -> str:
-    """Render a tag tree as digiKam's ``<digikam-tags>`` XML.
+    """Render a tag tree as ``<digikam-tags>`` XML.
 
     Children are emitted in sorted order so two exports of the same library
     produce byte-identical files and a diff means something changed.

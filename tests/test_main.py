@@ -741,6 +741,7 @@ class TestFacesClusterSubcommand:
     def test_cluster_empty_db(self, tmp_path, capsys):
         pytest.importorskip("sklearn", reason="scikit-learn not installed")
         db_path = str(tmp_path / "test.db")
+        ProgressDB(db_path=db_path).close()
         result = main(["faces", "cluster", "--db", db_path])
         assert result == 0
         assert "No clusters formed" in capsys.readouterr().err

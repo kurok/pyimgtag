@@ -342,6 +342,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_no_clusters_prints_message(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0
@@ -350,6 +351,7 @@ class TestHandleFacesCluster:
     @patch("pyimgtag.face.clustering.cluster_faces")
     def test_with_clusters_reports_counts(self, mock_cluster, tmp_path):
         mock_cluster.return_value = {1: [10, 11], 2: [12]}
+        ProgressDB(db_path=tmp_path / "test.db").close()
         args = _make_args(db=str(tmp_path / "test.db"))
         rc = _handle_faces_cluster(args)
         assert rc == 0
@@ -386,7 +388,7 @@ class TestHandleFacesApply:
         args = _make_args(db=str(db_path), write_exif=True)
         with patch("pyimgtag.commands.faces._write_person_keywords", return_value="write error"):
             rc = _handle_faces_apply(args)
-        assert rc == 0
+        assert rc == 1
 
     def test_dry_run_prints_without_writing(self, tmp_path):
         db_path = self._setup_person_with_face(tmp_path)
@@ -770,6 +772,30 @@ class TestHandleFacesApplyMore:
         err = capsys.readouterr().err
         assert "Wrote person keywords to 1/1" in err
 
+    def _apply_to_two_photos(self, tmp_path, errors, **flags):
+        """Run the command on two photos; *errors* are the results of their writes."""
+        db_path = self._setup_person_with_face(tmp_path, image="/img/a.jpg")
+        self._setup_person_with_face(tmp_path, label="Bob", image="/img/b.jpg")
+        args = _make_args(db=str(db_path), **flags)
+        with patch("pyimgtag.commands.faces._write_person_keywords", side_effect=errors):
+            return _handle_faces_apply(args)
+
+    def test_every_write_failed_returns_1(self, tmp_path, capsys):
+        for flags in ({"write_exif": True}, {"sidecar_only": True}):
+            (tmp_path / next(iter(flags))).mkdir()
+            rc = self._apply_to_two_photos(
+                tmp_path / next(iter(flags)), ["read-only", "read-only"], **flags
+            )
+            assert rc == 1, flags
+            assert "Wrote person keywords to 0/2" in capsys.readouterr().err
+
+    def test_one_failed_write_of_two_returns_0(self, tmp_path, capsys):
+        rc = self._apply_to_two_photos(tmp_path, ["read-only", None], write_exif=True)
+        assert rc == 0
+        err = capsys.readouterr().err
+        assert "FAILED - read-only" in err
+        assert "Wrote person keywords to 1/2" in err
+
     def test_dry_run_summary_message(self, tmp_path, capsys):
         db_path = self._setup_person_with_face(tmp_path)
         args = _make_args(db=str(db_path), dry_run=True)
@@ -1151,6 +1177,7 @@ class TestHandleFacesMatchReferences:
         self, _mock_load, mock_match, _mock_check, tmp_path
     ):
         """`--threshold 0` (strictest) must not be silently replaced by 0.5."""
+        ProgressDB(tmp_path / "faces.db").close()  # a named database has to exist
         args = _make_args(
             faces_action="match-references",
             reference_dir=str(tmp_path),

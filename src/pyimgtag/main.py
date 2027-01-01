@@ -237,8 +237,8 @@ Examples:
         "Export the whole library for another photo manager",
         "Dump everything the database knows -- tags, places, judge scores, the\n"
         "event each photo belongs to -- in a format another tool can read.\n"
-        "csv and json are flat; digikam is a tag-tree XML for digiKam's tag\n"
-        "importer.",
+        "csv and json are flat; digikam is the tag tree as XML. digiKam itself\n"
+        "reads the tree from the photos: run --write-exif --hierarchical-keywords.",
         """\
 Examples:
   pyimgtag export --format csv --output library.csv
@@ -1110,6 +1110,17 @@ _positive_int = _int_at_least(1, "a whole number of 1 or more")
 _non_negative_int = _int_at_least(0, "a whole number of 0 or more")
 
 
+def _non_negative_float(value: str) -> float:
+    """Validate a number of 0 or more; NaN is refused."""
+    try:
+        number = float(value)
+    except ValueError:
+        number = math.nan
+    if not number >= 0:
+        raise argparse.ArgumentTypeError(f"expected a number of 0 or more, got {value!r}")
+    return number
+
+
 def _positive_float(value: str) -> float:
     """Validate a finite floating-point number strictly greater than 0."""
     try:
@@ -1330,14 +1341,14 @@ def _add_events_subcommand(subparsers: Any) -> None:
     detect.add_argument("--db", help=_DEFAULT_DB_HELP)
     detect.add_argument(
         "--gap-hours",
-        type=float,
+        type=_non_negative_float,
         default=DEFAULT_GAP_HOURS,
         metavar="H",
         help=f"A gap longer than this ends an event (default: {DEFAULT_GAP_HOURS})",
     )
     detect.add_argument(
         "--distance-km",
-        type=float,
+        type=_non_negative_float,
         default=DEFAULT_DISTANCE_KM,
         metavar="KM",
         help=f"A jump further than this ends an event (default: {DEFAULT_DISTANCE_KM})",

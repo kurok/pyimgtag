@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -71,13 +73,15 @@ class TestCheckFaceRecognition:
                 )
             return real_import(name, globals, locals, fromlist, level)
 
-        with patch.object(builtins, "__import__", side_effect=fake_import):
-            with patch(
-                "pyimgtag._face_model_cache.inject_shim",
-                side_effect=OSError("no network in test"),
-            ):
-                with pytest.raises(MissingFaceModelsError) as excinfo:
-                    _ensure_face_dep()
+        installed = {"face_recognition": ModuleType("face_recognition")}
+        with patch.dict(sys.modules, installed):
+            with patch.object(builtins, "__import__", side_effect=fake_import):
+                with patch(
+                    "pyimgtag._face_model_cache.inject_shim",
+                    side_effect=OSError("no network in test"),
+                ):
+                    with pytest.raises(MissingFaceModelsError) as excinfo:
+                        _ensure_face_dep()
 
         msg = str(excinfo.value)
         assert "Could not download face recognition models automatically" in msg
