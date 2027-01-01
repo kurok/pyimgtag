@@ -764,7 +764,9 @@ pyimgtag events apply --write-keywords --hierarchical-keywords
 
 One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
-`--sidecar-only` and automatic RAW sidecars.
+`--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
+keyword lists of a file, while the other two add to them. After you tag a photo
+again, repeat `faces apply` and `events apply`.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -799,7 +801,9 @@ leaves the rating untouched.
 - **digiKam** — In **Settings → Configure digiKam → Metadata → Sidecars**,
   enable sidecar reading and compatible filenames for `photo.xmp`. Add the
   directory to **Collections**, then open **Tags**. For existing items, use
-  **Item → Reread Metadata from File**.
+  **Item → Reread Metadata from File**. If you edit photos that have a sidecar,
+  also let digiKam write to sidecars. Otherwise
+  [the sidecar wins on the next read](docs/interop-verification.md#edit-in-digikam-and-read-again).
 - **Adobe Bridge** — Use embedded XMP for JPEGs. Open **Window → Workspace →
   Keywords** and check the assigned leaves. Bridge 17.0.2 ignored both
   `photo.xmp` and `photo.jpg.xmp` in the JPEG test.
@@ -829,7 +833,7 @@ judge score and the event each photo belongs to, joined in from their own
 tables. Rows come out ordered by path, so two exports of the same library
 diff cleanly. Tags are `;`-joined in CSV and stay a list in JSON.
 
-**`digikam`** emits a `<digikam-tags>` tag-tree XML for digiKam's tag importer:
+**`digikam`** emits the tag tree of the library as a `<digikam-tags>` XML:
 
 ```
 Places|Portugal|Lisboa|Óbidos
@@ -844,9 +848,10 @@ rather than becoming a hundred siblings. A photo geocoded to a country but no
 city is a leaf, not a parent of a blank node. Output is byte-identical between
 runs, so a diff means something changed.
 
-> **Provisional XML export.** The [digiKam import check](docs/interop-verification.md)
-> covers XMP metadata in photos and sidecars. Importing this separate XML
-> format into digiKam still needs verification.
+> **digiKam cannot import this file.** digiKam 8.6.0 has
+> [no importer for it](docs/interop-verification.md#the-standalone-tag-xml). To get
+> the tree into digiKam, write it into the photos or sidecars with
+> `--hierarchical-keywords` and let digiKam read them.
 
 #### `pyimgtag immich-sync` — push tags to immich *(experimental)*
 

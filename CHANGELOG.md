@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Reproducible local test reports** (#536): the Docker checks save hashes, versions, durations and every darktable field for both catalogs, with exit codes that separate a broken run from a real difference. Tests can name the feature checklist row they cover.
+- **digiKam import check** (#537): `run-controls.py` imports all control photos into fresh darktable and digiKam catalogs. The docs list what each reader shows, and say that digiKam has no importer for the `export --format digikam` file.
 
 ### Fixed
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.

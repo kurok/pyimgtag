@@ -1,7 +1,9 @@
 # Keyword interoperability checks
 
-**digiKam 8.6.0 passed** the earlier six-subject JPEG and sidecar imports on
-31 December 2026. **Lightroom Classic is pending** on
+**digiKam 8.6.0 passed** with the current seven-subject JPEG and sidecar on
+1 January 2027. **darktable** reads every path, but it
+[misses the flat Óbidos keyword](#darktable-and-the-current-fixture) of the JPEG.
+**Lightroom Classic is pending** on
 [#357](https://github.com/kurok/pyimgtag/issues/357).
 
 CI checks both namespaces with ExifTool. A separate application import
@@ -64,21 +66,55 @@ Alongside the tree, both files carry:
 
 ### Verified result
 
-The original six-subject fixture ran in Docker Desktop on Linux arm64 with Debian 13, Python 3.12,
-ExifTool 13.25 and digiKam 8.6.0 under Xvfb. A fresh SQLite catalog scanned
-the two JPEGs with compatible filenames and sidecar reading enabled. The
-sidecar JPEG contained no tags of its own.
+digiKam 8.6.0 on Debian 13 (arm64), in Docker with Xvfb, a new SQLite catalog and
+no network, 1 January 2027. The sidecar JPEG has no tags of its own.
+
+- [x] Both images have all seven paths, including
+      `Places|Portugal|Leiria|Óbidos` and `Tags|Nature|Coast|beach`.
+- [x] Both have four stars and the exact caption.
+- [x] Selecting **Óbidos** shows both images.
+- [x] `photo.jpg.xmp` gives the same result when compatible filenames are off.
+
+digiKam does not repeat the seven flat keywords as tags of their own. That is
+correct: it builds its tree from `XMP-digiKam:TagsList`.
+
+Do not put byte-identical copies into one catalog. digiKam recognizes them by
+their hash and gives each copy the data of the first one, so a sidecar next to
+the second copy has no effect.
+
+`python3 run-controls.py` repeats the import, see
+[local testing](testing/LOCAL-TESTING.md#import-all-controls-into-darktable-and-digikam).
+The screenshot is from the earlier check of the six-subject fixture on
+31 December 2026.
 
 ![digiKam 8.6.0 with Óbidos selected, all four branches expanded and both fixture images rated four stars](assets/interop/digikam-tag-tree.png)
 
-- [x] Both images had all seven paths in the digiKam catalog, including
-      `Places|Portugal|Leiria|Óbidos` and `Tags|Nature|Coast|beach`.
-- [x] Both ratings were four stars. ExifTool confirmed the six flat
-      `XMP-dc:Subject` keywords remained present in the JPEG and the XMP.
-      They do not need to appear again as separate root tags.
-- [x] Both the embedded image and the sidecar image appeared under **Óbidos**.
+### Edit in digiKam and read again
 
-To repeat the catalog check, open the test database with
+On copies, the rating was changed from four to two stars in digiKam. Then ExifTool
+and a new catalog read the files.
+
+| Where digiKam writes | Embedded JPEG | JPEG with a sidecar |
+|---|---|---|
+| To the file only (default) | Two stars. All seven paths and keywords and the caption are unchanged | **The edit is lost.** digiKam writes two stars and all tags into the JPEG, and leaves four stars in the sidecar. A new catalog reads the sidecar |
+| To the sidecar only | Not edited | Two stars. The JPEG is unchanged, byte for byte |
+
+So with sidecars, open **Settings → Configure digiKam → Metadata → Sidecars** and
+select **Write to sidecar files** with **Write to XMP sidecar only** before you edit. A later `faces apply` on the edited JPEG
+added its keyword once and kept the two stars.
+
+### The standalone tag XML
+
+`pyimgtag export --format digikam` writes a `<digikam-tags>` file. **digiKam 8.6.0
+cannot import it.** Its source code and its programs have no reader for such a
+file. The Tag Manager can only read tags from images, write tags to images, and
+wipe them. The export has correct XML and the same branches as the XMP in the
+photos, and tests check both. Use `--hierarchical-keywords` to move the tree to
+digiKam.
+
+### Query the catalog by hand
+
+Open the test database with
 `sqlite3 -readonly /path/to/digikam4.db` and run this query. Expect
 14 rows, the seven paths above for each filename, all with rating 4.
 A pipe inside a single stored name indicates a flattened tag and is flagged
@@ -102,13 +138,40 @@ ORDER BY i.name, tree.path;
 
 ## darktable and the current fixture
 
-The [Docker and macOS results](testing/VM-RESULTS.md) cover the updated
-seven-subject fixture. darktable 5.8.0 read all seven paths and four stars
-from both inputs. It imported the flat city from the standard sidecar but
-omitted that separate keyword from the JPEG. The strict Linux reader
-check also failed on this keyword. The [local setup](testing/LOCAL-TESTING.md)
-and [testing roadmap](testing/TEST-ROADMAP.md) describe the controls and
-remaining checks, including a fresh digiKam import.
+[The results](testing/VM-RESULTS.md) cover darktable 5.0.1 on Linux and 5.8.0 on
+macOS. Both give the same answer for all seven controls.
+
+- All seven paths and four stars arrive from the JPEG and from both sidecar names.
+- **The separate flat `Óbidos` is missing for the embedded JPEG.** darktable takes
+  the flat keywords of a JPEG from IPTC only, and pyimgtag does not write added
+  leaves there. The nested Óbidos path is assigned, so the photo is under
+  **Places → Portugal → Leiria → Óbidos**.
+- `photo.xmp` gives all seven flat names. `photo.jpg.xmp` gives none.
+- darktable 5.8.0 imports the caption only with
+  `plugins/lighttable/metadata/description_flag=4`. 5.0.1 does it by default.
+
+The strict check still fails on the missing keyword. It has no exception.
+
+### Should the leaves go to IPTC too?
+
+Not by default. This is an evaluation for a possible option, and nothing was
+changed. With `--hierarchical-keywords` the added leaves (a city, a bare person or
+event name) go to `XMP-dc:Subject` only. A test copy with Óbidos in IPTC showed all
+seven flat names in darktable on both systems.
+
+| Question | Finding |
+|---|---|
+| Who gains? | darktable users who filter embedded JPEGs by the flat name. digiKam, Bridge and darktable with `photo.xmp` have the leaf already |
+| Privacy | IPTC already has `person:Alice` and `Event/Trip`, because these are flat keywords. New would be the city and the bare names. The place would then stay readable in one more field, also after somebody removes the GPS data |
+| Length | IPTC allows 64 bytes, not letters: 32 Cyrillic or accented letters, 21 Chinese ones. XMP has no limit. pyimgtag cuts a longer keyword between letters, so the cut leaf is another name than the one in the tree |
+| Duplicates | Two paths with one leaf give one keyword. Two long names that differ only after byte 64 become one. In merge mode the cut value must be removed and added, as the writer now does |
+| Preview | `run --dry-run --verbose` lists the added leaves as `XMP subjects`. It would need the same line for IPTC, after the cut to 64 bytes |
+
+If it is wanted: a separate option that is off by default, needs
+`--hierarchical-keywords`, works for the formats `auto` and `iptc` only, can leave
+out places and people, and lists the new names in the preview. Windows XP keywords
+stay as they are. The option is done when the strict darktable check passes with
+the output of the real writer.
 
 ## Adobe Bridge
 
@@ -160,5 +223,5 @@ exiftool -G1 -XMP-lr:HierarchicalSubject -XMP-digiKam:TagsList \
     ~/Desktop/pyimgtag-interop/*.xmp
 ```
 
-This check covers XMP only. The standalone XML produced by
-`pyimgtag export --format digikam` requires its own import test.
+This check covers XMP only. For the separate export file, see
+[the standalone tag XML](#the-standalone-tag-xml).
