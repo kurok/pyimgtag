@@ -516,6 +516,11 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
         total_faces = db.get_face_count()
         unassigned = db.count_unassigned_faces()
 
+    limit = getattr(args, "limit", None)
+    offset = getattr(args, "offset", None)
+    start = offset or 0
+    page = persons[start:] if limit is None else persons[start : start + limit]
+
     if getattr(args, "format", "table") == "json":
         doc = [
             {
@@ -524,7 +529,7 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
                 "confirmed": p.confirmed,
                 "face_count": len(p.face_ids),
             }
-            for p in persons
+            for p in page
         ]
         print(json.dumps(doc, indent=2))
         return 0
@@ -540,8 +545,14 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
         summary += f", {trashed} in the trash"
     print(summary, file=sys.stderr)
     if persons:
-        print(f"\nPersons ({len(persons)}):", file=sys.stderr)
-        for p in persons:
+        if limit is None and offset is None:
+            heading = f"Persons ({len(persons)}):"
+        elif page:
+            heading = f"Persons {start + 1}-{start + len(page)} of {len(persons)}:"
+        else:
+            heading = f"Persons: none at offset {start} ({len(persons)} in total)."
+        print(f"\n{heading}", file=sys.stderr)
+        for p in page:
             status = "confirmed" if p.confirmed else "auto"
             label = p.label or f"(unlabelled #{p.person_id})"
             print(f"  [{status}] {label}: {len(p.face_ids)} face(s)", file=sys.stderr)

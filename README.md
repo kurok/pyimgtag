@@ -1280,6 +1280,7 @@ pyimgtag faces cluster --eps 0.5 --min-samples 2
 
 # 3. Inspect the clusters from the CLI (--format json: [{"person_id", "label", "confirmed", "face_count"}, ...])
 pyimgtag faces review
+pyimgtag faces review --limit 50 --offset 50  # persons 51-100, for a long list
 
 # 4. Name the auto clusters — pick whichever fits your library (see table below):
 pyimgtag faces import-photos                  # read names from the Photos DB (osxphotos)

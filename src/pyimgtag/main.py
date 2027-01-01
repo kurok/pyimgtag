@@ -937,6 +937,18 @@ def _add_faces_subcommand(subparsers: Any) -> None:
     faces_review = faces_sub.add_parser("review", help="List detected persons and face counts")
     faces_review.add_argument("--db", help=_DEFAULT_DB_HELP)
     _add_format_arg(faces_review)
+    faces_review.add_argument(
+        "--limit",
+        type=_positive_int,
+        metavar="N",
+        help="Show at most N persons (default: all)",
+    )
+    faces_review.add_argument(
+        "--offset",
+        type=_non_negative_int,
+        metavar="N",
+        help="Skip the first N persons, in the order they are listed",
+    )
 
     faces_apply = faces_sub.add_parser("apply", help="Write person keywords to image metadata")
     faces_apply.add_argument("--db", help=_DEFAULT_DB_HELP)

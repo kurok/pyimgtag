@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`faces review --limit N --offset N`** shows one page of the persons. The order is the same from page to page, the face counts stay those of the whole library, and the table says which persons are shown. Without the options all persons are listed, as before.
+
 ## [0.31.0] - 2027-01-01
 
 **Before you update:** stop `watch` and the dashboard, because older versions do not hold the new locks. If you come from 0.29.x or older, the first start upgrades the database. It makes a backup by itself, and now keeps it when the upgrade is interrupted. Coming from 0.30.x, the database does not change.
