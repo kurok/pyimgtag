@@ -499,9 +499,10 @@ def _folder_name(event: dict, used: set[str]) -> tuple[str, str]:
         # The suffixes hold only digits, '-', spaces and parentheses, which
         # every filesystem accepts, so only the base needs trimming.
         candidate = base[: _DIRNAME_MAX - len(suffix)].rstrip(". ") + suffix
-        if candidate not in used:
+        # Photos and most macOS and Windows disks take "Trip" and "TRIP" as one.
+        if candidate.casefold() not in used:
             break
-    used.add(candidate)
+    used.add(candidate.casefold())
     return candidate, suffix
 
 

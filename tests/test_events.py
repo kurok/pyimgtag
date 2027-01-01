@@ -854,6 +854,31 @@ def test_events_of_one_name_get_their_own_photos_albums(tmp_path, capsys, monkey
     assert "[dry-run] Would fill 2 album(s)" in capsys.readouterr().err
 
 
+def test_albums_whose_names_differ_only_in_case_are_told_apart(tmp_path, monkeypatch):
+    """Photos finds the album "Lisbon" when it is asked for "LISBON"."""
+    from pyimgtag import applescript_writer
+    from pyimgtag.main import main
+    from pyimgtag.progress_db import ProgressDB
+
+    db_path = tmp_path / "p.db"
+    with ProgressDB(db_path) as db:
+        db.reconcile_events(
+            [
+                _cluster(name, [f"/{day}.jpg"], day, day)
+                for name, day in (("Lisbon", "2026-06-01"), ("LISBON", "2026-06-03"))
+            ]
+        )
+    asked = []
+    monkeypatch.setattr(
+        applescript_writer,
+        "add_to_album",
+        lambda name, paths, *, dry_run=False: (asked.append(name) is None, 1),
+    )
+    monkeypatch.setattr("sys.platform", "darwin")
+    assert main(["events", "apply", "--photos-albums", "--db", str(db_path)]) == 0
+    assert asked == ["Lisbon", "LISBON (2026-06-03)"]
+
+
 def test_events_apply_fails_when_one_album_of_several_failed(tmp_path, capsys, monkeypatch):
     """A script saw success although the photos of one event were in no album."""
     from pyimgtag import applescript_writer
