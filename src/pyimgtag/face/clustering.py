@@ -120,14 +120,15 @@ def cluster_faces(
 
     # Persist: create person rows and assign faces in one batch per cluster.
     # ``faces apply`` and ``search --person`` go by label, so a number that an
-    # earlier run or a confirmed person still holds is skipped.
-    taken = {person.label for person in db.get_persons()}
+    # earlier run or a confirmed person still holds is skipped. The search
+    # ignores case, so the comparison does too.
+    taken = {(person.label or "").casefold() for person in db.get_persons()}
     number = 0
     result: dict[int, list[int]] = {}
     for cluster_label in sorted(clusters):
         fids = clusters[cluster_label]
         number += 1
-        while f"Person {number}" in taken:
+        while f"Person {number}".casefold() in taken:
             number += 1
         person_id = db.create_person(label=f"Person {number}")
         db.set_person_id_many(fids, person_id)
