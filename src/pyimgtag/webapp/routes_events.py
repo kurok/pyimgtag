@@ -147,10 +147,23 @@ async function load() {
   }
 }
 
+// Each event has its own place for an error, so one failure does not hide another.
+function errorSlot(id) {
+  let slot = document.getElementById('rename-error-' + id);
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = 'rename-error-' + id;
+    document.getElementById('rename-error').appendChild(slot);
+  }
+  return slot;
+}
+
 async function rename(id, el, typed) {
   const value = (typed === undefined ? el.textContent : typed).trim();
   if (!value || value === el.dataset.original) { el.textContent = el.dataset.original; return; }
-  const errors = document.getElementById('rename-error');
+  const errors = errorSlot(id);
+  // What the field shows now; anything typed during the request differs from it.
+  const shown = el.textContent;
   try {
     await apiFetch(API + '/api/events/' + id + '/name', {
       method: 'POST',
@@ -159,15 +172,17 @@ async function rename(id, el, typed) {
     });
   } catch (err) {
     // The former name stays; the typed one is kept for another try.
-    el.textContent = el.dataset.original;
+    if (el.textContent === shown) el.textContent = el.dataset.original;
     showLoadError(errors, 'Could not rename to "' + value + '": ' + err.message,
                   retryFor(err, () => rename(id, el, value)));
     return;
   }
   errors.replaceChildren();
-  el.textContent = value;
   el.dataset.original = value;
   el.closest('.ev').querySelector('.ev-cover').setAttribute('aria-label', 'Open ' + value);
+  if (el.textContent === shown) el.textContent = value;
+  // Typed meanwhile and already left: the field's own save saw the former name.
+  else if (document.activeElement !== el) rename(id, el);
 }
 
 // Focus moves into the dialog when it opens and back to the cover when it closes.

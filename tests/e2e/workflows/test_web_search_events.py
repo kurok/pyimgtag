@@ -320,3 +320,62 @@ def test_an_event_is_opened_and_closed_with_the_keyboard(page: Page, events_web:
     expect(close).to_be_focused()
     page.keyboard.press("Escape")
     expect(cover).to_be_focused()
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+@pytest.mark.parametrize("outcome", ["saved", "failed"])
+def test_a_name_typed_while_a_rename_is_under_way_stays(
+    page: Page, events: S.Library, events_web: str, outcome: str
+) -> None:
+    held: list[Route] = []
+
+    def requested() -> bool:
+        page.evaluate("null")  # lets Playwright run the route handler
+        return bool(held)
+
+    page.goto(events_web + "/events")
+    page.route("**/api/events/*/name", held.append)
+    card = _fixed_card(page, _TRIP)
+    _type_name(card, "First name")
+    S.wait_until(requested, "the rename request")
+    card.locator(".ev-name").fill("Second name")
+
+    if outcome == "saved":
+        held[0].continue_()
+        expect(card.locator(".ev-cover")).to_have_attribute("aria-label", "Open First name")
+    else:
+        held[0].abort("connectionfailed")
+        expect(page.get_by_role("alert")).to_contain_text("First name")
+    expect(card.locator(".ev-name")).to_have_text("Second name")
+
+    # Leaving the field saves what is in it.
+    page.unroute("**/api/events/*/name")
+    with page.expect_response(lambda r: r.url.endswith("/name")):
+        card.locator(".ev-name").press("Enter")
+    assert _stored(events)[1] == "Second name"
+
+
+@pytest.mark.workflow("WEB-07", case="safety", kind="simulated")
+def test_each_event_keeps_its_own_failed_rename(
+    page: Page, events: S.Library, events_web: str
+) -> None:
+    def drop(route: Route) -> None:
+        route.abort("connectionfailed")
+
+    page.goto(events_web + "/events")
+    page.route("**/api/events/*/name", drop)
+    trip, other = _fixed_card(page, _TRIP), _fixed_card(page, "Kyiv — November 2023")
+    _type_name(trip, "Spring in Lisbon")
+    expect(page.get_by_role("alert")).to_have_count(1)
+    _type_name(other, "Autumn in Kyiv")
+    alerts = page.get_by_role("alert")
+    expect(alerts).to_have_count(2)
+
+    page.unroute("**/api/events/*/name")
+    alerts.filter(has_text="Autumn in Kyiv").get_by_role("button", name="Retry").click()
+    expect(_event(page, "Autumn in Kyiv")).to_be_visible()
+    expect(alerts).to_have_count(1)
+    alerts.get_by_role("button", name="Retry").click()
+    expect(_event(page, "Spring in Lisbon")).to_be_visible()
+    expect(alerts).to_have_count(0)
+    assert _stored(events)[1] == "Spring in Lisbon"
