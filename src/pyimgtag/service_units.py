@@ -189,11 +189,12 @@ def _windows_recipe(argv: Sequence[str]) -> str:
         argv = [*argv, "--no-web"]
     command = subprocess.list2cmdline(list(argv))
     # PowerShell does not take \" as a quote inside a string. After "--%" it
-    # hands the rest of the line to schtasks as written.
+    # hands the rest of the line to schtasks as written, except that it still
+    # expands %name%. No cmd.exe form is given: the quotes inside /TR end
+    # cmd.exe's own quoting, so a "&" in a path would split the line.
     text = (
         "Windows: service automation is not implemented. Create a scheduled task that\n"
-        "starts at logon and keeps running, e.g. from an elevated PowerShell\n"
-        '(in cmd.exe leave out "--%"):\n\n'
+        "starts at logon and keeps running, from an elevated PowerShell:\n\n"
         '  schtasks --% /Create /TN "pyimgtag watch" /SC ONLOGON /RL LIMITED /TR '
         f"{subprocess.list2cmdline([command])}\n\n"
         "Remove it with:\n\n"
@@ -203,6 +204,12 @@ def _windows_recipe(argv: Sequence[str]) -> str:
         text += (
             f"\nschtasks takes at most {_SCHTASKS_LIMIT} characters after /TR, and this command "
             f"has {len(command)}. Put it in a .cmd file and give that file to /TR.\n"
+        )
+    if "%" in command:
+        text += (
+            "\nThe command has a percent sign, and PowerShell replaces %name% even after --%.\n"
+            "Check the command of the new task, or put it in a .cmd file, where a percent\n"
+            "sign is written %%, and give that file to /TR.\n"
         )
     return text
 

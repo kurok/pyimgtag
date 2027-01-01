@@ -72,7 +72,10 @@ def extract_raw_thumbnail(
         FileNotFoundError: If the input file does not exist.
     """
     if shutil.which("exiftool") is None:
-        raise RuntimeError("exiftool is not available — install it and add it to PATH")
+        message = "exiftool is not available — install it and add it to PATH"
+        if not rawpy_available():
+            message += ", or install rawpy: pip install 'pyimgtag[raw]'"
+        raise RuntimeError(message)
 
     input_path = Path(file_path)
     if not input_path.is_file():

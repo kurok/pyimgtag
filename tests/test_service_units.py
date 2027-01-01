@@ -385,6 +385,17 @@ def test_the_windows_task_starts_no_dashboard_unless_asked_for():
     assert "--no-web" not in _recipe_line(su.service_argv(["watch", "--web"], python="py"))
 
 
+def test_the_windows_recipe_gives_no_cmd_exe_variant():
+    """Quotes inside /TR end cmd.exe's own quoting, so "&" would split the line."""
+    assert "cmd.exe" not in su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
+
+
+def test_the_windows_recipe_warns_about_a_percent_sign():
+    plain = su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
+    percent = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "%HOME%"])
+    assert "percent sign" not in plain and "percent sign" in percent
+
+
 def test_the_windows_recipe_says_when_the_command_is_too_long_for_schtasks():
     short = su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
     long = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "x" * 261])

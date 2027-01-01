@@ -306,6 +306,49 @@ def test_index_keeps_what_it_cannot_see(tmp_path: Path) -> None:
 
 
 @pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_keeps_photos_that_are_only_in_icloud(tmp_path: Path) -> None:
+    """macOS takes an original off the disk to save space; the photo is not deleted."""
+    stand = Stand(tmp_path)
+    stand.picture("stays.jpg", (220, 20, 20))
+    library = stand.photos / "Photos Library.photoslibrary" / "originals" / "A"
+    library.mkdir(parents=True)
+    for name in ("evicted.jpg", "other.jpg"):
+        Image.new("RGB", (64, 64), (20, 220, 20)).save(library / name)
+    drive = stand.picture("drive.jpg", (20, 20, 220))
+    assert stand.index().returncode == 0
+    (library / "evicted.jpg").unlink()  # "Optimise Mac Storage"
+    drive.unlink()
+    (stand.photos / ".drive.jpg.icloud").write_bytes(b"placeholder of iCloud Drive")
+
+    again = stand.index()
+    inside = stand.run("index", "--input-dir", str(library.parent))
+
+    assert (again.returncode, inside.returncode) == (0, 0), again.stderr + inside.stderr
+    assert "removed" not in again.stderr + inside.stderr
+    assert sorted(vectors(stand.db)) == ["drive.jpg", "evicted.jpg", "other.jpg", "stays.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="success", kind="simulated")
+def test_the_last_deleted_photo_of_a_folder_leaves_the_index(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    only = stand.picture("only.jpg", (220, 20, 20))
+    assert stand.index().returncode == 0
+    only.unlink()
+    empty = stand.index()  # an empty folder can be a drive that is not connected
+    kept = sorted(vectors(stand.db))
+    (stand.photos / "notes.txt").write_text("the folder is in use", "utf-8")
+
+    result = stand.index()
+    unused = stand.index(db=tmp_path / "unused.db")
+
+    assert (empty.returncode, result.returncode, unused.returncode) == (0, 0, 0), result.stderr
+    assert kept == ["only.jpg"]
+    assert "1 removed" in result.stderr
+    assert vectors(stand.db) == {}
+    assert not (tmp_path / "unused.db").exists()
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
 def test_unchanged_files_are_not_embedded_again(tmp_path: Path) -> None:
     stand = Stand(tmp_path)
     stand.picture("red.jpg", (220, 20, 20))

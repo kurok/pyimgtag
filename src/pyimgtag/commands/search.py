@@ -37,9 +37,16 @@ def _load_embedder(args: argparse.Namespace):  # type: ignore[no-untyped-def]
         return None
 
 
+def _drop_removed(db: ProgressDB, input_dir: str) -> int:
+    """Take the files deleted from *input_dir* out of the index."""
+    from pyimgtag.cleanup_drift import gone_below
+
+    root = Path(input_dir).expanduser().resolve()  # as the scan stores it
+    return db.delete_embeddings(gone_below(root, db.embedded_paths()))
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     """Execute the index subcommand."""
-    from pyimgtag.cleanup_drift import gone_below
     from pyimgtag.search.indexer import build_index
 
     try:
@@ -49,6 +56,14 @@ def cmd_index(args: argparse.Namespace) -> int:
         return 1
     if not paths:
         print("No images found to index.", file=sys.stderr)
+        # The last photo of the folder may just have been deleted. Without a
+        # database there is nothing to remove, and none is made for that.
+        database = Path(args.db or Path.home() / ".cache" / "pyimgtag" / "progress.db")
+        if args.input_dir and database.expanduser().is_file():
+            with ProgressDB(db_path=args.db) as db:
+                removed = _drop_removed(db, args.input_dir)
+            if removed:
+                print(f"{removed} removed", file=sys.stderr)
         return 0
 
     embedder = _load_embedder(args)
@@ -74,9 +89,7 @@ def cmd_index(args: argparse.Namespace) -> int:
         )
         if args.input_dir:
             # Files deleted from the scanned folder leave the index too.
-            root = Path(args.input_dir).expanduser().resolve()  # as the scan stores it
-            gone = gone_below(root, db.embedded_paths())
-            stats.removed = db.delete_embeddings(gone)
+            stats.removed = _drop_removed(db, args.input_dir)
 
     for path, error in stats.errors[:10]:
         print(f"  {path}: {error}", file=sys.stderr)

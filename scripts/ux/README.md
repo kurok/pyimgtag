@@ -53,8 +53,8 @@ gh workflow run windows-ux-audit.yml -f part=acceptance
 gh run download <run-id> --pattern 'windows-acceptance-*'
 ```
 
-A pass is a green job for both Python versions. `report.json` then shows no
-`failed` check and no `skipped` check.
+A pass is a green job for both Python versions: on Windows a `failed` or a
+`skipped` check fails the job. See `report.json` for the details.
 
 ## Notes for anyone editing these
 

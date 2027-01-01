@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Windows service recipe** (#541): the printed `schtasks` line broke in PowerShell when a path had a space. It now works there, and the task starts no dashboard.
-- **Removed photos stayed in the search index** (#541): `index --input-dir` now drops the files that were deleted from that folder, and keeps those of a folder that is missing, empty or unreadable.
+- **Removed photos stayed in the search index** (#541): `index --input-dir` now drops the files that were deleted from that folder, and keeps those of a folder that is missing, empty or unreadable, of a Photos library, and files with an `.icloud` placeholder.
 - **RAW files without an embedded JPEG** (#541) could not be indexed and had no web thumbnail, although `rawpy` was installed. Both now decode them, as `run` does.
 - **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays and which copies are in the Trash.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.

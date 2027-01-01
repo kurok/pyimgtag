@@ -7,8 +7,9 @@ away: it creates and removes a scheduled task. exiftool must be on PATH.
     <venv>\\Scripts\\python scripts\\ux\\windows_acceptance.py C:\\pw\\work
 
 The model is a stand-in that answers every photo with the same words. The script
-exits with 1 if a check fails, and writes every result to <work>/report.json.
-Checks that need Windows are reported as skipped elsewhere.
+writes every result to <work>/report.json and exits with 1 if a check fails.
+Checks that need Windows are reported as skipped elsewhere; on Windows a skipped
+check fails the run too.
 """
 
 from __future__ import annotations
@@ -152,11 +153,21 @@ def xp_keywords(path: Path) -> str:
     return bytes(raw).decode("utf-16-le").rstrip("\0")
 
 
-def wait_for(condition: Callable[[], object], what: str, seconds: float = 90) -> None:
+def wait_for(
+    condition: Callable[[], object], what: str | Callable[[], str], seconds: float = 90
+) -> None:
+    """Poll *condition*; *what* is read only if the time runs out, to show the latest."""
     deadline = time.monotonic() + seconds
     while not condition():
-        expect(time.monotonic() < deadline, f"timed out: {what}")
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out: {what if isinstance(what, str) else what()}")
         time.sleep(0.5)
+
+
+def exit_code(checks: list[dict[str, str]], *, windows: bool) -> int:
+    """1 for a failed check, and on Windows for a skipped one: there all can run."""
+    bad = {"failed", "skipped"} if windows else {"failed"}
+    return 1 if any(check["status"] in bad for check in checks) else 0
 
 
 def free_port() -> int:
@@ -372,7 +383,7 @@ class Checks:
         log = self.work / "watch.log"
         web = ["--web-port", str(port), "--no-browser"]
         with watching([*args, *web], log, self.work) as process:
-            wait_for(lambda: tagged(first), f"the first photo\n{log.read_bytes()!r}")
+            wait_for(lambda: tagged(first), lambda: f"the first photo\n{log.read_bytes()!r}")
             later = picture(folder / "写真 2.jpg", (160, 90, 40))
             wait_for(lambda: tagged(later), "a photo added later")
             second = cli("watch", *args, "--no-web", "--max-cycles", "1", cwd=self.work)
@@ -399,7 +410,13 @@ class Checks:
         ok(cli("watch", *args, "--max-cycles", "1", cwd=self.work))
         return "the lock of a killed watch does not block the next one"
 
-    def the_printed_task_recipe_works(self) -> str:
+    @contextlib.contextmanager
+    def _printed_task(self) -> Iterator[tuple[str, str, Path]]:
+        """Create the task with the printed line; yield that line, the command and a photo.
+
+        The task is removed again. A task of the same name that was there before
+        is not touched.
+        """
         if not WINDOWS:
             raise Skipped("Task Scheduler is a Windows service manager")
         expect(
@@ -407,7 +424,8 @@ class Checks:
             f"a task named {TASK} exists already: not touching it",
         )
         folder = self.work / "svc photos"
-        image = picture(folder / "закат.jpg")
+        image = folder / "закат.jpg"
+        picture(image)  # a new picture each time, so the task has something to tag
         args = ["--input-dir", str(folder), "--db", str(self.work / "svc.db")]
         args += ["--ollama-url", self.url, "--interval", "1", "--write-exif"]
         done = cli("watch", *args, "--install-service", cwd=self.work)
@@ -425,34 +443,29 @@ class Checks:
             stored = " ".join(
                 action.findtext(f"t:{part}", "", space) for part in ("Command", "Arguments")
             )
-            expect(str(folder) in stored and "--no-web" in stored, stored)
-            expect(stored.replace('"', "").startswith(sys.executable), stored)
-            ran = schtasks("/Run", "/TN", TASK)
-            expect(ran.returncode == 0, ran.stdout + ran.stderr)
-            try:
-                wait_for(lambda: tagged(image), "the task")
-                how = "the task was started and tagged the photo"
-            except AssertionError:
-                state = schtasks("/Query", "/TN", TASK, "/V", "/FO", "LIST").stdout
-                # An at-logon task runs only in a session with its user logged on.
-                # Start the stored command ourselves to show that it works.
-                log = self.work / "stored-command.log"
-                with log.open("wb") as out:
-                    process = subprocess.Popen(  # nosec B603
-                        stored, stdout=out, stderr=out, env=environment(), cwd=self.work
-                    )
-                try:
-                    wait_for(lambda: tagged(image), f"the stored command\n{log.read_bytes()!r}")
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait(30)
-                how = f"the task did not run here, its stored command did.\n{state}"
+            yield create, stored, image
         finally:
             schtasks("/End", "/TN", TASK)
             schtasks("/Delete", "/TN", TASK, "/F")
         expect(schtasks("/Query", "/TN", TASK).returncode != 0, "the task is still there")
-        return f"{create}\n          stored: {stored}\n          {how}; task removed"
+
+    def the_printed_task_recipe_stores_the_whole_command(self) -> str:
+        with self._printed_task() as (create, stored, image):
+            expect(str(image.parent) in stored and "--no-web" in stored, stored)
+            expect(stored.replace('"', "").startswith(sys.executable), stored)
+        return f"{create}\n          stored: {stored}\n          task removed"
+
+    def the_started_task_tags_a_photo(self) -> str:
+        # An at-logon task runs only while its user is logged on. Where it does not
+        # start, this check fails: starting the command by hand proves something else.
+        with self._printed_task() as (_create, _stored, image):
+            ran = schtasks("/Run", "/TN", TASK)
+            expect(ran.returncode == 0, ran.stdout + ran.stderr)
+            wait_for(
+                lambda: tagged(image),
+                lambda: schtasks("/Query", "/TN", TASK, "/V", "/FO", "LIST").stdout,
+            )
+        return "schtasks /Run started the task and it tagged the photo; task removed"
 
     def install_and_uninstall_service_change_nothing(self) -> str:
         if not WINDOWS:
@@ -490,7 +503,8 @@ def main() -> int:
             checks.watch_tags_refuses_a_second_one_and_stops,
             checks.watch_starts_again_after_it_was_killed,
             checks.install_and_uninstall_service_change_nothing,
-            checks.the_printed_task_recipe_works,
+            checks.the_printed_task_recipe_stores_the_whole_command,
+            checks.the_started_task_tags_a_photo,
         ):
             report.run(check.__name__.replace("_", " "), check)
     finally:
@@ -504,7 +518,7 @@ def main() -> int:
         s: sum(c["status"] == s for c in report.checks) for s in ("passed", "failed", "skipped")
     }
     print(counts)
-    return 1 if counts["failed"] else 0
+    return exit_code(report.checks, windows=WINDOWS)
 
 
 if __name__ == "__main__":

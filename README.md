@@ -636,8 +636,13 @@ pyimgtag index --input-dir ~/Pictures --rebuild       # re-embed everything
 
 A run with `--input-dir` also drops the files that were deleted from that folder
 since the last run. It keeps the files of a folder that is missing, empty or
-unreadable, because a drive that is not connected looks like that. Use
-`--rebuild` when you removed a whole folder.
+unreadable, because a drive that is not connected looks like that. It also
+keeps the originals of a Photos library and files with an `.icloud` placeholder:
+macOS may have moved them to iCloud to save space.
+
+The files of a folder that you removed as a whole stay in the index. Only
+`--rebuild` removes them, and it discards the whole index: afterwards you have to
+index every folder again, each with its drive connected.
 
 ```bash
 # Search it

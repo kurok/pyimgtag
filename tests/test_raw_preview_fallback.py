@@ -67,3 +67,14 @@ def test_without_rawpy_the_missing_preview_stays_the_reason(
     monkeypatch.setattr(raw_converter, "rawpy_available", lambda: False)
     with pytest.raises(RuntimeError, match="No embedded JPEG"):
         raw_converter.raw_to_jpeg(raw_without_preview)
+
+
+def test_without_exiftool_and_rawpy_both_are_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(raw_converter.shutil, "which", lambda name: None)
+    monkeypatch.setattr(raw_converter, "rawpy_available", lambda: False)
+    source = tmp_path / "photo.nef"
+    source.write_bytes(b"raw")
+    with pytest.raises(RuntimeError, match=r"exiftool is not available.*pyimgtag\[raw\]"):
+        raw_converter.raw_to_jpeg(source)
