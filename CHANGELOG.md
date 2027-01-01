@@ -15,9 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
 - **Capture dates stay exact** (#537): a metadata write no longer cuts the time zone and the fractions of a second off XMP dates, and adds no date fields of its own.
-- **Long IPTC keywords** (#537) are cut to the 64 bytes of the format between two letters. A repeated merge adds no more copies of them.
-- **New XMP sidecars** (#537) get the new caption, rating and keywords when the photo already has its own, and keep its exact XMP dates. A missing photo is an error and leaves no sidecar.
-- **`events apply --export-dir` can be repeated** (#537): it finds its own links and copies, numbered ones too, and adds no duplicates.
+- **Long IPTC keywords** (#537) are cut to the 64 bytes of the format between two letters. A repeated merge adds no more copies of them. Keywords that an older version cut inside a letter stay in the file.
+- **New XMP sidecars** (#537) get the new caption, rating and keywords when the photo already has its own, and keep its exact XMP dates. A missing photo is an error and leaves no sidecar. A failed write never deletes a sidecar that another program has just made.
+- **`events apply --export-dir` can be repeated** (#537): it finds its own links and copies, numbered ones too, and adds no duplicates. With `--copy` it knows a copy only while the photo is unchanged.
+- **`faces apply` exits 1** (#537) when it was asked to write and every write failed, as `events apply` does.
 
 ## [0.30.1] - 2026-12-26
 

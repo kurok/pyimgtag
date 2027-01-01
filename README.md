@@ -766,7 +766,8 @@ One ExifTool write stores the flat keywords in `XMP-dc:Subject` and the
 hierarchy in both applications' formats. The same rules apply to
 `--sidecar-only` and automatic RAW sidecars. Keep this order: `run` replaces the
 keyword lists of a file, while the other two add to them. After you tag a photo
-again, repeat `faces apply` and `events apply`.
+again, repeat `faces apply` and `events apply`. Both exit 1 when every write
+failed.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -981,7 +982,9 @@ pyimgtag events apply --write-keywords          # Event/<name> into the file's m
 `--export-dir` symlinks by default: an album of 4,000 photos should not double
 the library's size to exist. Two events that share a generated name — the
 consecutive days of one trip do — get distinct folders rather than silently
-merging.
+merging. You can repeat the command: it skips the links and copies it made
+before. With `--copy` it knows a copy only while the photo is unchanged. After
+you edit or tag the photo, the next run adds a second copy.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
