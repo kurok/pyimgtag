@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -40,6 +41,24 @@ _CSV_FIELDS = [
     "media_type",
     "duration_sec",
 ]
+
+
+def output_path_problem(output_path: str | Path) -> str | None:
+    """Why *output_path* cannot be written, or None when it looks writable.
+
+    Asked before the work starts, so a typing mistake in the path does not cost
+    the results of a long run.
+    """
+    path = Path(output_path)
+    if path.is_dir():
+        reason = "it is a folder"
+    elif not path.parent.is_dir():
+        reason = f"the folder {path.parent} does not exist"
+    elif not os.access(path if path.exists() else path.parent, os.W_OK):
+        reason = "permission denied"
+    else:
+        return None
+    return f"cannot write {output_path}: {reason}"
 
 
 def write_json(results: list[ImageResult], output_path: str | Path) -> None:

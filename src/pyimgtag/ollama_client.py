@@ -541,23 +541,29 @@ def _parse_response(text: str) -> TagResult:
 
 
 def _parse_judge_response(text: str) -> JudgeScores | None:
-    """Parse a judge model reply: ``{"score": int, "reason": str}``."""
+    """Parse a judge model reply: ``{"score": int, "reason": str}``.
+
+    Returns:
+        The scores, or None for a reply without a usable score. A missing score
+        or one outside 1 to 10 is not repaired: a made-up number would replace
+        the rating that the photo already has.
+    """
     parsed = _parse_model_json(text.strip(), kind="judge")
     if parsed is None:
         return None
 
     import math
 
-    def _clamp(val: object) -> int | None:
+    def _score(val: object) -> int | None:
         if isinstance(val, bool) or val is None:
             return None
         try:
             f = float(val)  # type: ignore[arg-type]
         except (TypeError, ValueError):
             return None
-        if not math.isfinite(f):
+        if not math.isfinite(f) or not 1 <= f <= 10:
             return None
-        return int(round(max(1.0, min(10.0, f))))
+        return int(round(f))
 
     reason_raw = parsed.get("reason", "")
     reason = reason_raw if isinstance(reason_raw, str) else ""
@@ -582,17 +588,14 @@ def _parse_judge_response(text: str) -> JudgeScores | None:
         "edit_integrity",
     )
     if "score" in parsed:
-        score = _clamp(parsed["score"])
+        score = _score(parsed["score"])
         if score is None:
             return None
     else:
-        vals = [v for k in _LEGACY if k in parsed and (v := _clamp(parsed[k])) is not None]
-        if vals:
-            score = round(sum(vals) / len(vals))
-        elif verdict or reason:
-            score = 5
-        else:
+        vals = [v for k in _LEGACY if k in parsed and (v := _score(parsed[k])) is not None]
+        if not vals:
             return None
+        score = round(sum(vals) / len(vals))
     return JudgeScores(score=score, verdict=verdict, reason=reason)
 
 

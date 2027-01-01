@@ -171,7 +171,9 @@ def test_undo_keeps_both_files_when_the_old_place_is_taken(
 
     _show_resolved_and_undo(page)
     kept = _quarantined(dups, quarantine, "dup-medium.jpg")
-    expect(_banner(page)).to_contain_text(f"quarantined copy is still at {kept}")
+    expect(_banner(page)).to_contain_text(
+        f"another file has this name now; the copy stays at {kept}"
+    )
     assert (dups.photos / "dup-medium.jpg").read_bytes() == b"a new photo of the same name"
     assert S.sha256(kept) == before["dup-medium.jpg"]
     assert dups.hashes()["dup-small.jpg"] == before["dup-small.jpg"]
@@ -296,5 +298,7 @@ def test_undo_reports_a_leftover_together_with_a_lost_copy(
     expect(_banner(page)).to_contain_text(
         "dup-small.jpg: neither the original nor the quarantined copy exists"
     )
-    expect(_banner(page)).to_contain_text(f"quarantined copy is still at {kept}")
+    expect(_banner(page)).to_contain_text(
+        f"another file has this name now; the copy stays at {kept}"
+    )
     expect(_banner(page)).not_to_contain_text("Restored")

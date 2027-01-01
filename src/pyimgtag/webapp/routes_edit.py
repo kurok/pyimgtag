@@ -25,6 +25,7 @@ Implementation notes:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import threading
 import time
@@ -233,7 +234,8 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
         return
 
     try:
-        deleted = prune_drift(db, prune_paths)
+        kept: list[str] = []
+        deleted = prune_drift(db, prune_paths, only_missing=True, kept=kept)
     except Exception as exc:  # noqa: BLE001 — propagate as job error
         logger.exception("drift job: prune failed")
         with _JOB_LOCK:
@@ -242,12 +244,14 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
             job.finished_at = time.time()
         raise RuntimeError("drift prune failed") from exc
 
+    still_there = set(kept)
     with _JOB_LOCK:
         job.ok = deleted
         job.done = len(prune_paths)
         # Keep the deleted-row sample short so the events panel stays
         # readable on a 22 k-photo library.
-        for path in prune_paths[:_RECENT_LIMIT]:
+        gone = (path for path in prune_paths if path not in still_there)
+        for path in itertools.islice(gone, _RECENT_LIMIT):
             job.recent.append({"file_name": path, "status": "ok"})
         job.state = "done"
         job.finished_at = time.time()
@@ -386,6 +390,7 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
             "total": report.total,
             "disk_missing": report.disk_missing,
             "photos_missing": report.photos_missing,
+            "unreachable": report.unreachable,
             "sample": report.sample(DRIFT_SAMPLE_SIZE),
             "photos_probe_error": report.photos_probe_error,
         }

@@ -9,6 +9,7 @@ Only available on macOS.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -17,6 +18,8 @@ import sys
 import time
 from functools import lru_cache
 from pathlib import PurePosixPath
+
+from pyimgtag import child_process
 
 _IS_MACOS = sys.platform == "darwin"
 
@@ -280,6 +283,8 @@ class PhotosError(str):
 _CODE_ONLY_2700_RE = re.compile(r"^applescript error(?:\s*\(exit \d+\))?:\s*\(-2700\)$")
 _OSASCRIPT_STDIN_THRESHOLD = 65536
 
+_OSASCRIPT = "/usr/bin/osascript"
+
 
 def categorise_error(err: str) -> str:
     """Collapse a verbose Photos/AppleScript error onto a stable category.
@@ -315,7 +320,7 @@ def categorise_error(err: str) -> str:
 
 
 def _run_osascript(
-    script: str, timeout: float, *, timeout_message: str | None = None
+    script: str, timeout: float, *, timeout_message: str | None = None, finish: bool = True
 ) -> tuple[str, PhotosError | None]:
     """Run *script* with ``/usr/bin/osascript``; the only place that does.
 
@@ -325,6 +330,8 @@ def _run_osascript(
         timeout: Seconds before the call is abandoned.
         timeout_message: Message for a timeout; defaults to
             ``"osascript timed out after <timeout> seconds"``.
+        finish: Let the script end when Ctrl-C is pressed, and raise that
+            afterwards. Pass False for a script that only reads.
 
     Returns:
         ``(stdout, None)`` on success, or ``(stdout, PhotosError)`` when the
@@ -332,13 +339,15 @@ def _run_osascript(
     """
     use_stdin = len(script.encode("utf-8")) > _OSASCRIPT_STDIN_THRESHOLD
     try:
-        proc = subprocess.run(  # noqa: S603  # nosec B603 B607
-            ["/usr/bin/osascript", *(["-"] if use_stdin else ["-e", script])],
-            input=script if use_stdin else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        with child_process.ctrl_c_waits("Photos", timeout) if finish else contextlib.nullcontext():
+            proc = subprocess.run(  # noqa: S603  # nosec B603 B607
+                [_OSASCRIPT, *(["-"] if use_stdin else ["-e", script])],
+                **({"input": script} if use_stdin else {"stdin": subprocess.DEVNULL}),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                **child_process.own_group(),
+            )
     except subprocess.TimeoutExpired:
         message = timeout_message or f"osascript timed out after {timeout:g} seconds"
         return "", PhotosError(message, kind="timeout")
@@ -412,7 +421,7 @@ def _read_via_osascript(file_name: str) -> list[str] | None:
     if not is_applescript_available():
         return None
     script = _build_read_applescript(file_name)
-    out, err = _run_osascript(script, 30)
+    out, err = _run_osascript(script, 30, finish=False)
     if err is not None:
         return None
     raw = out.strip()
@@ -745,7 +754,7 @@ def fetch_photos_membership(
 
     script = _build_membership_applescript()
 
-    out, err = _run_osascript(script, timeout)
+    out, err = _run_osascript(script, timeout, finish=False)
     if err is not None and err.kind == "timeout":
         return set(), "timeout"
     if err is not None and err.kind == "launch":

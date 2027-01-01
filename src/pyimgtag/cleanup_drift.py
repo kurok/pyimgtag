@@ -3,14 +3,18 @@
 The CLI and the Edit web page both use this module:
 
 - :func:`scan_drift` walks every row in the progress DB and classifies
-  each one as ``present`` / ``disk_missing`` / ``photos_missing``.
+  each one as ``present`` / ``disk_missing`` / ``photos_missing`` /
+  ``unreachable``.
   - ``present``: file exists on disk **and** Photos.app has a media
     item with this UUID/filename. On non-macOS hosts (or when
     ``osascript`` can't return the membership map) every on-disk row
     collapses into ``present`` because Photos membership cannot be
     probed.
-  - ``disk_missing``: file is gone from the local filesystem. The
-    safest signal — no Photos lookup is needed.
+  - ``disk_missing``: file is gone from a folder that is there and still
+    holds other files. The safest signal — no Photos lookup is needed.
+  - ``unreachable``: nobody can tell. The folder is missing, empty or
+    unreadable, or the file is a link into such a place: a drive that is not
+    mounted looks exactly like this. Deleted only on explicit opt-in.
   - ``photos_missing``: file is on disk but Photos.app does not index
     a media item with this UUID/filename. The DB row is stale even
     though the bytes still exist.
@@ -20,14 +24,18 @@ The CLI and the Edit web page both use this module:
   :meth:`pyimgtag.progress_db.ProgressDB.delete_image_rows`).
 
 The scan is intentionally cheap: it never reads file contents, only
-``Path.is_file()``. The Photos.app membership probe is one bulk
+``os.stat``. The Photos.app membership probe is one bulk
 AppleScript call (see
 :func:`pyimgtag.applescript_writer.fetch_photos_membership`).
 """
 
 from __future__ import annotations
 
+import functools
+import itertools
 import logging
+import os
+import stat
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -59,6 +67,7 @@ DRIFT_SAMPLE_SIZE = 20
 CAT_PRESENT = "present"
 CAT_DISK_MISSING = "disk_missing"
 CAT_PHOTOS_MISSING = "photos_missing"
+CAT_UNREACHABLE = "unreachable"
 
 
 @dataclass
@@ -69,11 +78,13 @@ class DriftReport:
     ``disk_missing`` or ``photos_missing`` — these are the rows the
     prune step deletes. The CLI prints a human-readable summary; the
     web API serialises a clipped sample for the panel.
+    ``unreachable_paths`` are not dead, only out of sight.
     """
 
     total: int = 0
     disk_missing: int = 0
     photos_missing: int = 0
+    unreachable: int = 0
     present: int = 0
     photos_probe_error: str | None = None
     # ``dead_paths`` is the union of both categories (used by the web panel
@@ -84,6 +95,7 @@ class DriftReport:
     dead_paths: list[str] = field(default_factory=list)
     disk_missing_paths: list[str] = field(default_factory=list)
     photos_missing_paths: list[str] = field(default_factory=list)
+    unreachable_paths: list[str] = field(default_factory=list)
 
     @property
     def dead_count(self) -> int:
@@ -93,11 +105,21 @@ class DriftReport:
         return list(self.dead_paths[:n])
 
 
+def _in_use(folder: str) -> bool:
+    """True when *folder* can be listed and holds something: its drive is there."""
+    try:
+        with os.scandir(folder) as entries:
+            return any(not entry.name.startswith(".") for entry in entries)
+    except OSError:
+        return False
+
+
 def _classify(
     path: str,
     photos_membership: set[str] | None,
     *,
     _membership_casefolded: bool = False,
+    _folder_in_use: Callable[[str], bool] = _in_use,
 ) -> str:
     """Return the drift category for one DB row.
 
@@ -108,13 +130,15 @@ def _classify(
     """
     p = Path(path)
     try:
-        on_disk = p.is_file()
-    except OSError:
-        # A broken symlink or a permission error makes the file
-        # effectively missing. Treat the same as disk_missing rather
-        # than raising — the prune step will just remove the dead row.
-        on_disk = False
-    if not on_disk:
+        # Not ``Path.is_file()``: it reports an unreadable folder as "no".
+        found = os.stat(path)
+    except FileNotFoundError:
+        if os.path.islink(path) or not _folder_in_use(os.path.dirname(path)):
+            return CAT_UNREACHABLE
+        return CAT_DISK_MISSING
+    except (OSError, ValueError):
+        return CAT_UNREACHABLE
+    if not stat.S_ISREG(found.st_mode):
         return CAT_DISK_MISSING
 
     if photos_membership is None:
@@ -190,11 +214,13 @@ def scan_drift(
         usable = {entry.casefold() for entry in membership}
 
     report = DriftReport(photos_probe_error=probe_error)
+    # A missing folder usually has many rows: list it once.
+    in_use = functools.cache(_in_use)
     started = time.monotonic()
 
     for path in db.iter_image_paths():
         report.total += 1
-        category = _classify(path, usable, _membership_casefolded=True)
+        category = _classify(path, usable, _membership_casefolded=True, _folder_in_use=in_use)
         if category == CAT_DISK_MISSING:
             report.disk_missing += 1
             report.disk_missing_paths.append(path)
@@ -203,6 +229,9 @@ def scan_drift(
             report.photos_missing += 1
             report.photos_missing_paths.append(path)
             report.dead_paths.append(path)
+        elif category == CAT_UNREACHABLE:
+            report.unreachable += 1
+            report.unreachable_paths.append(path)
         else:
             report.present += 1
 
@@ -221,6 +250,8 @@ def prune_drift(
     paths: Iterable[str],
     *,
     batch_size: int = 500,
+    only_missing: bool = False,
+    kept: list[str] | None = None,
 ) -> int:
     """Delete every path in *paths* from ``processed_images``.
 
@@ -229,16 +260,25 @@ def prune_drift(
     keeps the DB writer single-statement-per-batch — that matters when the
     dead set is in the thousands.
 
+    With *only_missing* each batch is classified once more right before its
+    statement, and only rows that are still ``disk_missing`` go: a drive can be
+    disconnected, or a file come back, while a long scan runs. The others are added
+    to *kept*.
+
     Returns the number of rows actually deleted (paths that were
     already gone are silently counted as 0).
     """
     deleted = 0
-    batch: list[str] = []
-    for p in paths:
-        batch.append(p)
-        if len(batch) >= batch_size:
-            deleted += db.delete_image_rows(batch)
-            batch = []
-    if batch:
-        deleted += db.delete_image_rows(batch)
+    for batch in itertools.batched(paths, batch_size):
+        chosen = list(batch)
+        if only_missing:
+            in_use = functools.cache(_in_use)
+            chosen = []
+            for path in batch:
+                if _classify(path, None, _folder_in_use=in_use) == CAT_DISK_MISSING:
+                    chosen.append(path)
+                elif kept is not None:
+                    kept.append(path)
+        if chosen:
+            deleted += db.delete_image_rows(chosen)
     return deleted

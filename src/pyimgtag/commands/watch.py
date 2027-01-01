@@ -13,11 +13,13 @@ loop, the stability gate, a single-instance lock, and graceful shutdown.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import os
 import signal
 import sys
-import threading
 import time
+from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -89,61 +91,125 @@ def lock_path_for_db(db_path: str | Path | None) -> Path:
     return p.with_name(p.name + ".watch.lock")
 
 
+#: Errors of a file system that has no file locks.
+_NO_LOCK_SUPPORT = {errno.ENOLCK, errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+#: Windows locks a byte range for reading too, so lock one far behind the PID.
+_LOCK_OFFSET = 1 << 30
+
+
+def _lock_file(fd: int) -> bool | None:
+    """Lock *fd* until it is closed. None when the file system cannot lock."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in _NO_LOCK_SUPPORT:
+            return None
+        if isinstance(exc, (BlockingIOError, PermissionError)) or exc.errno == errno.EDEADLK:
+            return False
+        raise
+    return True
+
+
+#: Seconds to wait for another ``watch`` that is just taking the lock.
+_CLAIM_WAIT = 5.0
+
+
 class WatchLock:
-    """PID lockfile; stale locks (dead PID / unreadable content) are reclaimed."""
+    """A lock file that the operating system frees when its process ends.
+
+    The PID in it is for the message only: after a crash or a restart the same
+    number can belong to another program. Just where the file system has no
+    locks, a live PID counts as a holder.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._held = False
+        self._fd: int | None = None
 
     def acquire(self) -> None:
-        import contextlib
-        import tempfile
+        """Take the lock.
 
+        Raises:
+            WatchLockHeld: Another live process has it.
+            OSError: The lock file cannot be written.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Write our PID into a private temp file first, then atomically link
-        # it to ``self.path`` so a racing process never observes a 0-byte lock.
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
-        )
-        tmp = Path(tmp_name)
+        for _attempt in range(100):
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                locked = _lock_file(fd)
+                with self._claimed() if locked is None else contextlib.nullcontext():
+                    taken = self._take(fd, locked)
+            except BaseException:
+                os.close(fd)
+                raise
+            if taken:
+                self._fd = fd
+                return
+            os.close(fd)
+        raise OSError(f"cannot lock {self.path}: it is replaced all the time")
+
+    def _take(self, fd: int, locked: bool | None) -> bool:
+        """Write our PID. False when the last holder removed this file just now."""
+        holder = self._read_pid()
+        if locked is None:
+            held = holder not in (None, os.getpid()) and _pid_alive(holder or 0)
+        else:
+            held = not locked
+        if held:
+            raise WatchLockHeld(self.path, holder or -1)
+        if not self._is_current(fd):
+            return False
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, str(os.getpid()).encode())
+        return True
+
+    @contextlib.contextmanager
+    def _claimed(self) -> Iterator[None]:
+        """Let one process at a time look at the PID and replace it.
+
+        Every file system can create a file exclusively. It is there for a
+        moment only, so one that stays was left by a crash in that moment. It is
+        not removed here: two processes could do that after each other.
+        """
+        claim = self.path.with_name(self.path.name + ".claim")
+        deadline = time.monotonic() + _CLAIM_WAIT
+        while True:
+            try:
+                os.close(os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                break
+            except (FileExistsError, PermissionError) as exc:
+                if isinstance(exc, PermissionError) and sys.platform != "win32":
+                    raise  # Windows says this while the file is being removed
+                if time.monotonic() > deadline:
+                    raise OSError(
+                        f"cannot lock {self.path}: {claim} is in the way. Delete it if no "
+                        "other watch is starting"
+                    ) from None
+                time.sleep(0.05)
         try:
-            os.chmod(tmp, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(str(os.getpid()))
-            for _attempt in range(2):
-                try:
-                    os.link(tmp, self.path)
-                    self._held = True
-                    return
-                except FileExistsError:
-                    holder = self._read_pid()
-                    if holder is not None and holder != os.getpid() and _pid_alive(holder):
-                        raise WatchLockHeld(self.path, holder) from None
-                    # Stale (dead pid or garbage) — reclaim and retry.
-                    try:
-                        self.path.unlink()
-                    except FileNotFoundError:
-                        pass  # already removed by another racing watch process
-                    continue
-                except OSError:
-                    # Filesystem without hardlink support: fall back to O_EXCL.
-                    try:
-                        lfd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    except FileExistsError:
-                        holder = self._read_pid()
-                        if holder is not None and holder != os.getpid() and _pid_alive(holder):
-                            raise WatchLockHeld(self.path, holder) from None
-                        with contextlib.suppress(FileNotFoundError):
-                            self.path.unlink()
-                        continue
-                    with os.fdopen(lfd, "w", encoding="utf-8") as fh:
-                        fh.write(str(os.getpid()))
-                    self._held = True
-                    return
-            raise WatchLockHeld(self.path, self._read_pid() or -1)
+            yield
         finally:
-            tmp.unlink(missing_ok=True)
+            claim.unlink(missing_ok=True)
+
+    def _is_current(self, fd: int) -> bool:
+        if sys.platform == "win32":
+            # Nobody can remove a file that is open there, and fstat() and stat()
+            # do not always give the same ids.
+            return True
+        try:
+            return os.path.samestat(os.fstat(fd), os.stat(self.path))
+        except FileNotFoundError:
+            return False
 
     def _read_pid(self) -> int | None:
         try:
@@ -152,14 +218,18 @@ class WatchLock:
             return None
 
     def release(self) -> None:
-        if not self._held:
+        if self._fd is None:
             return
-        self._held = False
-        if self._read_pid() == os.getpid():
-            try:
+        fd, self._fd = self._fd, None
+        ours = self._read_pid() == os.getpid()
+        if sys.platform == "win32":
+            os.close(fd)  # an open file cannot be removed there
+        if ours:
+            # On Windows the next holder may have it open already: then it stays.
+            with contextlib.suppress(FileNotFoundError, PermissionError):
                 self.path.unlink()
-            except FileNotFoundError:
-                pass  # already removed (e.g. by an external cleanup)
+        if sys.platform != "win32":
+            os.close(fd)
 
     def __enter__(self) -> WatchLock:
         self.acquire()
@@ -202,7 +272,6 @@ class _Watcher:
         self,
         args: argparse.Namespace,
         session: RunSession,
-        stop: threading.Event,
         prompt_builder: Any,
         extensions: set[str],
         vocabulary: Vocabulary | None = None,
@@ -210,7 +279,6 @@ class _Watcher:
     ) -> None:
         self.args = args
         self.session = session
-        self.stop = stop
         self.prompt_builder = prompt_builder
         self.extensions = extensions
         self.vocabulary = vocabulary
@@ -339,7 +407,7 @@ class _Watcher:
             f"pending {summary['pending']} · new {summary['new']} · "
             f"tagged {summary['tagged']} · errors {summary['errors']}{writes}"
         )
-        if self.interrupted or self.stop.is_set() or self.session.is_stop_requested():
+        if self.interrupted or self.session.is_stop_requested():
             return False
         return not (self.args.max_cycles and self.cycles >= self.args.max_cycles)
 
@@ -400,7 +468,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     lock = WatchLock(lock_path_for_db(args.db))
     try:
         lock.acquire()
-    except WatchLockHeld as exc:
+    except (WatchLockHeld, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -414,19 +482,16 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         run_registry.set_current(session)
     session.mark_running()
 
-    stop = threading.Event()
-
     def _on_signal(signum: int, _frame: object) -> None:
         # Write directly to fd 2 (avoiding buffered sys.stderr reentrancy) and
-        # signal stop without acquiring session._lock.
+        # set a plain flag: no lock, no Event, which could deadlock here.
         msg = f"[watch] received signal {signum}; finishing the in-flight image then exiting\n"
         try:
             os.write(2, msg.encode("utf-8", "replace"))
         except OSError:
             # stderr may be closed; the message is optional, stopping is not.
             pass
-        stop.set()
-        session.request_stop()
+        session.request_stop_from_signal()
 
     previous_handlers: dict[int, Any] = {}
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -438,7 +503,6 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     watcher = _Watcher(
         args,
         session,
-        stop,
         prompt_builder,
         extensions,
         vocabulary,
@@ -451,7 +515,7 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     exit_code = 0
     try:
         while True:
-            if stop.is_set() or session.is_stop_requested():
+            if session.is_stop_requested():
                 break
             try:
                 session.wait_if_paused()
@@ -463,16 +527,15 @@ def cmd_watch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 break
             deadline = time.monotonic() + args.interval
             while True:
-                if stop.is_set() or session.is_stop_requested():
+                if session.is_stop_requested():
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                if stop.wait(min(0.5, remaining)):
-                    break
-            if stop.is_set() or session.is_stop_requested():
+                time.sleep(min(0.5, remaining))
+            if session.is_stop_requested():
                 break
-        if watcher.interrupted or stop.is_set() or session.is_stop_requested():
+        if watcher.interrupted or session.is_stop_requested():
             session.mark_interrupted()
             _log("stopped")
         else:

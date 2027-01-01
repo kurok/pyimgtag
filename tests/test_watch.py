@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess  # nosec B404
 import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,6 +19,7 @@ from pyimgtag.main import build_parser, main
 from pyimgtag.models import ImageResult, TagResult
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.run_session import RunSession
+from tests.workflows.library_seed import time_limit
 
 
 @pytest.fixture(autouse=True)
@@ -40,11 +43,22 @@ def test_lock_acquire_release_and_contention(tmp_path):
     path = tmp_path / "x.lock"
     with WatchLock(path):
         assert path.read_text() == str(os.getpid())
-        # A *different* live pid (our parent) holds it → refused, pid in the message.
-        path.write_text(str(os.getppid()))
-        with pytest.raises(WatchLockHeld, match=str(os.getppid())):
-            WatchLock(path).acquire()
-        path.write_text(str(os.getpid()))
+        # Held → refused, with the pid in the message, and still held afterwards.
+        for _ in range(2):
+            with pytest.raises(WatchLockHeld, match=str(os.getpid())):
+                WatchLock(path).acquire()
+    assert not path.exists()
+
+
+def test_a_live_pid_holds_the_lock_where_files_cannot_be_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr("pyimgtag.commands.watch._lock_file", lambda _fd: None)
+    path = tmp_path / "x.lock"
+    path.write_text(str(os.getppid()))
+    with pytest.raises(WatchLockHeld, match=str(os.getppid())):
+        WatchLock(path).acquire()
+    path.write_text("not-a-pid")
+    with WatchLock(path):
+        assert path.read_text() == str(os.getpid())
     assert not path.exists()
 
 
@@ -80,7 +94,7 @@ def test_lock_release_does_not_remove_foreign_lock(tmp_path):
 
 def _watcher(tmp_path: Path, db: Path) -> _Watcher:
     args = build_parser().parse_args(["watch", "--input-dir", str(tmp_path), "--db", str(db)])
-    return _Watcher(args, RunSession(command="watch"), MagicMock(), None, {"jpg"})
+    return _Watcher(args, RunSession(command="watch"), None, {"jpg"})
 
 
 def test_candidates_stability_gate_and_change_detection(tmp_path):
@@ -271,16 +285,42 @@ def test_watch_second_instance_exits_with_holder_pid(tmp_path, capsys):
     photos = tmp_path / "photos"
     photos.mkdir()
     db = tmp_path / "p.db"
-    # Simulate a live holder: our parent process (pytest / xdist worker parent).
-    lock_path = lock_path_for_db(db)
-    lock_path.write_text(str(os.getppid()))
-    try:
+    with WatchLock(lock_path_for_db(db)):
         rc = _run_watch(["--input-dir", str(photos), "--db", str(db), "--max-cycles", "1"], None)
-    finally:
-        lock_path.unlink(missing_ok=True)
     assert rc == 1
     err = capsys.readouterr().err
-    assert f"pid {os.getppid()}" in err and "already using this DB" in err
+    assert f"pid {os.getpid()}" in err and "already using this DB" in err
+
+
+def test_a_signal_during_any_moment_of_the_wait_ends_watch(tmp_path):
+    """SIGTERM used to hang: the handler set the event the loop was waiting on.
+
+    The child sends itself the signal at the one point where that wait holds
+    the lock of the event.
+    """
+    script = textwrap.dedent(
+        """
+        import signal, sys, threading
+        from pyimgtag.main import main
+
+        owned = threading.Condition._is_owned
+
+        def interrupted(condition):
+            if callable(signal.getsignal(signal.SIGTERM)):  # watch is in its loop
+                threading.Condition._is_owned = owned
+                signal.raise_signal(signal.SIGTERM)
+            return owned(condition)
+
+        threading.Condition._is_owned = interrupted
+        sys.exit(main(sys.argv[1:]))
+        """
+    )
+    args = ["watch", "--input-dir", str(tmp_path), "--db", str(tmp_path / "p.db")]
+    args += ["--interval", "0.1", "--max-cycles", "3", "--no-web"]
+    done = subprocess.run(  # nosec B603
+        [sys.executable, "-c", script, *args], capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_watch_dashboard_stop_request_ends_loop(tmp_path):
@@ -527,3 +567,78 @@ def test_each_cycle_closes_its_own_client_geocoder_and_db_once(tmp_path, monkeyp
     assert len(opened["geocoder"]) == passes
     assert all(g.close.call_count == 1 for g in opened["geocoder"])
     assert all(d.close.call_count == 1 for d in opened["db"])
+
+
+def test_only_one_of_many_gets_a_stale_lock_where_files_cannot_be_locked(tmp_path):
+    """The check of the old PID and the write of the new one are one step."""
+    path = tmp_path / "x.lock"
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])  # nosec B603
+    ended.wait(60)
+    path.write_text(str(ended.pid))
+    script = textwrap.dedent(
+        """
+        import os, sys, time
+        from pathlib import Path
+        from pyimgtag.commands import watch
+
+        alive = watch._pid_alive
+        watch._lock_file = lambda _fd: None
+        stale = int(sys.argv[2])
+        # Slow, so that all of them have read the old PID before one writes.
+        watch._pid_alive = lambda pid: time.sleep(0.5) or (pid != stale and alive(pid))
+        print("ready", flush=True)
+        sys.stdin.readline()
+        try:
+            watch.WatchLock(Path(sys.argv[1])).acquire()
+        except watch.WatchLockHeld:
+            print("held")
+        else:
+            print("got it", flush=True)
+            sys.stdin.readline()
+        """
+    )
+    started = [
+        subprocess.Popen(  # nosec B603
+            [sys.executable, "-c", script, str(path), str(ended.pid)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(3)
+    ]
+    try:
+        with contextlib.ExitStack() as limits:
+            for process in started:
+                limits.enter_context(time_limit(process))
+            for process in started:
+                ready = process.stdout.readline()
+                assert ready == "ready\n"
+            for process in started:
+                process.stdin.write("\n")
+                process.stdin.flush()
+            answers = [process.stdout.readline().strip() for process in started]
+    finally:
+        for process in started:
+            process.communicate("\n", timeout=60)
+    assert sorted(answers) == ["got it", "held", "held"]
+
+
+def test_a_left_over_claim_is_named(tmp_path, monkeypatch):
+    monkeypatch.setattr("pyimgtag.commands.watch._lock_file", lambda _fd: None)
+    monkeypatch.setattr("pyimgtag.commands.watch._CLAIM_WAIT", 0.1)
+    claim = tmp_path / "x.lock.claim"
+    claim.touch()
+    with pytest.raises(OSError, match="x.lock.claim"):
+        WatchLock(tmp_path / "x.lock").acquire()
+    claim.unlink()
+    with WatchLock(tmp_path / "x.lock"):
+        assert not claim.exists()
+
+
+def test_windows_does_not_need_matching_file_ids(tmp_path, monkeypatch):
+    """There, fstat() and stat() can give different ids for one file."""
+    monkeypatch.setattr("pyimgtag.commands.watch._lock_file", lambda _fd: True)
+    monkeypatch.setattr("pyimgtag.commands.watch.os.path.samestat", lambda *_: False)
+    monkeypatch.setattr("pyimgtag.commands.watch.sys", SimpleNamespace(platform="win32"))
+    with WatchLock(tmp_path / "x.lock"):
+        assert (tmp_path / "x.lock").read_text() == str(os.getpid())

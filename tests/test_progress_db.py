@@ -2027,6 +2027,25 @@ class TestStatOSErrorBranches:
             with mock.patch.object(Path, "stat", side_effect=OSError("boom")):
                 assert db.is_processed(img) is False
 
+    def test_mark_done_keeps_the_dimensions_of_the_same_picture(self, tmp_path):
+        """Metadata was written into the file: another size, the same hash."""
+        photo = tmp_path / "a.jpg"
+        with ProgressDB(db_path=tmp_path / "t.db") as db:
+            for content, phash, width in (
+                (b"1", "aa", 10),  # as scanned
+                (b"22", "aa", 10),  # the run says it is the same picture
+                (b"333", "bb", None),  # another picture
+                (b"4444", None, None),  # nobody knows
+            ):
+                photo.write_bytes(content)
+                db.mark_done(
+                    photo, ImageResult(file_path=str(photo), file_name="a.jpg", phash=phash)
+                )
+                if content == b"1":
+                    db.set_phash(str(photo), "aa", 10, 20)
+                row = db._conn.execute("SELECT phash, width FROM processed_images").fetchone()
+                assert tuple(row) == (phash, width)
+
     def test_mark_done_stat_oserror_records_zeroes(self, tmp_path):
         img = tmp_path / "gone.jpg"
         img.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 20)

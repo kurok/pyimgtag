@@ -14,6 +14,8 @@ import subprocess  # nosec B404
 import tempfile
 from pathlib import Path
 
+from pyimgtag import child_process
+
 _HEIC_EXTENSIONS = {".heic", ".heif"}
 
 
@@ -72,9 +74,11 @@ def convert_heic_to_jpeg(
         try:
             proc = subprocess.run(  # nosec B603 B607
                 ["sips", "-s", "format", "jpeg", in_arg, "--out", out_arg],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=30,
+                **child_process.own_group(),
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"sips conversion timed out for {input_path}") from exc

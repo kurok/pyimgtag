@@ -558,6 +558,11 @@ pyimgtag cleanup-drift
 pyimgtag cleanup-drift --prune
 ```
 
+A row is dead only when its file is gone from a folder that still holds
+something. When the folder is missing, empty or cannot be read, the drive may
+just not be connected: those rows are kept and their folders are listed. If you
+really deleted such a folder, pass `--prune-unreachable`.
+
 #### `pyimgtag query` — search tagged images
 
 ```bash
@@ -1024,9 +1029,10 @@ pyimgtag watch --input-dir ~/Pictures --write-exif --backend openai   # any run 
   unchanged across two consecutive polls, so half-copied imports are never
   tagged. Changed files (new size/mtime) are re-processed; unchanged ones
   never hit the model again. A file that errored is not retried until it changes.
-- **One watch per DB** — a PID lockfile next to the progress DB
+- **One watch per DB** — a lock file next to the progress DB
   (`progress.db.watch.lock`). A second `watch` on the same DB exits non-zero
-  naming the holder's PID; locks left by a dead process are reclaimed.
+  naming the holder's PID. The system frees the lock when the process ends, so
+  a file left by a crash or a restart never blocks the next start.
 - **Graceful stop** — Ctrl-C, SIGTERM, or the dashboard **Stop** button let
   the in-flight image finish, commit the DB, and release the lock. The
   dashboard shows a `watching` state with per-cycle counters.
@@ -1190,14 +1196,26 @@ pyimgtag dedup undo                                # move quarantined copies bac
    it or mounted it under another name),
    `pyimgtag dedup undo --group ID --forget-missing` forgets those copies so the
    group can be planned again; it never forgets while the library folder itself
-   is unreachable too.
+   is unreachable too. Undo never overwrites: if another photo has taken the
+   name, the copy stays in the quarantine until you rename one of them, and
+   the record stays even when the quarantine is not reachable.
+   Undo brings back the file only. If `cleanup-drift --prune` ran in between,
+   the tags, score and faces of that photo are gone from the database; `run`
+   tags it again.
 3. **Trash is opt-in twice.** `--delete` needs `--yes` and uses `send2trash`
    (the OS trash) — pyimgtag never calls `os.remove` on your photos. Undo can
    clear the DB record but cannot un-trash files; restore those from the trash.
+   Right before each move or trash both pictures are read again and compared,
+   by the command and by the `/dedup` page. A copy stays where it is, and the
+   command exits 1, when the copy to keep is gone, when either picture changed
+   since the scan, or when the two are not alike any more. A group with a copy
+   whose size in pixels is not known is skipped. Scan again to get a new plan.
 4. **Apple Photos originals are never touched on disk.** Any path inside a
    `.photoslibrary` bundle is recorded with the `tag` action instead; with
    `--write-back` on macOS the keyword `pyimgtag:duplicate` is added to the
    photo so you can collect them in a smart album and delete them from Photos.
+   An original that is only in iCloud cannot be compared, so it is not marked
+   and its group stays open. Download it in Photos, then run `resolve` again.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 
@@ -1453,7 +1471,7 @@ code, so cron jobs, `watch` wrappers and CI can tell a dead run from a quiet one
 | 1 | interrupted, or a setup error detected by the command (for example Ollama not reachable, or the model not pulled) |
 | 2 | argparse usage error (an unknown flag, a missing required argument) |
 | 3 | at least one item was attempted and **every** attempt failed at the model |
-| 4 | `run` only: tagging worked, but **every** metadata write that was asked for (`--write-exif`, `--sidecar-only`, `--write-back`) failed — e.g. exiftool missing or a read-only folder |
+| 4 | `run` only: tagging worked, but **every** metadata write that was asked for (`--write-exif`, `--sidecar-only`, `--write-back`) failed — e.g. exiftool missing or a read-only folder. Repair the cause, then run again with `--resume-from-db`: it writes the stored tags without a model call |
 
 A partial failure (some images tagged, some not) is still `0`; for `run` the
 summary's `Model failures` line counts them. Likewise a run where some writes
@@ -1461,7 +1479,9 @@ succeeded is `0`, with the rest counted under `Write failures` / `Photos
 failures`; `--dry-run` writes nothing and never returns `4`. The write targets
 count together: with `--write-exif --write-back`, one successful write of either
 kind keeps the run at `0`. When `judge` cannot score an image
-it says why, e.g. `judge failed (request failed: HTTP 500), skipping`. A video
+it says why, e.g. `judge failed (request failed: HTTP 500), skipping`, and the
+photo keeps the score it had. A reply without a score from 1 to 10 counts as a
+failure too. A video
 clip that cannot be decoded (no ffmpeg) counts as a failed attempt too, so a run
 over only undecodable clips also exits `3`. `pyimgtag watch` keeps looping
 through cycles where every call or every write failed (its cycle line shows

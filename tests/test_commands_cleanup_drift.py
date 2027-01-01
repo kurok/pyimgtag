@@ -17,6 +17,7 @@ from pyimgtag.cleanup_drift import (
     CAT_DISK_MISSING,
     CAT_PHOTOS_MISSING,
     CAT_PRESENT,
+    CAT_UNREACHABLE,
     DriftReport,
     _classify,
     prune_drift,
@@ -64,26 +65,28 @@ def _membership_factory(present_paths: list[str]) -> callable:
 
 
 class TestClassify:
-    def test_oserror_on_is_file_treated_as_disk_missing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("error", [PermissionError("denied"), OSError(5, "I/O error")])
+    def test_a_file_that_cannot_be_checked_is_not_called_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
     ) -> None:
-        # A broken symlink / permission error makes ``Path.is_file`` raise
-        # OSError; the classifier must swallow it and treat the row as
-        # disk_missing rather than letting the scan blow up.
-        on_disk = tmp_path / "weird.jpg"
-        on_disk.write_bytes(b"x")
+        def _boom(_path: str) -> None:
+            raise error
 
-        def _boom(self: Path) -> bool:
-            raise OSError("broken")
-
-        monkeypatch.setattr("pyimgtag.cleanup_drift.Path.is_file", _boom)
-        assert _classify(str(on_disk), {"weird.jpg"}) == CAT_DISK_MISSING
+        monkeypatch.setattr("pyimgtag.cleanup_drift.os.stat", _boom)
+        assert _classify(str(tmp_path / "weird.jpg"), {"weird.jpg"}) == CAT_UNREACHABLE
 
     def test_disk_missing_overrides_photos(self, tmp_path: Path) -> None:
         # File doesn't exist on disk — disk_missing always wins, even
         # if the (mock) Photos.app would report it as present.
         gone = tmp_path / "gone.jpg"
+        (tmp_path / "other.jpg").write_bytes(b"x")
         assert _classify(str(gone), {"gone.jpg"}) == CAT_DISK_MISSING
+
+    def test_a_hidden_file_does_not_make_an_empty_folder_a_mounted_one(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / ".DS_Store").write_bytes(b"x")
+        assert _classify(str(tmp_path / "gone.jpg"), None) == CAT_UNREACHABLE
 
     def test_photos_missing_when_membership_lacks_filename(self, tmp_path: Path) -> None:
         on_disk = tmp_path / "still.jpg"

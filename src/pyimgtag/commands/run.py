@@ -32,7 +32,7 @@ from pyimgtag.filters import passes_date_filter
 from pyimgtag.geocoder import ReverseGeocoder
 from pyimgtag.models import ExifData, ImageResult
 from pyimgtag.ollama_client import DEFAULT_OLLAMA_MODEL, OllamaClient
-from pyimgtag.output_writer import result_to_jsonl, write_csv, write_json
+from pyimgtag.output_writer import output_path_problem, result_to_jsonl, write_csv, write_json
 from pyimgtag.place_names import distinct_place_parts
 from pyimgtag.preflight import check_ollama, check_ollama_model
 from pyimgtag.progress_db import ProgressDB
@@ -236,6 +236,24 @@ def _write_run_outputs(
     args: argparse.Namespace,
     vocabulary: Vocabulary | None = None,
 ) -> None:
+    """Write the result files, each one also when another cannot be written.
+
+    Raises:
+        OSError: If one or more of them cannot be written.
+    """
+    problems: list[str] = []
+    for write in (_write_json_outputs, _write_csv_output):
+        try:
+            write(results, args, vocabulary)
+        except OSError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise OSError("; ".join(problems))
+
+
+def _write_json_outputs(
+    results: list[ImageResult], args: argparse.Namespace, vocabulary: Vocabulary | None
+) -> None:
     if args.output_json:
         write_json(results, args.output_json)
         print(f"Wrote {len(results)} results to {args.output_json}", file=sys.stderr)
@@ -252,6 +270,11 @@ def _write_run_outputs(
                 encoding="utf-8",
             )
             print(f"Wrote vocabulary mapping report to {report}", file=sys.stderr)
+
+
+def _write_csv_output(
+    results: list[ImageResult], args: argparse.Namespace, _vocabulary: Vocabulary | None
+) -> None:
     if args.output_csv:
         write_csv(results, args.output_csv)
         print(f"Wrote {len(results)} results to {args.output_csv}", file=sys.stderr)
@@ -261,6 +284,12 @@ def _validate_run_args(args: argparse.Namespace, parser: argparse.ArgumentParser
     """Emit warnings and validate args. Returns non-zero exit code on hard error, else None."""
     if not args.input_dir and not args.photos_library:
         parser.error("one of the arguments --input-dir --photos-library is required")
+
+    for output in (args.output_json, args.output_csv):
+        problem = output_path_problem(output) if output else None
+        if problem:
+            print(f"Error: {problem}", file=sys.stderr)
+            return 1
 
     if args.write_back and args.input_dir:
         print("Warning: --write-back has no effect with --input-dir", file=sys.stderr)
@@ -794,7 +823,12 @@ def cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         )
         try:
             interrupted = _tag(ctx)
-            _write_run_outputs(results, args, vocabulary)
+            output_failed = False
+            try:
+                _write_run_outputs(results, args, vocabulary)
+            except OSError as exc:
+                output_failed = True
+                print(f"Error: {exc}", file=sys.stderr)
             _print_summary(stats, args)
             if vocabulary is not None:
                 report = getattr(args, "output_json", None)
@@ -811,7 +845,7 @@ def cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if dashboard is not None:
                 dashboard.stop()
             run_registry.set_current(None)
-    if interrupted:
+    if interrupted or output_failed:
         return 1
     return run_exit_code(stats)
 
@@ -1222,7 +1256,11 @@ def _hydrate_from_db(
     stats: dict,
     progress_db: ProgressDB,
 ) -> ImageResult | None:
-    """Load a cached ImageResult from DB and enrich it with fresh EXIF/geocode data."""
+    """Load a cached ImageResult from DB and enrich it with fresh EXIF/geocode data.
+
+    The file is unchanged since the row was stored, so a date or place it does
+    not have came from somewhere else and stays, also when a lookup fails.
+    """
     result = progress_db.get_cached_result(file_path)
     if result is None:
         return None
@@ -1233,9 +1271,7 @@ def _hydrate_from_db(
     result.file_name = file_path.name
 
     exif = _read_capture_metadata(file_path, args)
-    result.image_date = exif.date_original
-    result.gps_lat = exif.gps_lat
-    result.gps_lon = exif.gps_lon
+    result.image_date = exif.date_original or result.image_date
 
     skip = _capture_skips(exif, file_path, args)
     if skip:
@@ -1244,6 +1280,12 @@ def _hydrate_from_db(
         return None
 
     if exif.has_gps:
+        if (result.gps_lat, result.gps_lon) not in ((exif.gps_lat, exif.gps_lon), (None, None)):
+            # The stored place belongs to other coordinates.
+            result.nearest_city = result.nearest_region = None
+            result.nearest_country = result.nearest_country_code = None
+        result.gps_lat = exif.gps_lat
+        result.gps_lon = exif.gps_lon
         geo = geocoder.resolve(exif.gps_lat, exif.gps_lon)
         if not geo.error:
             result.nearest_place = geo.nearest_place
@@ -1269,12 +1311,9 @@ def _finalize_result(
     stats: dict,
     vocabulary: Vocabulary | None = None,
 ) -> None:
-    """Mark done in DB, handle write-back, append to results list, print progress."""
+    """Handle write-back, mark done in DB, append to results list, print progress."""
     if result.phash is None:
         result.phash = phash_map.get(str(file_path))
-
-    if progress_db is not None:
-        progress_db.mark_done(file_path, result)
 
     rich_desc = result.build_description()
     written: list[str] = []
@@ -1335,6 +1374,12 @@ def _finalize_result(
                 written.append(wrote)
             else:
                 stats["metadata_write_failures"] += 1
+
+    # After the metadata, which changes the size and mtime stored here: recorded
+    # earlier, the photo would look changed to the next run and be sent to the
+    # model again. A run stopped during the write leaves the photo to do again.
+    if progress_db is not None:
+        progress_db.mark_done(file_path, result)
 
     results.append(result)
     stats["processed"] += 1

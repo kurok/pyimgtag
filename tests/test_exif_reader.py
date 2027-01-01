@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess  # nosec B404
+import sys
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -650,3 +652,36 @@ class TestNonAsciiPaths:
         assert result.has_gps
         assert abs(result.gps_lat - 39.3606) < 1e-3
         assert result.date_original == "2026-04-01 14:30:00"
+
+
+def test_reading_in_two_threads_leaves_the_output_streams_alone(tmp_path: Path):
+    """With ``-j`` the reads overlap; the run then printed nothing any more."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"x")
+    second_started, first_done = threading.Event(), threading.Event()
+
+    def process(_file, **_options):
+        if threading.current_thread().name == "first":
+            assert second_started.wait(10)
+        else:
+            second_started.set()
+            assert first_done.wait(10)
+        return {}
+
+    def read_first() -> None:
+        _read_exifread(photo)
+        first_done.set()
+
+    streams = sys.stdout, sys.stderr
+    try:
+        with patch("pyimgtag.exif_reader.exifread") as fake:
+            fake.process_file = process
+            first = threading.Thread(target=read_first, name="first")
+            second = threading.Thread(target=_read_exifread, args=(photo,), name="second")
+            first.start()
+            second.start()
+            first.join(20)
+            second.join(20)
+        assert (sys.stdout, sys.stderr) == streams
+    finally:
+        sys.stdout, sys.stderr = streams

@@ -20,6 +20,7 @@ Schema and migrations live in :class:`pyimgtag.db.progress_db.ProgressDB`.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -40,6 +41,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _has_changed(path: str, size: int | None, mtime: float | None) -> bool:
+    try:
+        found = os.stat(path)
+    except OSError:
+        return False
+    return (found.st_size, found.st_mtime) != (size, mtime)
+
+
 class DedupDB:
     """Duplicate-group queries over a shared SQLite connection."""
 
@@ -52,6 +61,9 @@ class DedupDB:
     def iter_paths_missing_phash(self, include_hashed: bool = False) -> "Iterator[str]":
         """Yield DB-known paths that still need hashing.
 
+        That includes a file whose size or time is not the recorded one any
+        more: it may hold another picture now. A missing file keeps its hash.
+
         Args:
             include_hashed: When True, yield every known path so ``dedup scan
                 --rehash`` recomputes hashes that are already stored.
@@ -61,11 +73,15 @@ class DedupDB:
                 "SELECT file_path FROM processed_images ORDER BY file_path"
             ).fetchall()
         else:
-            rows = self._conn.execute(
-                "SELECT file_path FROM processed_images "
-                "WHERE phash IS NULL OR phash = '' OR width IS NULL OR height IS NULL "
-                "ORDER BY file_path"
-            ).fetchall()
+            rows = [
+                (path,)
+                for path, hashed, size, mtime in self._conn.execute(
+                    "SELECT file_path, COALESCE(phash, '') != '' AND width IS NOT NULL "
+                    "AND height IS NOT NULL, file_size, file_mtime "
+                    "FROM processed_images ORDER BY file_path"
+                ).fetchall()
+                if not hashed or _has_changed(path, size, mtime)
+            ]
         for (path,) in rows:
             yield path
 
@@ -175,7 +191,7 @@ class DedupDB:
     _MEMBER_SQL = (
         "SELECT dm.group_id, dm.file_path, dm.action, dm.moved_to, dm.acted_at, "
         "pi.file_size, pi.file_mtime, pi.width, pi.height, "
-        "COALESCE(js.score, js.weighted_score) "
+        "COALESCE(js.score, js.weighted_score), pi.phash, pi.processed_at "
         "FROM dedup_members dm "
         "LEFT JOIN processed_images pi ON pi.file_path = dm.file_path "
         "LEFT JOIN judge_scores js ON js.file_path = dm.file_path "
@@ -193,6 +209,8 @@ class DedupDB:
             "width": row[7],
             "height": row[8],
             "judge_score": float(row[9]) if row[9] is not None else None,
+            "phash": row[10],
+            "processed_at": row[11],
         }
 
     def list_groups(self, include_resolved: bool = False) -> list[dict]:
@@ -206,7 +224,8 @@ class DedupDB:
             One dict per group: ``id``, ``kind``, ``threshold``, ``created_at``,
             ``resolved_at``, ``keep_path``, and a ``members`` list carrying
             ``file_path``, ``file_size``, ``file_mtime``, ``width``, ``height``,
-            ``judge_score``, ``action``, ``moved_to``, ``acted_at``.
+            ``judge_score``, ``phash``, ``processed_at``, ``action``, ``moved_to``,
+            ``acted_at``.
         """
         if include_resolved:
             group_rows = self._conn.execute(

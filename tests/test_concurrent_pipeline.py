@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess  # nosec B404
+import sys
+import textwrap
 import threading
 import time
 
@@ -268,3 +271,66 @@ class TestRunPipeline:
 
         with pytest.raises(RuntimeError, match="boom"):
             run_pipeline(range(5), prepare, lambda *_a: None, jobs=1)
+
+
+def test_ctrl_c_while_the_pool_lock_is_held_does_not_hang():
+    """The interrupt used to leave a lock taken that every worker needs.
+
+    The child sends itself SIGINT right after the wait for a result took the
+    lock of its event, before it could have given it back.
+    """
+    script = textwrap.dedent(
+        """
+        import signal, sys, threading, time
+        from pyimgtag.concurrent_pipeline import run_pipeline
+
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        enter = threading.Condition.__enter__
+
+        def interrupted(condition):
+            entered = enter(condition)
+            waiting = sys._getframe(2).f_code.co_filename.endswith("_base.py")
+            if waiting and threading.current_thread() is threading.main_thread():
+                threading.Condition.__enter__ = enter
+                signal.raise_signal(signal.SIGINT)
+            return entered
+
+        def work(item):
+            time.sleep(0.5)
+            return item
+
+        threading.Condition.__enter__ = interrupted
+        kept = []
+        stopped = run_pipeline(range(2), work, lambda seq, item, result: kept.append(item), jobs=2)
+        print(stopped, threading.Condition.__enter__ is enter, kept)
+        """
+    )
+    done = subprocess.run(  # nosec B603
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout.strip() == "True True [0, 1]", done.stderr
+
+
+def test_ctrl_c_during_finalize_does_not_drop_the_answer():
+    """Its model call is paid for, so it is stored before the run ends."""
+    script = textwrap.dedent(
+        """
+        import signal
+        from pyimgtag.concurrent_pipeline import run_pipeline
+
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        kept, asked = [], []
+
+        def finalize(seq, item, result):
+            if item == 1:
+                signal.raise_signal(signal.SIGINT)
+            kept.append(item)
+
+        stopped = run_pipeline(range(200), lambda i: asked.append(i) or i, finalize, jobs=2)
+        print(stopped, kept == sorted(asked), len(asked) < 200)
+        """
+    )
+    done = subprocess.run(  # nosec B603
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout.strip() == "True True True", done.stderr

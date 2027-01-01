@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import subprocess  # nosec B404 — a constant only
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyimgtag.child_process import own_group
 from pyimgtag.heic_converter import convert_heic_to_jpeg, is_heic, sips_available
 
 
@@ -80,9 +82,11 @@ class TestConvertHeicToJpeg:
         assert result.exists()
         mock_run.assert_called_once_with(
             ["sips", "-s", "format", "jpeg", str(input_file), "--out", str(result)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=30,
+            **own_group(),
         )
 
     @patch("pyimgtag.heic_converter.sips_available", return_value=True)

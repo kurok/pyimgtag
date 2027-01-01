@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -60,13 +61,13 @@ class TestParseResponse:
         assert scores.reason.startswith("Strong subject")
         assert scores.verdict == ""
 
-    def test_parse_judge_simple_prompt_clamps_score(self):
+    @pytest.mark.parametrize("score", [42, 11, 0, -5, 0.4, 10.4, "11", None, "nine"])
+    def test_a_judge_score_outside_1_to_10_is_no_answer(self, score):
+        """It would otherwise replace a good rating with a made-up 1 or 10."""
         from pyimgtag.ollama_client import _parse_judge_response
 
-        scores = _parse_judge_response('{"score": 42, "reason": "out of range"}')
-        assert scores is not None
-        assert scores.score == 10
-        assert scores.reason == "out of range"
+        raw = json.dumps({"score": score, "reason": "out of range"})
+        assert _parse_judge_response(raw) is None
 
     def test_unparseable_response_includes_snippet(self):
         """The "Could not parse JSON" error now embeds a prefix of the raw
@@ -443,14 +444,14 @@ class TestParseJudgeResponse:
         assert result.score == 3
         assert result.verdict == ""
 
-    def test_score_clamped_to_1_10(self):
-        """Values outside [1,10] are clamped before averaging."""
+    def test_a_legacy_value_outside_1_to_10_is_left_out(self):
+        """The average is made of the usable values."""
         import json
 
         raw = json.dumps(
             {
-                "impact": 11,  # clamps to 10
-                "story_subject": 0,  # clamps to 1
+                "impact": 11,
+                "story_subject": 0,
                 "composition_center": 5,
                 "lighting": 5,
                 "creativity_style": 5,
@@ -466,7 +467,6 @@ class TestParseJudgeResponse:
         )
         result = _parse_judge_response(raw)
         assert result is not None
-        # avg(10,1,5*11) = 66/13 ≈ 5
         assert result.score == 5
 
     def test_missing_one_field_averages_rest(self):
@@ -612,13 +612,11 @@ class TestParseJudgeResponseEdgeCases:
         assert result is not None
         assert result.score == 5
 
-    def test_judge_response_missing_all_scores_defaults_to_5(self):
+    def test_judge_response_without_a_score_is_no_answer(self):
         import json
 
-        raw = json.dumps({"verdict": "No scores provided"})
-        result = _parse_judge_response(raw)
-        assert result is not None
-        assert result.score == 5
+        assert _parse_judge_response(json.dumps({"verdict": "No scores provided"})) is None
+        assert _parse_judge_response(json.dumps({"reason": "No scores provided"})) is None
 
     def test_judge_response_string_score_converted_to_int(self):
         import json

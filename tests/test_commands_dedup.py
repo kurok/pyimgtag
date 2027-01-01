@@ -19,6 +19,19 @@ HASH_A = "ffffffffffffffff"
 HASH_A_NEAR = "fffffffffffffff0"
 
 
+@pytest.fixture(autouse=True)
+def _fake_pictures(monkeypatch):
+    """The "photos" here are runs of one byte: give them the size and hash of a picture."""
+
+    def measure(path):
+        content = Path(path).read_bytes()
+        if not content or content.strip(b"x"):
+            return None, None, None
+        return HASH_A, 10, 10
+
+    monkeypatch.setattr("pyimgtag.dedup.measure_image", measure)
+
+
 def _args(*argv):
     return build_parser().parse_args(["dedup", *argv])
 
@@ -37,6 +50,8 @@ def _seed_row(db: ProgressDB, path: Path, phash: str | None, size: int | None = 
             phash=phash,
         ),
     )
+    if phash is not None:
+        db.set_phash(str(path), phash, 10, 10)
     return str(path)
 
 
@@ -770,7 +785,7 @@ def test_an_interrupted_cross_device_copy_never_replaces_the_original(tmp_path, 
 
     def _partial_copy_then_ctrl_c(src, dst, **kwargs):
         Path(dst).parent.mkdir(parents=True, exist_ok=True)
-        Path(dst).write_bytes(b"trunc")  # what an interrupted copy2 leaves
+        Path(dst).write_bytes(Path(src).read_bytes()[:5])  # what an interrupted copy2 leaves
         raise KeyboardInterrupt
 
     from pyimgtag.commands import dedup as dedup_mod

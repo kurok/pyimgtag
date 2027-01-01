@@ -251,16 +251,64 @@ def action_never_completed(member: dict) -> bool:
     Moves and trashes are recorded *before* they run, and a move removes the
     original only as its very last step, so an original that still exists
     means the action never finished, whatever is at the destination (an
-    interrupted cross-device copy can leave a partial file there).
+    interrupted cross-device copy can leave a partial file there). A different
+    photo that took the name after a finished move is not that original, also
+    when the destination is out of sight.
     """
-    return (
-        member.get("action") in (ACTION_MOVE, ACTION_TRASH) and Path(member["file_path"]).exists()
-    )
+    if member.get("action") not in (ACTION_MOVE, ACTION_TRASH):
+        return False
+    if not Path(member["file_path"]).exists():
+        return False
+    moved_to = member.get("moved_to")
+    if moved_to and Path(moved_to).exists():
+        return is_leftover_of(moved_to, member["file_path"])
+    return is_recorded_original(member)
+
+
+def is_recorded_original(member: dict) -> bool:
+    """True when the file at the old path is the one that was to be moved or trashed.
+
+    It has the recorded size and time, and that record is older than the action:
+    a later ``run`` may have stored another photo under the same name.
+    """
+    stored, acted = member.get("processed_at"), member.get("acted_at")
+    if not stored or not acted or stored > acted:
+        return False
+    try:
+        found = os.stat(member["file_path"])
+    except OSError:
+        return False
+    return (found.st_size, found.st_mtime) == (member.get("file_size"), member.get("file_mtime"))
+
+
+def lacks_dimensions(group: dict) -> list[str]:
+    """Copies in their place whose size in pixels is unknown, so the best is unknown too."""
+    return [
+        m["file_path"]
+        for m in group["members"]
+        if in_place(m) and not m.get("action") and not (m.get("width") and m.get("height"))
+    ]
+
+
+def is_leftover_of(copy: str | Path, original: str | Path) -> bool:
+    """True when *copy* holds nothing that *original* does not.
+
+    It is then the whole original, or the beginning of it: a copy that was
+    interrupted half-way.
+    """
+    try:
+        with open(copy, "rb") as part, open(original, "rb") as whole:
+            while chunk := part.read(1 << 20):
+                if chunk != whole.read(len(chunk)):
+                    return False
+    except OSError:
+        return False
+    return True
 
 
 def in_place(member: dict) -> bool:
-    """True when this copy is still in the library (not moved or trashed away)."""
-    return member.get("action") not in (ACTION_MOVE, ACTION_TRASH) or action_never_completed(member)
+    """True when this copy is still in the library (not moved, trashed or deleted)."""
+    return Path(member["file_path"]).exists()
 
 
 def pick_keeper(group: dict) -> str | None:
@@ -268,8 +316,9 @@ def pick_keeper(group: dict) -> str | None:
 
     The keeper stored on the group's first action wins while that copy is in
     place, so a re-run never switches to another copy. Otherwise the best copy
-    in place, preferring one without a Photos duplicate tag. ``None`` when no
-    copy is in place at all: the group must not be acted on again.
+    in place, preferring one without a Photos duplicate tag: a file that is gone
+    must not be "kept" while the good copies are removed. ``None`` when no copy
+    is in place at all: the group must not be acted on again.
     """
     present = [m for m in group["members"] if in_place(m)]
     stored = group.get("keep_path")

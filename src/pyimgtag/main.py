@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import sqlite3
 import sys
 from typing import Any
 
@@ -828,6 +829,16 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
             "Also delete rows whose file is still on disk but not indexed by "
             "Apple Photos (implies --prune). Riskier: a degraded or partial "
             "Photos probe can flag live photos, so verify the dry-run first."
+        ),
+    )
+    drift_p.add_argument(
+        "--prune-unreachable",
+        action="store_true",
+        default=False,
+        help=(
+            "Also delete rows whose folder is missing, empty or unreadable "
+            "(implies --prune). A drive that is not connected looks the same, "
+            "so use it only when the photos are really gone."
         ),
     )
 
@@ -1953,6 +1964,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--date cannot be combined with --date-from/--date-to")
     if args.subcommand == "cleanup-drift" and args.dry_run and args.prune_photos_missing:
         parser.error("--dry-run cannot be combined with --prune-photos-missing")
+    if args.subcommand == "cleanup-drift" and args.dry_run and args.prune_unreachable:
+        parser.error("--dry-run cannot be combined with --prune-unreachable")
     if args.subcommand == "dedup" and getattr(args, "prefer", None):
         from pyimgtag.dedup_groups import parse_prefer
 
@@ -1989,6 +2002,24 @@ def main(argv: list[str] | None = None) -> int:
         # turns it into a message instead of a traceback.
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in _STORAGE_ERRORS:
+            raise
+        print(
+            f"Error: {exc}. Everything stored before this is kept; "
+            "run the same command again when the database can be written.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+#: SQLite result codes for a full, read-only, failing or missing disk.
+_STORAGE_ERRORS = {
+    sqlite3.SQLITE_FULL,
+    sqlite3.SQLITE_READONLY,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CANTOPEN,
+}
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

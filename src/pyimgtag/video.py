@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyimgtag import child_process
+
 if TYPE_CHECKING:
     from pyimgtag.models import TagResult
 
@@ -94,7 +96,12 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
     """
     try:
         proc = subprocess.run(  # noqa: S603  # nosec B603
-            argv, capture_output=True, timeout=_TIMEOUT_SECONDS, check=False
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_TIMEOUT_SECONDS,
+            check=False,
+            **child_process.own_group(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         raise VideoToolError(f"{Path(argv[0]).name} failed: {exc}") from exc

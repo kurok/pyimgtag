@@ -14,7 +14,7 @@ provides:
   library never materialises 50k futures.
 * **Cooperative pause / interrupt.** The pause gate is honoured before every
   *new* submission (in-flight calls finish, no new ones start), and
-  ``KeyboardInterrupt`` cancels everything still queued, drains what is
+  Ctrl-C (see :class:`_CtrlC`) cancels everything still queued, drains what is
   already running, finalizes it, and reports ``interrupted=True``.
 
 The module is deliberately free of pyimgtag domain types so it can be tested
@@ -23,12 +23,14 @@ with plain fakes.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import os
+import signal
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any, TypeVar
 
@@ -176,6 +178,60 @@ def _publish(session: Any, in_flight: int, jobs: int) -> None:
     session.set_counter("jobs", jobs)
 
 
+class _CtrlC:
+    """Holds back Ctrl-C while the main thread shares locks with the workers.
+
+    A ``KeyboardInterrupt`` can be raised right after such a lock was taken and
+    leave it taken, and then no worker can ever report its result. Raised while
+    a result is finalized, it drops an answer of the model. So the first Ctrl-C
+    only sets a flag that :meth:`check` turns into the exception. It is raised
+    at once inside :meth:`allowed`, and the second time anywhere.
+
+    Does nothing off the main thread or when the program has its own handler.
+    """
+
+    def __init__(self) -> None:
+        self._pressed = False
+        self._allowed = False
+        self._installed = False
+
+    def __enter__(self) -> _CtrlC:
+        if (
+            threading.current_thread() is threading.main_thread()
+            and signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        ):
+            signal.signal(signal.SIGINT, self._handle)
+            self._installed = True
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._installed:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def _handle(self, _signum: int, _frame: object) -> None:
+        again, self._pressed = self._pressed, True
+        if again or self._allowed:
+            raise KeyboardInterrupt
+
+    def check(self) -> None:
+        """Raise the ``KeyboardInterrupt`` that was held back, if any."""
+        if self._pressed:
+            raise KeyboardInterrupt
+
+    @contextlib.contextmanager
+    def allowed(self) -> Iterator[None]:
+        """Let Ctrl-C through at once: nothing can be lost here."""
+        self._allowed = True
+        try:
+            yield
+        finally:
+            self._allowed = False
+
+
+#: Seconds between two looks at a held back Ctrl-C while waiting for a result.
+_INTERRUPT_POLL = 0.2
+
+
 def run_pipeline(
     items: Iterable[T],
     prepare: Callable[[T], R | None],
@@ -234,67 +290,77 @@ def run_pipeline(
             if result is not _SKIPPED and result is not None:
                 finalize(seq, item, result)
 
+    ctrl_c = _CtrlC()
     executor = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="pyimgtag-worker")
-    try:
+    with ctrl_c:
         try:
-            while True:
-                while not exhausted:
-                    if should_stop is not None and should_stop():
-                        exhausted = True
-                        break
-                    in_flight = len(pending) + sum(
-                        1 for v in buffer.values() if v is not _SKIPPED and v is not None
-                    )
-                    cap = max_pending
-                    if remaining_budget is not None:
-                        budget = remaining_budget()
-                        if budget <= 0:
+            try:
+                while True:
+                    while not exhausted:
+                        if should_stop is not None and should_stop():
                             exhausted = True
                             break
-                        cap = min(cap, budget)
-                    if in_flight >= cap:
+                        in_flight = len(pending) + sum(
+                            1 for v in buffer.values() if v is not _SKIPPED and v is not None
+                        )
+                        cap = max_pending
+                        if remaining_budget is not None:
+                            budget = remaining_budget()
+                            if budget <= 0:
+                                exhausted = True
+                                break
+                            cap = min(cap, budget)
+                        if in_flight >= cap:
+                            break
+                        try:
+                            with ctrl_c.allowed():
+                                ctrl_c.check()
+                                if session is not None:
+                                    session.wait_if_paused()
+                                item = next(iterator)
+                        except StopIteration:
+                            exhausted = True
+                            break
+                        if session is not None and describe is not None:
+                            session.set_current(describe(item))
+                        pending[executor.submit(prepare, item)] = submit_seq
+                        items_by_seq[submit_seq] = item
+                        submit_seq += 1
+                    if not pending:
+                        ctrl_c.check()
                         break
-                    if session is not None:
-                        session.wait_if_paused()
+                    _publish(session, len(pending), jobs)
+                    done: set[Future] = set()
+                    while not done:
+                        ctrl_c.check()
+                        done, _ = wait(
+                            list(pending), timeout=_INTERRUPT_POLL, return_when=FIRST_COMPLETED
+                        )
+                    for future in done:
+                        buffer[pending.pop(future)] = future.result()
+                    _flush()
+            except KeyboardInterrupt:
+                interrupted = True
+                if on_interrupt is not None:
+                    on_interrupt()
+                # Drop everything still queued, let running calls land, then
+                # finalize every result that did complete so the DB and the output
+                # files agree on exactly what was processed.
+                executor.shutdown(wait=True, cancel_futures=True)
+                for future, seq in pending.items():
+                    if future.cancelled():
+                        buffer[seq] = _SKIPPED
+                        continue
                     try:
-                        item = next(iterator)
-                    except StopIteration:
-                        exhausted = True
-                        break
-                    if session is not None and describe is not None:
-                        session.set_current(describe(item))
-                    pending[executor.submit(prepare, item)] = submit_seq
-                    items_by_seq[submit_seq] = item
-                    submit_seq += 1
-                if not pending:
-                    break
-                _publish(session, len(pending), jobs)
-                done, _not_done = wait(list(pending), return_when=FIRST_COMPLETED)
-                for future in done:
-                    buffer[pending.pop(future)] = future.result()
+                        buffer[seq] = future.result()
+                    except Exception as exc:  # noqa: BLE001 — save completed siblings before exiting
+                        logger.warning("Worker failed while draining after interrupt: %s", exc)
+                        buffer[seq] = _SKIPPED
+                pending.clear()
                 _flush()
-        except KeyboardInterrupt:
-            interrupted = True
-            if on_interrupt is not None:
-                on_interrupt()
-            # Drop everything still queued, let running calls land, then
-            # finalize every result that did complete so the DB and the output
-            # files agree on exactly what was processed.
-            executor.shutdown(wait=True, cancel_futures=True)
-            for future, seq in pending.items():
-                if future.cancelled():
-                    buffer[seq] = _SKIPPED
-                    continue
-                try:
-                    buffer[seq] = future.result()
-                except Exception as exc:  # noqa: BLE001 — save completed siblings before exiting
-                    logger.warning("Worker failed while draining after interrupt: %s", exc)
-                    buffer[seq] = _SKIPPED
-            pending.clear()
-            _flush()
-    finally:
-        executor.shutdown(wait=True)
-        _publish(session, 0, jobs)
-        if session is not None:
-            session.set_current(None)
+        finally:
+            executor.shutdown(wait=True)
+            _publish(session, 0, jobs)
+            if session is not None:
+                session.set_current(None)
     return interrupted

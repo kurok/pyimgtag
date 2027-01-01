@@ -132,12 +132,38 @@ class TestRunDriftPruneJob:
             ):
                 _run_drift_prune_job(db, job)
             # Only disk_missing rows are auto-pruned by the web job.
-            prune.assert_called_once_with(db, dead)
+            prune.assert_called_once_with(db, dead, only_missing=True, kept=[])
             assert job.state == "done"
             assert job.ok == 3
             assert job.done == report.dead_count
             assert job.last_error == "photos_timeout"
             assert len(job.recent) == 3
+
+    def test_a_row_that_was_kept_is_not_listed_as_deleted(self, tmp_path):
+        """One folder goes away between the scan and the prune."""
+        from pyimgtag.cleanup_drift import scan_drift
+
+        folders = tmp_path / "a", tmp_path / "b"
+        _reset_job_for_tests()
+        with ProgressDB(db_path=tmp_path / "test.db") as db:
+            for folder in folders:
+                folder.mkdir()
+                for name in ("gone.jpg", "here.jpg"):
+                    (folder / name).touch()
+                    db.mark_done(folder / name, ImageResult(str(folder / name), name))
+                (folder / "gone.jpg").unlink()
+
+            def scan_then_unplug(*args, **kwargs):
+                report = scan_drift(*args, fetch_membership=lambda: (set(), "platform_unsupported"))
+                folders[1].rename(tmp_path / "unplugged")
+                return report
+
+            job = _Job(job_id="drift-kept", state="running")
+            with patch("pyimgtag.cleanup_drift.scan_drift", scan_then_unplug):
+                _run_drift_prune_job(db, job)
+
+        assert (job.state, job.ok, job.total) == ("done", 1, 2)
+        assert [event["file_name"] for event in job.recent] == [str(folders[0] / "gone.jpg")]
 
     def test_mixed_report_prunes_and_records_only_disk_missing(self, tmp_path):
         """photos_missing rows are neither pruned nor logged as deleted (regression)."""
@@ -160,7 +186,7 @@ class TestRunDriftPruneJob:
                 patch("pyimgtag.cleanup_drift.prune_drift", return_value=1) as prune,
             ):
                 _run_drift_prune_job(db, job)
-            prune.assert_called_once_with(db, disk_missing)
+            prune.assert_called_once_with(db, disk_missing, only_missing=True, kept=[])
             assert job.state == "done"
             assert job.total == 1
             assert job.done == 1

@@ -20,6 +20,19 @@ HASH_A = "ffffffffffffffff"
 HASH_A_NEAR = "fffffffffffffff0"
 
 
+@pytest.fixture(autouse=True)
+def _fake_pictures(monkeypatch):
+    """The "photos" here are runs of one byte: give them the size and hash of a picture."""
+
+    def measure(path):
+        content = Path(path).read_bytes()
+        if not content or content.strip(b"x"):
+            return None, None, None
+        return HASH_A, 10, 10
+
+    monkeypatch.setattr("pyimgtag.dedup.measure_image", measure)
+
+
 def _record(db: ProgressDB, path: Path, phash: str) -> str:
     db.mark_done(
         path,
@@ -30,6 +43,7 @@ def _record(db: ProgressDB, path: Path, phash: str) -> str:
             phash=phash,
         ),
     )
+    db.set_phash(str(path), phash, 10, 10)
     return str(path)
 
 
@@ -264,6 +278,32 @@ def test_api_undo_restores_the_moved_copies(tmp_path):
     db.close()
 
 
+def test_api_undo_names_a_spare_copy_and_keeps_the_record_of_a_different_one(tmp_path):
+    db, small, _ = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    client = _client(db)
+    client.post(
+        "/dedup/api/apply",
+        json={"group_ids": [group_id], "move_to": str(tmp_path / "quarantine")},
+    )
+    moved = next(m for m in db.get_dedup_group(group_id)["members"] if m["file_path"] == small)
+    copy = Path(moved["moved_to"])
+
+    Path(small).write_bytes(b"a newer photo of the same name")
+    body = client.post("/dedup/api/undo", json={"group_id": group_id}).json()
+    assert body["leftover"] == []
+    assert f"the copy stays at {copy}" in body["errors"][0]
+    assert db.get_dedup_group(group_id)["resolved_at"] is not None
+
+    Path(small).write_bytes(copy.read_bytes())  # the original itself is back
+    body = client.post("/dedup/api/undo", json={"group_id": group_id}).json()
+    assert body["leftover"] == [str(copy)]
+    assert body["errors"] == []
+    assert copy.exists()
+    assert db.get_dedup_group(group_id)["resolved_at"] is None
+    db.close()
+
+
 def test_api_undo_names_the_copies_that_are_in_the_trash(tmp_path):
     db, small, big = _seeded_db(tmp_path)
     group_id = db.list_dedup_groups()[0]["id"]
@@ -354,4 +394,134 @@ def test_api_apply_skips_copies_an_earlier_run_moved_and_refuses_a_moved_keeper(
     assert applied["moved"] == 0  # the small copy was already in quarantine
     assert Path(big).exists()
     assert db.get_dedup_group(group_id)["resolved_at"] is not None
+    db.close()
+
+
+def _post(db: ProgressDB, action: str, **body: object) -> dict:
+    return _client(db).post(f"/dedup/api/{action}", json=body).json()
+
+
+def test_api_apply_leaves_the_copy_when_the_kept_one_is_gone_or_changed(tmp_path):
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    body = {"group_ids": [group_id], "keep": {str(group_id): big}, "move_to": str(tmp_path / "q")}
+
+    Path(big).write_bytes(b"another picture")
+    changed = _post(db, "apply", **body)
+    assert changed["ok"] is False and changed["moved"] == 0
+    assert "changed since the scan" in changed["errors"][0]
+
+    Path(big).unlink()
+    gone = _post(db, "apply", **body)
+    assert gone["ok"] is False and gone["moved"] == 0
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()
+
+
+def test_api_undo_keeps_the_record_when_another_photo_has_the_name(tmp_path):
+    db, small, _big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    applied = _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))
+    assert applied["moved"] == 1
+    Path(small).write_bytes(b"newcomer")
+
+    refused = _post(db, "undo", group_id=group_id)
+    assert refused["ok"] is False
+    assert "another file has this name now" in refused["errors"][0]
+    assert Path(small).read_bytes() == b"newcomer"
+
+    Path(small).unlink()
+    undone = _post(db, "undo", group_id=group_id)
+    assert undone["restored"] == 1
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()
+
+
+def test_api_apply_compares_the_pictures_and_not_the_records(tmp_path, monkeypatch):
+    """A later run stored the hash of the replaced photo; the plan is older."""
+    db, small, big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    other = "0f0f0f0f0f0f0f0f"
+    _record(db, Path(big), other)
+    monkeypatch.setattr(
+        "pyimgtag.dedup.measure_image",
+        lambda path: (other if str(path) == big else HASH_A, 10, 10),
+    )
+    body = {"group_ids": [group_id], "move_to": str(tmp_path / "q")}
+
+    report = _post(db, "apply", **body)
+    assert report["ok"] is False and report["moved"] == 0
+    assert "is not like" in report["errors"][0]
+
+    db.set_phash(big, other, None, None)
+    unknown = _post(db, "apply", **body)
+    assert unknown["ok"] is False and unknown["moved"] == 0
+    assert "size in pixels of big.jpg is not known" in unknown["errors"][0]
+    assert Path(small).exists() and Path(big).exists()
+    db.close()
+
+
+def test_api_undo_waits_for_the_quarantine_when_the_name_is_taken(tmp_path):
+    db, small, _big = _seeded_db(tmp_path)
+    group_id = db.list_dedup_groups()[0]["id"]
+    applied = _post(db, "apply", group_ids=[group_id], move_to=str(tmp_path / "q"))
+    assert applied["moved"] == 1
+    (tmp_path / "q").rename(tmp_path / "away")
+    Path(small).write_bytes(b"newcomer")
+    _record(db, Path(small), HASH_A)
+
+    refused = _post(db, "undo", group_id=group_id)
+    assert refused["ok"] is False
+    assert "not reachable" in refused["errors"][0]
+
+    (tmp_path / "away").rename(tmp_path / "q")
+    Path(small).unlink()
+    undone = _post(db, "undo", group_id=group_id)
+    assert undone["restored"] == 1
+    assert Path(small).read_bytes() == b"x" * 100
+    db.close()
+
+
+def test_api_apply_does_not_tag_a_replaced_photos_original(tmp_path, monkeypatch):
+    db = ProgressDB(db_path=tmp_path / "progress.db")
+    kept, original = tmp_path / "a.jpg", tmp_path / "Photos.photoslibrary/originals/a.jpg"
+    original.parent.mkdir(parents=True)
+    kept.write_bytes(b"x" * 900)
+    original.write_bytes(b"x" * 100)
+    members = [_record(db, kept, HASH_A), _record(db, original, HASH_A)]
+    db.replace_unresolved_dedup_groups([("duplicate", members)], 5)
+    (group,) = db.list_dedup_groups()
+    original.write_bytes(b"another picture")
+
+    body = {"group_ids": [group["id"]], "move_to": str(tmp_path / "q")}
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+
+    assert result["tagged"] == 0
+    assert "left in place" in result["errors"][0]
+    assert not any(m["action"] for m in db.get_dedup_group(group["id"])["members"])
+    db.close()
+
+
+def test_api_apply_keeps_a_group_open_while_its_photos_original_is_away(tmp_path):
+    db = ProgressDB(db_path=tmp_path / "progress.db")
+    kept, copy = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    original = tmp_path / "Photos.photoslibrary/originals/a.jpg"
+    original.parent.mkdir(parents=True)
+    for path, size in ((kept, 900), (copy, 200), (original, 100)):
+        path.write_bytes(b"x" * size)
+    members = [_record(db, path, HASH_A) for path in (kept, copy, original)]
+    db.replace_unresolved_dedup_groups([("duplicate", members)], 5)
+    (group,) = db.list_dedup_groups()
+    original.rename(tmp_path / "offloaded")
+    body = {"group_ids": [group["id"]], "move_to": str(tmp_path / "q")}
+
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+
+    assert (result["moved"], result["tagged"]) == (1, 0)
+    assert "only in iCloud" in result["errors"][0]
+    assert len(db.list_dedup_groups()) == 1
+    (tmp_path / "offloaded").rename(original)
+    result = _client(db).post("/dedup/api/apply", json=body).json()
+    assert (result["tagged"], result["errors"]) == (1, [])
+    assert db.list_dedup_groups() == []
     db.close()
