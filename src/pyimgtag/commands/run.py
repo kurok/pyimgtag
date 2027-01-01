@@ -236,11 +236,24 @@ def _write_run_outputs(
     args: argparse.Namespace,
     vocabulary: Vocabulary | None = None,
 ) -> None:
-    """Write the result files.
+    """Write the result files, each one also when another cannot be written.
 
     Raises:
-        OSError: If one of them cannot be written.
+        OSError: If one or more of them cannot be written.
     """
+    problems: list[str] = []
+    for write in (_write_json_outputs, _write_csv_output):
+        try:
+            write(results, args, vocabulary)
+        except OSError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise OSError("; ".join(problems))
+
+
+def _write_json_outputs(
+    results: list[ImageResult], args: argparse.Namespace, vocabulary: Vocabulary | None
+) -> None:
     if args.output_json:
         write_json(results, args.output_json)
         print(f"Wrote {len(results)} results to {args.output_json}", file=sys.stderr)
@@ -257,6 +270,11 @@ def _write_run_outputs(
                 encoding="utf-8",
             )
             print(f"Wrote vocabulary mapping report to {report}", file=sys.stderr)
+
+
+def _write_csv_output(
+    results: list[ImageResult], args: argparse.Namespace, _vocabulary: Vocabulary | None
+) -> None:
     if args.output_csv:
         write_csv(results, args.output_csv)
         print(f"Wrote {len(results)} results to {args.output_csv}", file=sys.stderr)
