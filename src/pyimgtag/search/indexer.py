@@ -19,11 +19,14 @@ class IndexStats:
     embedded: int = 0
     skipped: int = 0
     failed: int = 0
+    removed: int = 0
     errors: list[tuple[Path, str]] = field(default_factory=list)
 
     def summary(self) -> str:
         """One line for the terminal."""
         parts = [f"{self.embedded} embedded", f"{self.skipped} unchanged"]
+        if self.removed:
+            parts.append(f"{self.removed} removed")
         if self.failed:
             parts.append(f"{self.failed} failed")
         return ", ".join(parts)

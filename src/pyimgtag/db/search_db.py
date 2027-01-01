@@ -111,6 +111,19 @@ class SearchDB:
         ).fetchone()
         return self._from_blob(row[0]) if row else None
 
+    def embedded_paths(self) -> list[str]:
+        """Every path that has an embedding."""
+        rows = self._conn.execute("SELECT file_path FROM image_embeddings").fetchall()
+        return [r[0] for r in rows]
+
+    def delete_embeddings(self, paths: list[str]) -> int:
+        """Delete the embeddings of *paths*; returns the row count."""
+        with self._conn:
+            cur = self._conn.executemany(
+                "DELETE FROM image_embeddings WHERE file_path = ?", [(p,) for p in paths]
+            )
+        return int(cur.rowcount or 0)
+
     def clear_embeddings(self, model: str | None = None) -> int:
         """Delete every embedding (or every one for *model*); returns the row count."""
         if model is None:

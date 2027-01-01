@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **digiKam import check** (#537): `run-controls.py` imports all control photos into fresh darktable and digiKam catalogs. The docs list what each reader shows, and say that digiKam has no importer for the `export --format digikam` file.
 
 ### Fixed
+- **Windows service recipe** (#541): the printed `schtasks` line was split at the space of a path in PowerShell. The recipe now uses `Register-ScheduledTask`, works in Windows PowerShell and PowerShell 7, and its task starts no dashboard and has no time limit.
+- **Removed photos stayed in the search index** (#541): `index --input-dir` now drops the files that were deleted from that folder, and keeps those of a folder that is missing, empty or unreadable, of a Photos library, and files with an `.icloud` placeholder.
+- **RAW files without an embedded JPEG** (#541) could not be indexed and had no web thumbnail, although `rawpy` was installed. Both now decode them, as `run` does.
 - **Web pages** (#539): faces, search results, event covers, timeline bars and map markers work from the keyboard; failed tag, rename and dedup saves keep what you typed; an empty library is no longer reported as a filter with no matches; the map shows photos at the poles; and dedup undo says where a quarantined copy stays and which copies are in the Trash.
 - **digiKam keyword imports** (#357) now use slash-separated paths in `TagsList` for embedded XMP and sidecars. Lightroom paths keep their pipe separators.
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.

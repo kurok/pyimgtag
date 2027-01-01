@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
 
+from pyimgtag.db.progress_db import DatabaseNotFoundError
 from pyimgtag.progress_db import ProgressDB
 from pyimgtag.text_fit import elide_path
 
@@ -37,6 +40,24 @@ def _load_embedder(args: argparse.Namespace):  # type: ignore[no-untyped-def]
         return None
 
 
+def _drop_removed(db: ProgressDB, input_dir: str) -> int:
+    """Take the files deleted from *input_dir* out of the index.
+
+    A busy database must not hide what the run has stored before.
+    """
+    from pyimgtag.cleanup_drift import gone_below
+
+    root = Path(input_dir).expanduser().resolve()  # as the scan stores it
+    try:
+        return db.delete_embeddings(gone_below(root, db.embedded_paths()))
+    except sqlite3.OperationalError as exc:
+        print(
+            f"Warning: deleted files stay in the index, the next run tries again: {exc}",
+            file=sys.stderr,
+        )
+        return 0
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     """Execute the index subcommand."""
     from pyimgtag.search.indexer import build_index
@@ -48,6 +69,16 @@ def cmd_index(args: argparse.Namespace) -> int:
         return 1
     if not paths:
         print("No images found to index.", file=sys.stderr)
+        # The last photo of the folder may just have been deleted. Without a
+        # database there is nothing to remove, and none is made for that.
+        if args.input_dir:
+            with (
+                contextlib.suppress(DatabaseNotFoundError),
+                ProgressDB(db_path=args.db, must_exist=True) as db,
+            ):
+                removed = _drop_removed(db, args.input_dir)
+                if removed:
+                    print(f"{removed} removed", file=sys.stderr)
         return 0
 
     embedder = _load_embedder(args)
@@ -71,6 +102,9 @@ def cmd_index(args: argparse.Namespace) -> int:
             limit=args.limit,
             on_progress=_progress,
         )
+        if args.input_dir:
+            # Files deleted from the scanned folder leave the index too.
+            stats.removed = _drop_removed(db, args.input_dir)
 
     for path, error in stats.errors[:10]:
         print(f"  {path}: {error}", file=sys.stderr)
