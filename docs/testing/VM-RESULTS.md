@@ -183,7 +183,7 @@ The misses were `clock` on a motion-blurred clock, which the model read as a nig
 
 1 January 2027, macOS 27.2 with Photos 12.0 in a virtual Mac (`VirtualMac2,1`), Python 3.12.16. The library was new, without iCloud or an Apple account, and held only images made for the test and the face photos named [above](#library-workflows-with-real-models). Only the tagging model was a stand-in. Reproduce it with [`scripts/native/check.py`](LOCAL-TESTING.md#native-macos-checks).
 
-17 scenarios checked 157 claims and all held. All but `import-people` and `no-screen` ran on the final code. Those two ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
+19 scenarios checked 178 claims and all held. 17 of them ran on commit `923ddcf`, after which only this page changed. `import-people` and `no-screen` ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
 
 ### Write into Photos and press Ctrl-C
 
@@ -193,13 +193,18 @@ Ctrl-C was pressed in a real terminal while `osascript` waited for Photos to sta
 
 ### Albums for events
 
-`events apply --photos-albums` made one album for each event, added to an album made by hand without taking anything out, and changed nothing when repeated. A dry run made no album. Two events of one name got two albums. Before the fix, their photos were mixed in one.
+`events apply --photos-albums` made one album for each event, added to an album made by hand without taking anything out, and changed nothing when repeated. A dry run made no album. Two events of one name got two albums, also when the names differ only in case. Before the fix, their photos were mixed in one.
 
 ### Delete on the Edit page
 
 | Check | Result |
 |---|---|
-| A dialog is open in Photos | All 3 deletes refused, all photos and rows kept |
+| A dialog is open in Photos, as a sheet | All 3 deletes refused, all photos and rows kept |
+| A dialog of Photos in a window of its own | Refused, photo kept |
+| The cursor is in the title field of the Info panel, with half a title typed | Refused, photo and text kept |
+| Finder is brought to the front again and again, with a file selected | All 3 refused. The file, all photos and rows kept. Later all 3 deleted |
+| Photos asks about another photo than the marked one | Answered with Cancel, photo kept. Checked with that part of the script alone |
+| Another photo is marked after the page was loaded | 409, nothing started |
 | Retry, with the Info panel open and the first-delete explanation | 3 of 3 deleted, no dialog left open |
 | Second job or prune while one runs | `job_already_running` |
 | Automation refused | `automation_denied`, photo and row kept |
@@ -208,8 +213,10 @@ Ctrl-C was pressed in a real terminal while `osascript` waited for Photos to sta
 | A marked file in a folder, with the name of another photo in Photos | Left out as `not_in_photos_library`. The photo, the file and its row kept. The page counted it before the start |
 | A marked original of another library | `photo_not_in_library`. Nothing deleted, file and row kept |
 | The same, when Photos has a photo whose file name is that id | `photo_not_in_library`. That photo kept |
-| A marked original of a copy of the open library | **Deleted in the open library**: a copy has the same ids. The file in the copy stayed |
+| A marked original in a copy of the library package | **Deleted in the open library**: a copy has the same ids. The page names the copy. The file in the copy stayed |
 | A marked original of the open library, together with the first two of these | Deleted, and no other photo went |
+
+pyimgtag presses the *Delete Photo* item in the menu of Photos through Accessibility. It finds the item by its shortcut. By hand, the same press also worked with Photos in German. Photos disables the item while another app is in front or a dialog is open, but not while a text field is in use, so pyimgtag checks that itself.
 
 With the version before the fix, the page reported 3 of 3 as deleted in the first case and removed the rows, while Photos still had all three photos. A later version deleted them, but looked for the file name: in the case with a file in a folder it deleted the other photo of that name.
 
@@ -246,6 +253,7 @@ The installed agent tagged a photo that was there and a new one, each once. laun
 ### Without the optional parts
 
 With no extra installed and no ExifTool, `run` worked. `run --write-exif`, `faces scan`, `faces capture-names` and `review` exited with an error that names what is missing, and changed no photo.
+
 ## Dashboard with a real model
 
 1 January 2027, on a macOS host: Python 3.12, headless Chromium, and `gemma4:e4b` (ID `dc35e8d9c606`) in an Ollama container on CPU. `tests/e2e/workflows/test_web_dashboard_real_model.py` passed both of its tests in under three minutes. A run of four synthetic pictures was paused, resumed, stopped and started again, with the expected counters and database rows. A refused action was shown after another run. It runs only when `PYIMGTAG_E2E_OLLAMA_URL` names a server.
