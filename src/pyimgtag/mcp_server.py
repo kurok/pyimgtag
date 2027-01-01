@@ -732,11 +732,13 @@ def serve_stdio(
     Raises:
         ImportError: If the ``[mcp]`` extra is not installed.
     """
-    import anyio
-
     server = build_server(
         db_path, enable_writes=enable_writes, export_root=export_root, model_dir=model_dir
     )
+    # anyio comes with the [mcp] extra. Imported only now, so that without the
+    # extra the message names it and not one of its modules.
+    import anyio
+
     try:
         anyio.run(_serve_stdio_until_answered, server)
     finally:
