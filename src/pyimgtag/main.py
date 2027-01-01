@@ -949,7 +949,8 @@ def _add_faces_subcommand(subparsers: Any) -> None:
         "apply",
         help="Write person keywords to image metadata",
         description="Write person keywords to image metadata. Exits 1 when a write failed. "
-        "A photo that may be only in iCloud is skipped, which is no failure.",
+        "A photo that may be only in iCloud is skipped, which is no failure. A Photos library "
+        "that is not there, as when its drive is not connected, is one.",
     )
     faces_apply.add_argument("--db", help=_DEFAULT_DB_HELP)
     faces_apply.add_argument(
@@ -1425,7 +1426,8 @@ def _add_events_subcommand(subparsers: Any) -> None:
         help="Materialize events as albums",
         description="Materialize events as albums, folders or keywords. Exits 1 when an album, "
         "a link, a copy or a keyword write failed. A photo that may be only in iCloud is "
-        "skipped, which is no failure.",
+        "skipped, which is no failure. With --copy, a Photos library that is not there, as "
+        "when its drive is not connected, is one.",
     )
     apply_p.add_argument("--db", help=_DEFAULT_DB_HELP)
     apply_target = apply_p.add_mutually_exclusive_group()

@@ -186,6 +186,19 @@ def test_events_apply_keywords_skips_photos_that_are_only_in_icloud(tmp_path, ca
     assert err.splitlines()[-1] == "wrote 0 keyword(s); 0 failed; 1 skipped."
 
 
+@pytest.mark.parametrize("state", ["away", "empty"])
+def test_events_apply_export_fails_when_the_library_is_away(tmp_path, capsys, state):
+    package = tmp_path / "L.photoslibrary"
+    if state == "empty":
+        package.mkdir()
+    path = str(package / "originals" / "A" / "a.heic")
+    args = argparse.Namespace(export_dir=str(tmp_path / "out"), copy=True, dry_run=False)
+    with ProgressDB(db_path=tmp_path / "test.db") as db:
+        with patch.object(db, "event_paths", return_value=[path]):
+            assert _apply_export(args, db, [{"id": 1, "name": "Trip"}]) == 1
+    assert capsys.readouterr().err.endswith("; 0 photo(s) copied, 0 skipped, 1 failed.\n")
+
+
 def test_events_apply_export_disambiguates_colliding_basenames(tmp_path):
     d1 = tmp_path / "cam1"
     d2 = tmp_path / "cam2"

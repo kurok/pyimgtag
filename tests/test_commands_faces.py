@@ -9,6 +9,7 @@ import threading
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from pyimgtag.commands.faces import (
@@ -840,6 +841,20 @@ class TestHandleFacesApplyMore:
             assert _handle_faces_apply(args) == 1
         last = capsys.readouterr().err.splitlines()[-1]
         assert last == "Wrote person keywords to 2/5 image(s); 1 failed; 2 skipped."
+
+    @pytest.mark.parametrize("state", ["away", "empty"])
+    def test_a_library_that_is_away_is_a_failure(self, tmp_path, capsys, state):
+        """Its drive is not connected: nothing was written, and nothing is in iCloud."""
+        package = tmp_path / "L.photoslibrary"
+        if state == "empty":
+            package.mkdir()
+        for name in ("a.heic", "b.heic"):
+            self._setup_person_with_face(tmp_path, image=str(package / "originals" / "A" / name))
+        args = _make_args(db=str(tmp_path / "test.db"), write_exif=True)
+        with patch("pyimgtag.commands.faces._write_person_keywords", return_value="not found"):
+            assert _handle_faces_apply(args) == 1
+        last = capsys.readouterr().err.splitlines()[-1]
+        assert last == "Wrote person keywords to 0/2 image(s); 2 failed."
 
     def test_dry_run_does_not_count_what_it_would_skip(self, tmp_path, capsys):
         db_path, _ = self._photos_on_and_off_the_disk(tmp_path)

@@ -300,9 +300,14 @@ ICLOUD_SKIP_NOTE = "skipped, it may be only in iCloud (the file is not on this d
 def only_in_icloud(path: str) -> bool:
     """True when the file is not on the disk and macOS may have taken it off.
 
-    A command that writes to photos skips such a file: that is no failed write.
+    A command that writes to photos skips such a file: that is no failed write. When
+    the library itself is away or empty, its drive may not be connected. Then the
+    write has failed.
     """
-    return not _may_be_on_disk(path) and _may_be_in_icloud(Path(path))
+    if _may_be_on_disk(path):
+        return False
+    package = photos_package(Path(path))
+    return _has_placeholder(Path(path)) or (package is not None and _in_use(str(package)))
 
 
 def gone_below(root: Path, paths: Iterable[str]) -> list[str]:

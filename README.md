@@ -820,7 +820,8 @@ again, repeat `faces apply` and `events apply`. Both exit 1 when a keyword write
 failed, also when others worked, and the last line says how many failed. A file
 that is missing from a Photos library, or that has an `.icloud` file in its
 place, may be only in iCloud: it is skipped and counted as skipped, not as
-failed. Any other missing file is a failure.
+failed. Any other missing file is a failure, and so is every photo of a library
+that is not there, as when its drive is not connected.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -1039,7 +1040,8 @@ merging. You can repeat the command: it skips the links and copies it made
 before. With `--copy` it knows a copy only while the photo is unchanged. After
 you edit or tag the photo, the next run adds a second copy. The command exits 1
 when a link or a copy failed, also when others worked. `--copy` skips photos that
-may be only in iCloud.
+may be only in iCloud. Photos of a library that is not there, as when its drive
+is not connected, count as failed.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.
