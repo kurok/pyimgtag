@@ -58,6 +58,21 @@ _run_exiftool = exiftool.run
 # translate() replaces the two characters simultaneously, only in TagsList.
 _DIGIKAM_PATH = str.maketrans({SEPARATOR: "/", "/": "／"})
 
+#: IPTC IIM limits each keyword to this many bytes.
+_IPTC_KEYWORD_BYTES = 64
+
+
+def _iptc_keywords(keywords: list[str]) -> list[str]:
+    """Shorten *keywords* to what IPTC can hold, on a character boundary.
+
+    ExifTool cuts a longer value itself, but only on writing and in the middle
+    of a multi-byte character. The full text then never matches the stored one,
+    so every merge would add one more copy.
+    """
+    cut = (kw.encode()[:_IPTC_KEYWORD_BYTES].decode(errors="ignore") for kw in keywords)
+    return list(dict.fromkeys(cut))
+
+
 def _xmp_keyword_args(
     keywords: list[str] | None, paths: list[str] | None, *, merge: bool
 ) -> list[str]:
@@ -172,12 +187,12 @@ def write_exif_description(
         # (remove-then-add avoids duplicate entries on re-runs).
         if _write_iptc:
             if merge:
-                for kw in keywords:
+                for kw in _iptc_keywords(keywords):
                     args.append(f"-IPTC:Keywords-={kw}")
                     args.append(f"-IPTC:Keywords+={kw}")
             else:
                 args.append("-IPTC:Keywords=")
-                for kw in keywords:
+                for kw in _iptc_keywords(keywords):
                     args.append(f"-IPTC:Keywords={kw}")
         if _write_exif_fields and not merge:
             # XPKeywords is a semicolon-separated single string, not a list:

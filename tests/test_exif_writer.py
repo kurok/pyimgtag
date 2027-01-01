@@ -270,6 +270,18 @@ class TestWriteExifDescriptionFormats:
                 # XPKeywords skipped entirely in merge mode.
                 assert not any(a.startswith("-XPKeywords") for a in cmd)
 
+    @pytest.mark.parametrize("merge", [False, True])
+    def test_iptc_keywords_are_cut_at_64_bytes_between_letters(self, merge):
+        """ExifTool cuts in the middle of a letter, and a merge then never matches."""
+        long = "x" + "Ó" * 60  # byte 64 is the first half of a letter
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with self._patch_run(_make_completed_process(0)) as mock_run:
+                write_exif_description("/p/photo.jpg", keywords=[long, long + "!"], merge=merge)
+        values = [a for a in mock_run.call_args_list[0][0][0] if a.startswith("-IPTC:Keywords")]
+        cut = "x" + "Ó" * 31
+        expected = [f"-={cut}", f"+={cut}"] if merge else ["=", f"={cut}"]
+        assert values == [f"-IPTC:Keywords{value}" for value in expected]
+
     def test_no_merge_clears_keywords(self):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             with self._patch_run(_make_completed_process(0)) as mock_run:
