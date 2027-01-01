@@ -13,9 +13,6 @@ import pytest
 
 from pyimgtag import service_units as su
 
-# Windows PowerShell 5.1 and PowerShell 7 pass arguments differently: check both.
-_SHELLS = [name for name in ("powershell", "pwsh") if shutil.which(name)]
-
 ARGV = ["watch", "--input-dir", "/Pics/my photos", "--interval", "60", "--install-service"]
 
 
@@ -144,7 +141,7 @@ def test_install_windows_prints_recipe_only(tmp_path, capsys):
         su.install_service(ARGV, platform="Windows", home=tmp_path, runner=runner, python="py") == 0
     )
     err = capsys.readouterr().err
-    assert "schtasks --% /Create" in err and "pyimgtag watch" in err
+    assert "Register-ScheduledTask -TaskName 'pyimgtag watch'" in err
     assert runner.calls == []
     assert not list(tmp_path.iterdir())
 
@@ -179,7 +176,9 @@ def test_uninstall_when_missing_is_noop(tmp_path, capsys):
 
 def test_uninstall_windows_prints_recipe(tmp_path, capsys):
     assert su.uninstall_service(platform="Windows", home=tmp_path, runner=_Runner()) == 0
-    assert "schtasks /Delete" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Stop-ScheduledTask -TaskName 'pyimgtag watch'" in err
+    assert "Unregister-ScheduledTask -TaskName 'pyimgtag watch' -Confirm:$false" in err
 
 
 class _FailingRunner(_Runner):
@@ -336,48 +335,80 @@ def test_watch_install_service_exits_non_zero_on_failure(tmp_path, monkeypatch, 
 
 
 def _recipe_line(argv: list[str]) -> str:
-    return next(line.strip() for line in su._windows_recipe(argv).splitlines() if "/Create" in line)
+    recipe = su._windows_recipe(argv)
+    return next(ln.strip() for ln in recipe.splitlines() if "Register-ScheduledTask -" in ln)
 
 
-# Only Windows hands the line after "--%" to a program as written. Elsewhere the
-# test is not defined, because a skip counts as a difference in the Docker run.
+#: A path with everything that could end a string or split a line.
+_AWKWARD = "C:\\My Photos & O'Brien \u2019 %TEMP% $x `y"
+_PROGRAM = "C:\\Program Files\\py.exe"
+
+
+def test_the_windows_recipe_registers_a_task_with_single_quoted_strings():
+    line = _recipe_line([_PROGRAM, "-m", "pyimgtag", "watch", "--input-dir", "C:\\a b\\O'B\u2019"])
+    assert line == (
+        "Register-ScheduledTask -TaskName 'pyimgtag watch' -RunLevel Limited "
+        "-Trigger (New-ScheduledTaskTrigger -AtLogOn) "
+        "-Action (New-ScheduledTaskAction -Execute '\"C:\\Program Files\\py.exe\"' "
+        "-Argument '-m pyimgtag watch --input-dir \"C:\\a b\\O''B\u2019\u2019\" --no-web') "
+        "-Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) "
+        "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)"
+    )
+
+
+def test_the_windows_recipe_needs_no_schtasks_and_has_no_length_limit():
+    recipe = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "x" * 300])
+    assert "schtasks" not in recipe and "--%" not in recipe and "261" not in recipe
+    assert "x" * 300 in recipe
+
+
+# The cmdlets exist on Windows only. Elsewhere the test is not defined, because a
+# skip counts as a difference in the Docker run.
 if sys.platform == "win32":
+    # Stands in for the one cmdlet that would create a task; the ones that build
+    # the action, the trigger and the settings are the real ones.
+    _CAPTURE = """\
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+$ErrorActionPreference = 'Stop'
+function Register-ScheduledTask {
+    param($TaskName, $RunLevel, $Trigger, $Action, $Settings)
+    ConvertTo-Json @{
+        name = $TaskName; level = "$RunLevel"; trigger = $Trigger.CimClass.CimClassName
+        execute = $Action.Execute; argument = $Action.Arguments
+        limit = $Settings.ExecutionTimeLimit
+        battery = @($Settings.DisallowStartIfOnBatteries, $Settings.StopIfGoingOnBatteries)
+    }
+}
+"""
 
-    @pytest.mark.parametrize("shell", _SHELLS)
-    def test_the_windows_recipe_reaches_schtasks_whole_from_powershell(shell, tmp_path):
-        """The recipe says PowerShell, where a backslash does not escape a quote."""
-        echo = tmp_path / "echo.py"
-        echo.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
-        argv = [
-            "C:\\Program Files\\py.exe",
-            "-m",
-            "pyimgtag",
-            "watch",
-            "--input-dir",
-            "C:\\My Photos",
-        ]
-        line = _recipe_line(argv).replace("schtasks", f"& '{sys.executable}' '{echo}'", 1)
+    @pytest.mark.parametrize("shell", ["powershell", "pwsh"])
+    def test_the_windows_recipe_builds_the_action_in_powershell(shell, tmp_path):
+        if not shutil.which(shell):
+            pytest.skip(f"{shell} is not installed")
+        arguments = ["-m", "pyimgtag", "watch", "--input-dir", _AWKWARD]
         script = tmp_path / "recipe.ps1"
-        script.write_text(line + "\n", encoding="utf-8-sig")
+        script.write_text(
+            _CAPTURE + _recipe_line([_PROGRAM, *arguments]) + "\n", encoding="utf-8-sig"
+        )
 
         done = subprocess.run(
             [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
             capture_output=True,
-            text=True,
-            timeout=120,
+            timeout=180,
             check=False,
         )
 
         assert done.returncode == 0, done.stderr
-        received = json.loads(done.stdout)
-        assert received[received.index("/TR") + 1] == subprocess.list2cmdline([*argv, "--no-web"])
-        assert received[received.index("/TN") + 1] == "pyimgtag watch"
-
-
-def test_the_windows_recipe_stops_powershell_from_reading_the_quotes():
-    line = _recipe_line(["py", "-m", "pyimgtag", "watch", "--input-dir", "C:\\My Photos"])
-    assert line.startswith("schtasks --% /Create ")
-    assert line.endswith(r'''/TR "py -m pyimgtag watch --input-dir \"C:\My Photos\" --no-web"''')
+        task = json.loads(done.stdout.decode("utf-8-sig"))
+        assert task == {
+            "name": "pyimgtag watch",
+            "level": "Limited",
+            "trigger": "MSFT_TaskLogonTrigger",
+            "execute": f'"{_PROGRAM}"',
+            "argument": subprocess.list2cmdline([*arguments, "--no-web"]),
+            "limit": "PT0S",
+            "battery": [False, False],
+        }
 
 
 def test_the_windows_task_starts_no_dashboard_unless_asked_for():
@@ -385,18 +416,7 @@ def test_the_windows_task_starts_no_dashboard_unless_asked_for():
     assert "--no-web" not in _recipe_line(su.service_argv(["watch", "--web"], python="py"))
 
 
-def test_the_windows_recipe_gives_no_cmd_exe_variant():
-    """Quotes inside /TR end cmd.exe's own quoting, so "&" would split the line."""
-    assert "cmd.exe" not in su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
-
-
 def test_the_windows_recipe_warns_about_a_percent_sign():
     plain = su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
     percent = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "%HOME%"])
     assert "percent sign" not in plain and "percent sign" in percent
-
-
-def test_the_windows_recipe_says_when_the_command_is_too_long_for_schtasks():
-    short = su._windows_recipe(["py", "-m", "pyimgtag", "watch"])
-    long = su._windows_recipe(["py", "-m", "pyimgtag", "watch", "--input-dir", "x" * 261])
-    assert "261" not in short and "261" in long

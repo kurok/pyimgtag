@@ -96,9 +96,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --upgrade pip build
           python -m build --wheel --outdir C:\pw\dist
-          python -m venv C:\pw\venv
+          # A space in the path, as in "C:\Program Files".
+          python -m venv "C:\pw\py env"
           $wheel = (Get-ChildItem C:\pw\dist\*.whl).FullName
-          C:\pw\venv\Scripts\python -m pip install "$wheel[heic,review,dedup,vocab,mcp]"
+          & "C:\pw\py env\Scripts\python" -m pip install "$wheel[heic,review,dedup,vocab,mcp]"
 
       - name: Install exiftool
         shell: pwsh
@@ -106,7 +107,7 @@ jobs:
 
       - name: Run the acceptance checks
         shell: pwsh
-        run: C:\pw\venv\Scripts\python scripts\ux\windows_acceptance.py C:\pw\work
+        run: '& "C:\pw\py env\Scripts\python" scripts\ux\windows_acceptance.py C:\pw\work'
 
       - name: Upload the report
         if: always()

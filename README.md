@@ -1062,7 +1062,7 @@ pyimgtag watch --input-dir ~/Pictures/exported --interval 600 --install-service
 # Linux — writes ~/.config/systemd/user/pyimgtag-watch.service and `systemctl --user enable --now`s it
 pyimgtag watch --input-dir ~/Pictures/exported --interval 600 --install-service
 
-# Windows — prints a Task Scheduler (schtasks) recipe for PowerShell; no automation in this version
+# Windows — prints a Register-ScheduledTask line for an elevated PowerShell; no automation
 pyimgtag watch --input-dir C:\Photos --install-service
 
 # Remove exactly what install created (unit file + unload/disable), nothing else

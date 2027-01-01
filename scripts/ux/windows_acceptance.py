@@ -43,6 +43,8 @@ NAMES = ["закат.jpg", "café ü.jpg", "写真.jpg"]
 FOLDER = "Фото Архив Ünï 日本"
 TASK = "pyimgtag watch"
 XP_KEYWORDS = 0x9C9E
+#: Windows PowerShell 5.1 and PowerShell 7: the recipe must work in both.
+SHELLS = ("powershell", "pwsh")
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -204,15 +206,23 @@ def watching(args: list[str], log: Path, cwd: Path) -> Iterator[subprocess.Popen
             process.wait(30)
 
 
-def powershell(command_file: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # nosec B603 B607
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(command_file)],
+def powershell(shell: str, work: Path, lines: str) -> str:
+    """Run *lines* in *shell*; its output, or an error with what it said."""
+    script = work / "task.ps1"
+    script.write_text(
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new()\n"
+        f"$ErrorActionPreference = 'Stop'\n{lines}\n",
+        encoding="utf-8-sig",
+    )
+    done = subprocess.run(  # nosec B603
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         capture_output=True,
-        text=True,
-        errors="replace",
         timeout=180,
         check=False,
     )
+    out = done.stdout.decode("utf-8-sig", "replace")
+    expect(done.returncode == 0, f"{shell}: {lines}\n{out}{done.stderr.decode('utf-8', 'replace')}")
+    return out
 
 
 def schtasks(*args: str) -> subprocess.CompletedProcess[str]:
@@ -411,11 +421,11 @@ class Checks:
         return "the lock of a killed watch does not block the next one"
 
     @contextlib.contextmanager
-    def _printed_task(self) -> Iterator[tuple[str, str, Path]]:
-        """Create the task with the printed line; yield that line, the command and a photo.
+    def _printed_task(self, shell: str) -> Iterator[tuple[str, ET.Element, Path]]:
+        """Create the task with the printed line; yield that line, its XML and a photo.
 
-        The task is removed again. A task of the same name that was there before
-        is not touched.
+        The task is removed again with the printed removal lines. A task of the
+        same name that was there before is not touched.
         """
         if not WINDOWS:
             raise Skipped("Task Scheduler is a Windows service manager")
@@ -423,7 +433,8 @@ class Checks:
             schtasks("/Query", "/TN", TASK).returncode != 0,
             f"a task named {TASK} exists already: not touching it",
         )
-        folder = self.work / "svc photos"
+        # A space, "&" and a typographic quote: each has broken a command line.
+        folder = self.work / "svc & o\u2019neil photos"
         image = folder / "закат.jpg"
         picture(image)  # a new picture each time, so the task has something to tag
         args = ["--input-dir", str(folder), "--db", str(self.work / "svc.db")]
@@ -431,48 +442,61 @@ class Checks:
         done = cli("watch", *args, "--install-service", cwd=self.work)
         ok(done)
         recipe = done.stderr.decode("utf-8")
-        create = next(line.strip() for line in recipe.splitlines() if "/Create" in line)
-        script = self.work / "create-task.ps1"
-        script.write_text(create + "\nexit $LASTEXITCODE\n", encoding="utf-8-sig")
+        create = next(ln.strip() for ln in recipe.splitlines() if "Register-ScheduledTask -" in ln)
+        removal = cli("watch", "--uninstall-service", cwd=self.work)
+        ok(removal)
+        remove = "\n".join(
+            ln.strip()
+            for ln in removal.stderr.decode("utf-8").splitlines()
+            if "-ScheduledTask -" in ln
+        )
         try:
-            made = powershell(script)
-            expect(made.returncode == 0, f"{create}\n{made.stdout}{made.stderr}")
-            xml = schtasks("/Query", "/TN", TASK, "/XML").stdout
-            space = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
-            action = ET.fromstring(xml[xml.index("<Task") :]).find(".//t:Exec", space)  # nosec B314
-            stored = " ".join(
-                action.findtext(f"t:{part}", "", space) for part in ("Command", "Arguments")
-            )
-            yield create, stored, image
+            powershell(shell, self.work, create)
+            xml = powershell(shell, self.work, f"Export-ScheduledTask -TaskName '{TASK}'")
+            yield create, ET.fromstring(xml[xml.index("<Task") :]), image  # nosec B314
+            powershell(shell, self.work, remove)
+            expect(schtasks("/Query", "/TN", TASK).returncode != 0, f"still there after {remove}")
         finally:
+            # Our own task, if a step above failed before it was removed.
             schtasks("/End", "/TN", TASK)
             schtasks("/Delete", "/TN", TASK, "/F")
-        expect(schtasks("/Query", "/TN", TASK).returncode != 0, "the task is still there")
 
     def the_printed_task_recipe_stores_the_whole_command(self) -> str:
-        with self._printed_task() as (create, stored, image):
-            expect(str(image.parent) in stored and "--no-web" in stored, stored)
-            expect(stored.replace('"', "").startswith(sys.executable), stored)
-        return f"{create}\n          stored: {stored}\n          task removed"
+        found = []
+        space = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        for shell in SHELLS:
+            with self._printed_task(shell) as (create, task, image):
+                command = task.findtext(".//t:Exec/t:Command", "", space)
+                arguments = task.findtext(".//t:Exec/t:Arguments", "", space)
+                expect(command.strip('"') == sys.executable, command)
+                expect(f'--input-dir "{image.parent}"' in arguments, arguments)
+                expect("--no-web" in arguments, arguments)
+                limit = task.findtext(".//t:Settings/t:ExecutionTimeLimit", "", space)
+                expect(limit == "PT0S", f"time limit {limit}")
+                level = task.findtext(".//t:Principal/t:RunLevel", "LeastPrivilege", space)
+                expect(level == "LeastPrivilege", f"run level {level}")
+                found.append(f"{shell}: {command} {arguments}")
+        return f"{create}\n          " + "\n          ".join(found)
 
     def the_started_task_tags_a_photo(self) -> str:
         # An at-logon task runs only while its user is logged on. Where it does not
         # start, this check fails: starting the command by hand proves something else.
-        with self._printed_task() as (_create, _stored, image):
-            ran = schtasks("/Run", "/TN", TASK)
-            expect(ran.returncode == 0, ran.stdout + ran.stderr)
-            wait_for(
-                lambda: tagged(image),
-                lambda: schtasks("/Query", "/TN", TASK, "/V", "/FO", "LIST").stdout,
-            )
-        return "schtasks /Run started the task and it tagged the photo; task removed"
+        for shell in SHELLS:
+            with self._printed_task(shell) as (_create, _task, image):
+                ran = schtasks("/Run", "/TN", TASK)
+                expect(ran.returncode == 0, ran.stdout + ran.stderr)
+                wait_for(
+                    lambda: tagged(image),
+                    lambda: schtasks("/Query", "/TN", TASK, "/V", "/FO", "LIST").stdout,
+                )
+        return f"started with schtasks /Run, created by {' and '.join(SHELLS)}; tasks removed"
 
     def install_and_uninstall_service_change_nothing(self) -> str:
         if not WINDOWS:
             raise Skipped("on other systems these commands install a real service")
         done = cli("watch", "--uninstall-service", cwd=self.work)
         ok(done)
-        expect(b"schtasks /Delete" in done.stderr, done.stderr)
+        expect(b"Unregister-ScheduledTask" in done.stderr, done.stderr)
         return "--uninstall-service only prints how to delete the task"
 
 
