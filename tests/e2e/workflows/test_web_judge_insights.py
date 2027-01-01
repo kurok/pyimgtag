@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from tests.e2e.workflows import support as S
 
@@ -169,3 +169,46 @@ def test_an_empty_library_has_no_charts(page: Page, tmp_path: Path) -> None:
         page.goto(base + "/insights")
         expect(page.locator("#content")).to_contain_text("Nothing tagged yet")
         expect(page.locator(".stat-card")).to_have_count(0)
+
+
+@pytest.mark.workflow("WEB-09", case="safety", kind="simulated")
+@pytest.mark.parametrize("failure", ["server error", "no server"])
+def test_a_report_that_fails_to_load_says_so_and_can_be_retried(
+    page: Page, web: str, failure: str
+) -> None:
+    def fail(route: Route) -> None:
+        if failure == "no server":
+            route.abort("connectionfailed")
+        else:
+            route.fulfill(status=500, json={"detail": "database is locked"})
+
+    reason = "Cannot reach" if failure == "no server" else "database is locked"
+    page.route("**/insights/api/insights*", fail)
+    page.goto(web + "/insights")
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text(reason)
+    expect(page.locator("#meta")).to_have_text("could not load insights")
+    expect(page.locator("#content")).not_to_contain_text("Nothing tagged yet")
+
+    page.unroute("**/insights/api/insights*")
+    alert.get_by_role("button", name="Retry").click()
+    expect(_stat(page, "tagged ok")).to_have_text("9")
+    expect(alert).to_have_count(0)
+
+
+@pytest.mark.workflow("WEB-09", case="safety", kind="simulated")
+def test_a_late_failure_does_not_replace_a_newer_report(page: Page, web: str) -> None:
+    held: list[Route] = []
+    page.goto(web + "/insights")
+    expect(_stat(page, "tagged ok")).to_have_text("9")
+    page.route("**/insights/api/insights?top=5", held.append)
+    with page.expect_request("**/insights/api/insights?top=5"):
+        page.locator("#topSel").select_option("5")
+    with page.expect_response("**/insights/api/insights?top=25"):
+        page.locator("#topSel").select_option("25")
+
+    with page.expect_event("requestfailed"):
+        held[0].abort("connectionfailed")
+    page.wait_for_load_state("networkidle")
+    expect(page.get_by_role("alert")).to_have_count(0)
+    expect(_stat(page, "tagged ok")).to_have_text("9")

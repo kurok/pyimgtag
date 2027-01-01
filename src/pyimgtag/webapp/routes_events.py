@@ -26,6 +26,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     #summary{padding:14px 32px 0;font-size:13px;color:var(--muted)}
     #cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
            gap:18px;padding:18px 32px 40px}
+    #cards>.load-error{grid-column:1/-1}
+    #open-error{margin:0 32px}
     .ev{background:var(--surface);border-radius:var(--radius-md);
         box-shadow:var(--shadow-sm);overflow:hidden;transition:transform .15s,box-shadow .15s}
     .ev:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
@@ -61,6 +63,7 @@ __NAV__
 </div>
 <div id="summary"></div>
 <div id="rename-error"></div>
+<div id="open-error"></div>
 <div id="cards"></div>
 
 <div id="detail" role="dialog" aria-modal="true" aria-labelledby="detail-title"
@@ -81,8 +84,15 @@ function thumbFor(path, size) {
 }
 
 async function load() {
-  const res = await fetch(API + '/api/events');
-  const payload = await res.json();
+  let payload;
+  try {
+    payload = await apiFetch(API + '/api/events');
+  } catch (err) {
+    // A failed load is not an empty library.
+    summary.textContent = 'Could not load events';
+    showLoadError(cards, err.message, retryFor(err, load));
+    return;
+  }
   const events = payload.events || [];
   const s = payload.stats || {};
   summary.textContent = events.length
@@ -210,8 +220,18 @@ function closeDetail() {
 }
 
 async function openDetail(ev, cover) {
-  const res = await fetch(API + '/api/events/' + ev.id);
-  const detail = await res.json();
+  const errors = document.getElementById('open-error');
+  let detail;
+  try {
+    detail = await apiFetch(API + '/api/events/' + ev.id);
+  } catch (err) {
+    const name = cover.closest('.ev').querySelector('.ev-name').dataset.original;
+    showLoadError(errors, 'Could not open "' + name + '": ' + err.message,
+                  retryFor(err, () => openDetail(ev, cover)));
+    errors.scrollIntoView({block: 'nearest'});
+    return;
+  }
+  errors.replaceChildren();
   document.getElementById('detail-title').textContent = detail.name;
   const grid = document.getElementById('detail-grid');
   grid.replaceChildren();
