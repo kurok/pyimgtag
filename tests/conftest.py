@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.home_isolation import isolate_home
+from tests.no_apple_photos import refuse_apple_photos
 from tests.workflow_evidence import (  # noqa: F401 — pytest finds these hooks here
     pytest_collection_modifyitems,
     pytest_configure,
@@ -12,6 +13,7 @@ from tests.workflow_evidence import (  # noqa: F401 — pytest finds these hooks
 
 # Before anything imports pyimgtag: some of its paths are computed at import time.
 isolate_home()
+refuse_apple_photos()
 
 
 @pytest.fixture(autouse=True)
