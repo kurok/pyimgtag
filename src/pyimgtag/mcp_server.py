@@ -640,31 +640,40 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
         errors: list[dict] = []
         try:
             dest.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: a NUL, on Windows
             return {
                 "error": "could not create destination",
                 "dest": str(dest),
                 "detail": str(exc),
             }
+        target: Path | None
         for path in paths:
             known = db.get_known_file_path(path)
             if known is None:
                 errors.append(_not_found(path))
                 continue
             try:
-                target = _unique_target(dest, Path(known).name)
-                if not target.resolve().is_relative_to(export_root):
-                    errors.append(
-                        {
-                            "error": "destination outside export root",
-                            "path": path,
-                            "export_root": str(export_root),
-                        }
-                    )
-                    continue
-                shutil.copy2(known, target)
+                while True:
+                    target = _unique_target(dest, Path(known).name)
+                    if not target.resolve().is_relative_to(export_root):
+                        errors.append(
+                            {
+                                "error": "destination outside export root",
+                                "path": path,
+                                "export_root": str(export_root),
+                            }
+                        )
+                        target = None
+                        break
+                    try:
+                        _copy_to_new_file(known, target)
+                    except FileExistsError:
+                        continue  # another export took the name first
+                    break
             except (OSError, ValueError) as exc:
                 errors.append({"error": "copy failed", "path": path, "detail": str(exc)})
+                continue
+            if target is None:
                 continue
             exported.append({"path": path, "exported_to": str(target)})
         return {
@@ -674,6 +683,23 @@ def _register_write_tools(server: MCPServer, db: ProgressDB, export_root: Path |
             "exported": exported,
             "errors": errors,
         }
+
+
+def _copy_to_new_file(source: str, target: Path) -> None:
+    """``shutil.copy2`` to a file that must not exist; a failed copy leaves nothing.
+
+    Raises:
+        FileExistsError: *target* is already there, and was not touched.
+    """
+    with open(source, "rb") as original:
+        copy = open(target, "xb")  # creates the file and claims the name in one step
+        try:
+            with copy:
+                shutil.copyfileobj(original, copy)
+            shutil.copystat(source, target)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
 
 
 def _unique_target(dest: Path, name: str) -> Path:

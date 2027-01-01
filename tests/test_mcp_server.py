@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -878,3 +879,84 @@ def test_get_event_with_an_unknown_id_is_a_clear_error(tmp_path):
         "event_id": 999,
         "hint": "Use list_events to see the event ids.",
     }
+
+
+def test_export_photos_reports_a_name_that_cannot_be_created(tmp_path, monkeypatch):
+    """Windows resolves a path with a NUL unchanged, so mkdir is what refuses it."""
+    resolve = Path.resolve
+    monkeypatch.setattr(
+        Path, "resolve", lambda self, **kw: self if "\0" in str(self) else resolve(self, **kw)
+    )
+    db_path = _seed_db(tmp_path)
+    root = tmp_path / "export"
+    server = _server(db_path, enable_writes=True, export_root=str(root))
+    arguments = {"paths": [str(tmp_path / "beach.jpg")], "dest_subdir": "a\0b"}
+
+    data = _payload(_call(server, "export_photos", arguments))
+
+    assert data["error"] == "could not create destination"
+    assert list(root.glob("**/*")) == []
+
+
+def test_two_exports_at_once_keep_both_files(tmp_path, monkeypatch):
+    """Both calls pick the same free name before either has written it."""
+    db_path = _seed_db(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    sources = [tmp_path / "beach.jpg", other / "beach.jpg"]
+    sources[1].write_bytes(b"the other photo")
+    with ProgressDB(db_path) as db:
+        db.mark_done(sources[1], ImageResult(file_path=str(sources[1]), file_name="beach.jpg"))
+    both_chose = threading.Barrier(2)
+    chosen = threading.local()
+    unique_target = mcp_server._unique_target
+
+    def _choose_together(dest, name):
+        target = unique_target(dest, name)
+        if not getattr(chosen, "done", False):
+            chosen.done = True
+            both_chose.wait(timeout=30)
+        return target
+
+    monkeypatch.setattr(mcp_server, "_unique_target", _choose_together)
+    server = _server(db_path, enable_writes=True, export_root=str(tmp_path / "export"))
+    results = []
+
+    async def _run():
+        async with Client(server) as client:
+
+            async def _export(source):
+                arguments = {"paths": [str(source)]}
+                results.append(_payload(await client.call_tool("export_photos", arguments)))
+
+            async with anyio.create_task_group() as group:
+                for source in sources:
+                    group.start_soon(_export, source)
+
+    anyio.run(_run)
+
+    assert [r["errors"] for r in results] == [[], []]
+    copies = sorted((tmp_path / "export").iterdir())
+    assert [p.name for p in copies] == ["beach.jpg", "beach_1.jpg"]
+    assert sorted(p.read_bytes() for p in copies) == sorted(s.read_bytes() for s in sources)
+
+
+@pytest.mark.parametrize("step", ["copyfileobj", "copystat"])
+def test_a_failed_export_leaves_no_file(tmp_path, monkeypatch, step):
+    def _fail(*args, **kwargs):
+        if step == "copyfileobj":
+            args[1].write(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mcp_server.shutil, step, _fail)
+    db_path = _seed_db(tmp_path)
+    root = tmp_path / "export"
+    server = _server(db_path, enable_writes=True, export_root=str(root))
+
+    data = _payload(
+        _call(server, "export_photos", {"paths": [str(tmp_path / "beach.jpg")]}),
+    )
+
+    assert [e["error"] for e in data["errors"]] == ["copy failed"]
+    assert data["exported"] == []
+    assert list(root.iterdir()) == []
