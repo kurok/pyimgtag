@@ -1029,7 +1029,7 @@ class TestBuildDeleteApplescript:
         from pyimgtag.applescript_writer import _build_delete_applescript
 
         script = _build_delete_applescript("IMG_1234.jpg")
-        assert "media item id" not in script
+        assert 'media item id "' not in script
         assert 'filename = "IMG_1234.jpg"' in script
 
     def test_refuses_ambiguous_filename_match(self):
@@ -1076,6 +1076,32 @@ class TestBuildDeleteApplescript:
         # We deliberately rely on Photos' Recently Deleted bin for the
         # 30-day undo window; the script must NOT empty that bin.
         assert "empty" not in script.lower()
+
+    @pytest.mark.parametrize("name", ["vacation.jpg", _UUID_FILE])
+    def test_the_script_looks_before_and_after_the_keystroke(self, name):
+        """A keystroke reports nothing: the photo may still be there, and the row gone.
+
+        Seen with macOS 27, where Photos ignored the old one (a typed ASCII
+        127). Only scripts/native/ can show that this script works.
+        """
+        from pyimgtag.applescript_writer import _build_delete_applescript
+
+        script = _build_delete_applescript(name)
+        before, after = script.split("key code 51 using command down")
+        assert "if not chosen then error" in before
+        assert "if not frontmost then error" in before
+        assert "exists media item id itemId" in after
+        assert after.rstrip().endswith(
+            'if not gone then error "Not deleted: Photos still has the photo"'
+        )
+        # Return opens the editor when no dialog is there to take it.
+        assert "ASCII character 127" not in script
+        (line,) = [line for line in script.splitlines() if "key code 36" in line]
+        assert "my hasDialog()" in line
+        assert "if my hasDialog() then" in before
+        # The Info panel is a window too, and then it is the first one.
+        assert "repeat with w in windows" in before
+        assert "sheet 1 of window 1" not in script
 
     def test_filename_with_quotes_escaped(self):
         from pyimgtag.applescript_writer import _build_delete_applescript
@@ -1184,7 +1210,7 @@ class TestDeleteFromPhotos:
         assert captured, "subprocess.run was not called"
         script = captured[0]
         # "vacation" is not UUID-format — lookup goes via filename scan.
-        assert "media item id" not in script
+        assert 'media item id "' not in script
         assert 'filename = "vacation.jpg"' in script
         # The UI-scripting delete path spotlights the item then sends
         # Cmd+Delete via System Events — ``delete theItem`` is the
@@ -1231,7 +1257,7 @@ class TestBuildRevealApplescript:
         from pyimgtag.applescript_writer import _build_reveal_applescript
 
         script = _build_reveal_applescript("IMG_1234.jpg")
-        assert "media item id" not in script
+        assert 'media item id "' not in script
         assert 'filename = "IMG_1234.jpg"' in script
 
     def test_script_activates_and_spotlights(self):

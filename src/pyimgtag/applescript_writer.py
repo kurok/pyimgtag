@@ -301,7 +301,7 @@ def categorise_error(err: str) -> str:
     # containing those words are never misclassified.
     if "photo not found" in low or _CODE_ONLY_2700_RE.match(low.strip()):
         return "photo_not_in_library"
-    if "ambiguous:" in low:
+    if "ambiguous:" in low or "not deleted:" in low:
         return "photos_error"
     if "macos" in low:
         return "platform_unsupported"
@@ -782,49 +782,82 @@ def _build_delete_applescript(file_name: str) -> str:
     the deletion. The item then routes through Photos' standard flow
     into the *Recently Deleted* album (30-day undo).
 
-    Requirements for the UI-scripting path:
-      - The terminal/IDE running pyimgtag needs Accessibility
-        permission (System Settings → Privacy & Security →
-        Accessibility). Without it, ``System Events`` keystroke
-        delivery fails silently.
-      - Photos → Settings → "Show Deletion Confirmation" should be
-        OFF for unattended bulk deletes; otherwise each photo
-        triggers a confirmation dialog. The script tries to dismiss
-        any prompt by pressing Return, but this is best-effort.
+    A keystroke reports nothing, so the script looks before and after it.
+    It is sent only while Photos is the front app and has just this item
+    selected: otherwise it would delete another photo, or a file in Finder.
+    The script succeeds only when Photos no longer has the item. Every other
+    end is an error that starts with ``Not deleted:``.
+
+    The terminal/IDE running pyimgtag needs Accessibility permission
+    (System Settings → Privacy & Security → Accessibility).
     """
     # Deletion is unrecoverable, so refuse rather than guess when several
     # different photos share the filename (the only ambiguous lookup path).
     lookup = _lookup_block(file_name, strict_filename=True)
 
     return (
-        # 1. Resolve theItem and ask Photos to spotlight it (selects in UI).
-        'tell application "Photos"\n'
-        "    activate\n"
+        # The Info panel is a window of its own, in front of the main one.
+        "on hasDialog()\n"
+        + '    tell application "System Events" to tell process "Photos"\n'
+        + "        repeat with w in windows\n"
+        + "            if exists sheet 1 of w then return true\n"
+        + "        end repeat\n"
+        + "    end tell\n"
+        + "    return false\n"
+        + "end hasDialog\n"
+        + 'tell application "Photos"\n'
+        + "    activate\n"
         + lookup
+        + "    set itemId to id of theItem\n"
         + "    spotlight theItem\n"
+        + "    set chosen to false\n"
+        + "    repeat 20 times\n"
+        + "        delay 0.25\n"
+        + "        if (count of (get selection)) is 1 then\n"
+        # Photos 12 (macOS 27) names the selected item in a form that it
+        # cannot read itself. Its error message still holds the id.
+        + "            try\n"
+        + "                set found to id of item 1 of (get selection)\n"
+        + "            on error message\n"
+        + "                set found to message\n"
+        + "            end try\n"
+        + "            if found contains itemId then\n"
+        + "                set chosen to true\n"
+        + "                exit repeat\n"
+        + "            end if\n"
+        + "        end if\n"
+        + "    end repeat\n"
+        + '    if not chosen then error "Not deleted: Photos did not select the photo"\n'
         + "end tell\n"
-        # 2. Tiny delay so Photos' selection settles before we keystroke.
-        + "delay 0.25\n"
-        # 3. Cmd+Delete via System Events (the UI shortcut for "move
-        #    to Recently Deleted"). ASCII 127 = Forward Delete; with
-        #    `command down` Photos accepts it as the Delete shortcut.
         + 'tell application "System Events"\n'
         + '    tell process "Photos"\n'
-        + "        keystroke (ASCII character 127) using command down\n"
+        + '        if not frontmost then error "Not deleted: Photos is not the front app"\n'
+        # Return would answer a dialog that was open before.
+        + "        if my hasDialog() then\n"
+        + '            error "Not deleted: Photos shows a dialog"\n'
+        + "        end if\n"
+        # 51 is the Delete key. A typed ASCII 127 is ignored by macOS 27.
+        + "        key code 51 using command down\n"
         + "    end tell\n"
         + "end tell\n"
-        # 4. Best-effort confirm-dialog dismiss. Photos shows a
-        #    confirmation dialog when "Show Deletion Confirmation" is
-        #    on; pressing Return clicks the default "Delete" button.
-        #    Wrapped in `try` so a missing dialog doesn't fail the run.
-        + "delay 0.15\n"
-        + 'tell application "System Events"\n'
-        + '    tell process "Photos"\n'
-        + "        try\n"
-        + "            key code 36\n"  # 36 = Return
-        + "        end try\n"
+        + "set gone to false\n"
+        + "repeat 20 times\n"
+        + "    delay 0.25\n"
+        # Photos may ask first, or explain Recently Deleted after the first
+        # delete. Return (36) presses the default button; without a question it
+        # would open the photo editor.
+        + '    tell application "System Events"\n'
+        + '        tell process "Photos"\n'
+        + "            try\n"
+        + "                if frontmost and my hasDialog() then key code 36\n"
+        + "            end try\n"
+        + "        end tell\n"
         + "    end tell\n"
-        + "end tell"
+        # One more round after the item is gone, for a late explanation.
+        + "    if gone then return\n"
+        + '    tell application "Photos" to set gone to not (exists media item id itemId)\n'
+        + "end repeat\n"
+        + 'if not gone then error "Not deleted: Photos still has the photo"'
     )
 
 
@@ -843,8 +876,8 @@ def delete_from_photos(file_path: str) -> str | None:
 
     Returns:
         ``None`` on success, or an error message string on failure
-        (non-macOS host, ``osascript`` unavailable, photo not found, or
-        any AppleScript error).
+        (non-macOS host, ``osascript`` unavailable, photo not found, still
+        there afterwards, or any AppleScript error).
     """
     if not _IS_MACOS:
         return PhotosError("Apple Photos delete is only available on macOS")
@@ -853,9 +886,8 @@ def delete_from_photos(file_path: str) -> str | None:
 
     file_name = PurePosixPath(file_path).name
     script = _build_delete_applescript(file_name)
-    # The UI-scripting path includes two short ``delay`` calls plus two
-    # System Events keystrokes; budget conservatively so a slow Photos.app
-    # launch (cold start, big library) doesn't trip a spurious timeout.
+    # The script itself waits up to 10 s. The rest is for a slow Photos.app
+    # launch (cold start, big library), so that it is no spurious timeout.
     _out, err = _run_osascript(
         script, 45, timeout_message="osascript timed out while deleting photo"
     )
