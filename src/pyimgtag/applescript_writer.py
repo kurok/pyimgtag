@@ -818,6 +818,9 @@ def _build_delete_applescript(photo_id: str) -> str:
         + "end hasDialog\n"
         + 'tell application "Photos"\n'
         + "    activate\n"
+        # The lookup hides its errors. Without this, a refused permission would
+        # look like a photo that Photos does not have.
+        + "    count of media items\n"
         + lookup
         + "    set itemId to id of theItem\n"
         + "    spotlight theItem\n"

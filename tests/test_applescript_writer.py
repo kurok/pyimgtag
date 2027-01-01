@@ -1021,6 +1021,8 @@ class TestBuildDeleteApplescript:
         assert f'whose id begins with "{_UUID_STEM}"' in script
         assert f'error "Photo not found: {_UUID_STEM}"' in script
         assert "filename" not in script
+        # Each lookup hides its error, also the one of a refused permission.
+        assert script.index("count of media items") < script.index("media item id")
 
     def test_script_invokes_delete_on_photos(self):
         """The script must use the UI-scripting path: spotlight in Photos
