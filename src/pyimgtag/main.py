@@ -831,6 +831,16 @@ def _add_cleanup_subcommands(subparsers: Any) -> None:
             "Photos probe can flag live photos, so verify the dry-run first."
         ),
     )
+    drift_p.add_argument(
+        "--prune-unreachable",
+        action="store_true",
+        default=False,
+        help=(
+            "Also delete rows whose folder is missing, empty or unreadable "
+            "(implies --prune). A drive that is not connected looks the same, "
+            "so use it only when the photos are really gone."
+        ),
+    )
 
 
 def _add_review_subcommand(subparsers: Any) -> None:
@@ -1943,6 +1953,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--date cannot be combined with --date-from/--date-to")
     if args.subcommand == "cleanup-drift" and args.dry_run and args.prune_photos_missing:
         parser.error("--dry-run cannot be combined with --prune-photos-missing")
+    if args.subcommand == "cleanup-drift" and args.dry_run and args.prune_unreachable:
+        parser.error("--dry-run cannot be combined with --prune-unreachable")
     if args.subcommand == "dedup" and getattr(args, "prefer", None):
         from pyimgtag.dedup_groups import parse_prefer
 

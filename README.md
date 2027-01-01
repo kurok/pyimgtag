@@ -552,6 +552,11 @@ pyimgtag cleanup-drift
 pyimgtag cleanup-drift --prune
 ```
 
+A row is dead only when its file is gone from a folder that still holds
+something. When the folder is missing, empty or cannot be read, the drive may
+just not be connected: those rows are kept and their folders are listed. If you
+really deleted such a folder, pass `--prune-unreachable`.
+
 #### `pyimgtag query` — search tagged images
 
 ```bash

@@ -386,6 +386,7 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
             "total": report.total,
             "disk_missing": report.disk_missing,
             "photos_missing": report.photos_missing,
+            "unreachable": report.unreachable,
             "sample": report.sample(DRIFT_SAMPLE_SIZE),
             "photos_probe_error": report.photos_probe_error,
         }

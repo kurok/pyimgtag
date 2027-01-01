@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from pyimgtag.cleanup_drift import PLATFORM_UNSUPPORTED, prune_drift, scan_drift
 from pyimgtag.progress_db import ProgressDB
+
+#: How many folders of ``unreachable`` rows the note names.
+_FOLDERS_SHOWN = 10
 
 
 def _emit(message: str) -> None:
@@ -36,7 +40,10 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
     # deleted nearly-whole DBs, so it requires the explicit
     # ``--prune-photos-missing`` opt-in.
     do_prune_photos = bool(getattr(args, "prune_photos_missing", False))
-    do_prune = bool(getattr(args, "prune", False)) or do_prune_photos
+    # ``unreachable`` rows look the same whether their folder was deleted or its
+    # drive is not connected, so only the person can decide about those.
+    do_prune_unreachable = bool(getattr(args, "prune_unreachable", False))
+    do_prune = bool(getattr(args, "prune", False)) or do_prune_photos or do_prune_unreachable
 
     try:
         with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
@@ -50,6 +57,8 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
                 deleted += prune_drift(db, report.disk_missing_paths)
                 if do_prune_photos:
                     deleted += prune_drift(db, report.photos_missing_paths)
+                if do_prune_unreachable:
+                    deleted += prune_drift(db, report.unreachable_paths)
     except FileNotFoundError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -69,6 +78,17 @@ def cmd_cleanup_drift(args: argparse.Namespace) -> int:
         f"{deleted_count} {verb}"
     )
     print(summary)
+    if report.unreachable and not do_prune_unreachable:
+        folders = sorted({str(Path(path).parent) for path in report.unreachable_paths})
+        _emit(
+            f"note: {report.unreachable} row(s) kept: their folder is missing, empty or "
+            "cannot be read, as when a drive is not connected. Connect it and run again, or "
+            "pass --prune-unreachable if the photos are really gone:"
+        )
+        for folder in folders[:_FOLDERS_SHOWN]:
+            _emit(f"  {folder}")
+        if len(folders) > _FOLDERS_SHOWN:
+            _emit(f"  ... and {len(folders) - _FOLDERS_SHOWN} more folder(s)")
     if report.photos_probe_error not in (None, PLATFORM_UNSUPPORTED):
         _emit(
             f"note: Photos.app probe degraded ({report.photos_probe_error}); "
