@@ -23,7 +23,7 @@ The estimate assumes one engineer, prepared Docker Desktop and Tart environments
 
 ## Phase 0 · Make the results trustworthy
 
-The [Docker run](VM-RESULTS.md#docker-desktop) passed 3,827 tests. The 168 focused tests overlap that suite. Both runs excluded the browser and screenshot suites. The separate [Linux darktable check](VM-RESULTS.md#docker-desktop) stopped at the first missing keyword. Linux sidecar and caption behavior remain unknown.
+**Done on 1 January 2027** for Linux, see [the results](VM-RESULTS.md#docker-desktop). The run reports every photo and field, and its [exit codes](LOCAL-TESTING.md#exit-codes) separate a broken harness from a reader that differs. Linux darktable still misses the flat Óbidos tag in the JPEG. The list below is the original plan.
 
 1. Update `scripts/interop/qa/read-darktable.py` to collect per-file differences, print all rows, then fail once. Retain strict checks for all names, hierarchy, stars and caption. Confirm missing inputs and unexpected assignments appear explicitly.
 2. Run both default and caption-enabled catalogs on Linux. Independently verify the macOS flag on Linux 5.0.1 before assuming identical behavior. Compare each output against a fixed expected manifest maintained independently of the writer.
@@ -38,7 +38,7 @@ The current fixture has two people, an event, an accented place, two direct tags
 |---|---|---|
 | ExifTool | JPEG and XMP each carry seven XMP subjects, seven Lightroom paths and seven digiKam paths. JPEG has six IPTC keywords | Verify the exact sets, pipe versus slash separators, UTF-8, original dates, caption and 4/5 stars. Bare JPEG stays untagged |
 | darktable 5.8.0 in Tart | Both imports have all paths and four stars. JPEG has six flat names. Standard sidecar has seven. The matched-IPTC copy has seven | Reuse all seven controls and the two clean CLI and GUI catalogs. With `plugins/lighttable/metadata/description_flag=4` require an exact caption. Preserve the default-setting result separately |
-| darktable 5.0.1 in Docker | The JPEG lacks standalone Óbidos. Its nested path is intact | Run both filenames for the sidecar and the IPTC controls. Record every field even after a failure |
+| darktable 5.0.1 in Docker | The JPEG lacks standalone Óbidos. Its nested path, stars and caption are intact. The standard sidecar matches in every field | Run both filenames for the sidecar and the IPTC controls |
 | digiKam | Previous 8.6.0 import used the earlier six-subject fixture | Rerun the current JPEG and standard sidecar with compatible sidecar names. Require seven real nested paths, four stars and both photos under Óbidos. Check the standalone XML tag importer independently |
 | Bridge 2027 | Four stars visible on JPEG. Guest activation blocked with error 10000 | If an authorized offline-capable guest becomes available, inspect assigned keyword checkboxes, File Info and raw XMP. Record JPEG sidecars as a separate reader capability |
 | Lightroom Classic | Pending | Use a fresh guest catalog, embedded JPEG and genuine proprietary RAW plus matching XMP. Verify assigned hierarchy, description, stars and reread. Keep a local screenshot and catalog evidence |

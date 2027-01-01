@@ -1,6 +1,6 @@
 # pyimgtag 357 · local import results
 
-31 December 2026 · Docker Desktop on Linux arm64 and the Tart guest `pyimgtag-357` running macOS 27.2 (26B123).
+macOS: 31 December 2026, in the Tart guest `pyimgtag-357` running macOS 27.2 (26B123). Linux: 1 January 2027, in Docker Desktop on arm64.
 
 **The seven paths and four-star rating survive both macOS imports.** The JPEG still lacks a separate flat Óbidos tag in darktable. Adding just that keyword to the JPEG's IPTC list fixed the discrepancy in a test copy. The standard `photo.xmp` pairing already works with the current writer.
 
@@ -24,12 +24,36 @@ The untagged photo picked up darktable's default one star. A full path here mean
 
 ## Docker Desktop
 
-This baseline used the application and Python test files committed in `c43dede`. It predates packaging the reusable test scripts. The build used Debian 13.7, Python 3.12.16 and ExifTool 13.25. Check stages ran with networking disabled. Dependency installation used Docker's build network.
+1 January 2027, commit `215f54b`, Debian 13 on arm64, Python 3.12.16, ExifTool 13.25, FFmpeg 7.1.6 and darktable 5.0.1. The check containers had no network and read-only inputs. Two questions have separate answers here.
 
-- The default suite passed 3,827 tests and 22 subtests with five warnings. The focused run passed 168 tests. It overlaps the default suite. Browser and separate local suites were excluded.
-- All eight primary checks passed, including Ruff lint and format, mypy and Bandit.
-- ExifTool output shows seven Lightroom paths, seven slash-delimited digiKam paths, seven flat XMP subjects, the description and four stars in the JPEG and standalone XMP. The embedded IPTC list contains six names. The companion JPEG itself is bare.
-- The separate Linux darktable 5.0.1 check **failed** on the missing standalone Óbidos in the JPEG. It had all seven paths and four stars. Both files were exported, but the first assertion stopped the check before it reported the sidecar or caption.
+**Does the harness work? Yes.**
+
+- Two complete runs exited with code 1 and wrote byte-identical normalized results, SHA-256 `35bcbfc7bae5feb43299e5ef7fffbd65d8f885cbaae68e0d6067160fc78d2b37`. Both reused the same dependency images. They took under a minute each.
+- All eight project checks passed. The default suite passed 3,900 tests with none failed or skipped. The focused run passed 168 of the same tests. The browser and screenshot suites were not part of this run.
+- A manifest with one wrong path for the first photo also exited with code 1. It listed the missing and the unexpected path, and every row after it was complete in both catalogs.
+- A build that was broken on purpose exited with code 2. An interrupted run left no container, and `--status` then exited with code 3.
+
+**Does darktable 5.0.1 show what we expect? Not for the JPEG.** This is the reason for exit code 1. It stays strict, with no exception in the manifest.
+
+| Input | Catalog | Paths out of 7 | Flat names out of 7 | Missing | Stars | Caption |
+|---|---|---:|---:|---|---:|---|
+| Current embedded JPEG | Default | 7 | 6 | Óbidos | 4 | Yes |
+| Bare JPEG + photo.xmp | Default | 7 | 7 | None | 4 | Yes |
+| Current embedded JPEG | `description_flag=4` | 7 | 6 | Óbidos | 4 | Yes |
+| Bare JPEG + photo.xmp | `description_flag=4` | 7 | 7 | None | 4 | Yes |
+
+Neither catalog had unexpected or repeated names or files. The only extra tag was darktable's own `darktable|format|jpg`.
+
+**Effect of `description_flag`.** Each value had its own new catalog, and the count is the number of photos with the exact caption.
+
+| Version | Default | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|
+| 5.0.1 on Linux | 2 of 2. It saves 4 as its default | 0 of 2 | 0 of 2 | 2 of 2 | 0 of 2 |
+| 5.8.0 on macOS, 31 December 2026 | None | None | None | All tagged cases | None |
+
+So the setting means the same in both versions, and only the default differs. The flag changed nothing else on Linux.
+
+An earlier run on 31 December 2026 stopped at the first missing name and could not report the sidecar or the caption. The version of `read-darktable.py` that was committed afterwards could not open the tag database at all, because of a missing `f` prefix. Its FAIL said nothing about darktable.
 
 ## Adobe and other readers
 
@@ -39,7 +63,9 @@ The guest verified the copied Adobe Bridge 2027 app signature and opened both th
 
 Follow [the setup guide](LOCAL-TESTING.md) to generate a fresh test set. The macOS results were transcribed from the guest's SQLite reports. The six-subject control in this run came from the previous writer. The reusable script creates an equivalent control from the current JPEG. Compare assignments across runs, since generated files may have different timestamps and hashes.
 
-| Original synthetic input | SHA-256 for this run |
+The Linux runs of 1 January 2027 produced the same bytes for the three generated files.
+
+| Original synthetic input | SHA-256 |
 |---|---|
 | `pyimgtag-interop-embedded.jpg` | `232b0d0d643efdf1ea9f81c3420c7759a7e73e8f14a8fbf0f7b9af446e7ab099` |
 | `pyimgtag-interop-sidecar.jpg` | `ad63aedd04b30615169553974bf27b06287351050ad82c04ee01ade003643e75` |

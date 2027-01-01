@@ -2,7 +2,7 @@ ID,Phase,Interface,Action or path,Target environment,Acceptance check,Failure or
 CLI-01,2,CLI,preflight,Docker,Check a ready local service and readable fixture directory,Unavailable service or missing model returns an actionable result,Planned,,
 CLI-02,2,CLI,run,Docker,"Tag mixed inputs using fixed responses and verify DB, JSON, metadata and counters","Compare serial, parallel, dry run and interrupted resume. Reject silent write failures",Planned,,
 CLI-03,2,CLI,watch,Docker + Tart,Process stable new and changed files once and exercise service lifecycle in a disposable guest,"Ignore partial copies, reject another watcher and recover stale locks",Planned,,
-CLI-04,2,CLI,status,Docker,"Reconcile text and JSON totals with pending, successful and failed rows",Handle empty and missing DBs consistently,Planned,,
+CLI-04,2,CLI,status,Docker,"Reconcile text and JSON totals with pending, successful and failed rows",Handle empty and missing DBs consistently,Passed,"success (real): tests/workflows/test_library_counts.py::test_status_totals_match_the_rows_in_text_and_json; safety (real): tests/workflows/test_library_counts.py::test_an_empty_database_reads_as_zero; safety (real): tests/workflows/test_library_counts.py::test_a_missing_database_is_refused","Docker suite run of 1 January 2027, see VM-RESULTS.md"
 CLI-05,2,CLI,reprocess,Docker,Reset only the intended status subset and retry,Without confirmation preserve all records,Planned,,
 CLI-06,2,CLI,cleanup,Docker,Compare delete and review candidates to seeded labels,Listing changes no photo bytes or rows,Planned,,
 CLI-07,2,CLI,cleanup-drift,Docker + Tart,Preview stale rows then prune only confirmed missing test records,Missing mount or failed Photos lookup must preserve uncertain rows,Planned,,
@@ -30,7 +30,7 @@ CLI-28,1,CLI,events apply,Docker + Tart,"Check event tags, hierarchy, symlink an
 CLI-29,1,CLI,export,Docker,Compare CSV and JSON to DB fields and import the standalone tag XML in digiKam,Stable ordering and escaped characters. Track XML separately from XMP,Planned,,
 CLI-30,3,CLI,immich-sync,Docker,"Use an isolated local test server, compare preview to apply, tag prefixes and favorite threshold","Ambiguous names, missing dates and retry must not tag unrelated assets",Planned,,
 CLI-31,2,CLI,judge,Docker,"Verify scores, ranking, videos, skip-judged, JSON and persisted values",Invalid scores and backend failures do not overwrite existing ratings,Planned,,
-CLI-32,2,CLI,tags list,Docker,Compare counts with seeded assignments,Cover empty and unknown database,Planned,,
+CLI-32,2,CLI,tags list,Docker,Compare counts with seeded assignments,Cover empty and unknown database,Passed,"success (real): tests/workflows/test_library_counts.py::test_tags_list_counts_match_the_assignments; safety (real): tests/workflows/test_library_counts.py::test_an_empty_database_reads_as_zero; safety (real): tests/workflows/test_library_counts.py::test_a_missing_database_is_refused","Docker suite run of 1 January 2027, see VM-RESULTS.md"
 CLI-33,2,CLI,tags rename,Docker,Rename and compare query results after restart,Dry run leaves the original DB unchanged,Planned,,
 CLI-34,2,CLI,tags delete,Docker,Remove only the requested tag on a throwaway DB,Preserve photos and unrelated tags,Planned,,
 CLI-35,2,CLI,tags merge,Docker,Consolidate assignments and deduplicate overlaps,Invalid targets and dry run make no changes,Planned,,
