@@ -425,29 +425,34 @@ _PATH_OPTIONS = (
 
 
 def _with_absolute_paths(argv: list[str], args: argparse.Namespace) -> list[str]:
-    """Return *argv* with its relative paths made absolute.
+    """Return *argv* with its relative paths and those with a ``~`` made absolute.
 
     A service does not start in the folder where it was installed: launchd uses
-    ``/`` and systemd the home directory.
+    ``/`` and systemd the home directory. And not every option expands a ``~``,
+    which is then left to a shell that a service does not have.
     """
-    relative = {}
+
+    def absolute(path: str) -> str:
+        return os.path.abspath(os.path.expanduser(path))
+
+    paths = {}
     for option in _PATH_OPTIONS:
         value = getattr(args, option[2:].replace("-", "_"), None)
-        if value and not value.startswith("~"):
-            relative[option] = value
+        if value:
+            paths[option] = value
     found = list(argv)
     for index, word in enumerate(argv):
         name, equals, value = word.partition("=")
         if not name.startswith("--") or len(name) < 3:
             continue
         # argparse accepts the beginning of an option too, such as --input.
-        for option, wanted in relative.items():
+        for option, wanted in paths.items():
             if not option.startswith(name):
                 continue
             if equals and value == wanted:
-                found[index] = f"{name}={os.path.abspath(wanted)}"
+                found[index] = f"{name}={absolute(wanted)}"
             elif not equals and argv[index + 1 : index + 2] == [wanted]:
-                found[index + 1] = os.path.abspath(wanted)
+                found[index + 1] = absolute(wanted)
     return found
 
 
