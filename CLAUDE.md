@@ -149,6 +149,8 @@ src/pyimgtag/
                        assets (Leaflet, BSD-2) served by routes_static.py at /static — no CDN
                        anywhere; the only external request is map tiles (PYIMGTAG_MAP_TILES)
 tests/                 Unit tests (no network, no Ollama required)
+tests/workflows/       Tests that name a row of docs/testing/FEATURE-COVERAGE.csv with
+                       @pytest.mark.workflow (see docs/testing/LOCAL-TESTING.md)
 ```
 
 ## Code Style

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Start the dedicated Tart VM. Build and run tests only inside Docker Desktop's Linux VM.
+# Start the dedicated Tart VM and run the Linux checks in Docker Desktop's Linux VM.
+# Exits with the code of run-linux.py after the guest has shut down.
 set -eu
 umask 077
 cd "${0:A:h}"
@@ -40,19 +41,11 @@ fi
   done
 ) &
 probe=$!
-echo "Building the Linux test environment. Only dependency installation has network access."
-if "$DOCKER" --context desktop-linux build --progress=plain --output "type=local,dest=$run/linux" ./qa > "$run/build.log" 2>&1; then
-  cat "$run/linux/status.txt"
-  if grep -q '^fixture PASS$' "$run/linux/status.txt"; then
-    cp "$run"/linux/photos/pyimgtag-interop-* share/updated/
-    echo 'New fixtures are available in the guest under My Shared Files/pyimgtag/updated.'
-    "$DOCKER" --context desktop-linux build --progress=plain -f qa/Photos.dockerfile --build-context "photos=$run/linux/photos" --output "type=local,dest=$run/import" ./qa > "$run/photos-build.log" 2>&1 && cat "$run/import/darktable.status" || tail -20 "$run/photos-build.log"
-  fi
-else
-  tail -20 "$run/build.log"
-fi
+linux=0
+DOCKER="$DOCKER" python3 run-linux.py --run-dir "$run" || linux=$?
 wait "$probe" || true
 if [[ -n "${vm_pid:-}" ]]; then
   echo 'Leave this window open until the VM shuts down.'
   wait "$vm_pid" || cat "$run/tart.log"
 fi
+exit "$linux"
