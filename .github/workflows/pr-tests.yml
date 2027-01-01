@@ -82,7 +82,13 @@ jobs:
 
       - name: Run E2E smoke
         run: |
-          uv run pytest tests/e2e/ --override-ini='addopts=' -v
+          uv run pytest tests/e2e/ --ignore=tests/e2e/workflows --override-ini='addopts=' -v
+
+      # Each of these starts its own dashboard on its own library, so they run
+      # in parallel; the smoke tests above share one server and do not.
+      - name: Run browser workflows
+        run: |
+          uv run pytest tests/e2e/workflows --override-ini='addopts=' -n 4 -v
 
       - name: Stop dashboard
         if: always()
