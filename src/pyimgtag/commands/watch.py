@@ -311,7 +311,8 @@ class _Watcher:
         self.failed = {k: s for k, s in self.failed.items() if snapshot.get(k) == s}
 
         todo: list[Path] = []
-        with ProgressDB(db_path=self.args.db) as db:
+        # Opening can wait a long time for another process; a stop ends it.
+        with ProgressDB(db_path=self.args.db, stop_requested=self.session.is_stop_requested) as db:
             for f in stable:
                 key = str(f)
                 if key in self.failed:
@@ -333,7 +334,9 @@ class _Watcher:
             owned.callback(client.close)
             geocoder = ReverseGeocoder(cache_dir=self.args.cache_dir)
             owned.callback(geocoder.close)
-            progress_db = ProgressDB(db_path=self.args.db)
+            progress_db = ProgressDB(
+                db_path=self.args.db, stop_requested=self.session.is_stop_requested
+            )
             owned.callback(progress_db.close)
             phash_map: dict[str, str] = {}
             skipped_dedup: set[str] = set()
