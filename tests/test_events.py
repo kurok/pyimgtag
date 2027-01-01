@@ -854,6 +854,36 @@ def test_events_of_one_name_get_their_own_photos_albums(tmp_path, capsys, monkey
     assert "[dry-run] Would fill 2 album(s)" in capsys.readouterr().err
 
 
+def test_events_apply_fails_when_one_album_of_several_failed(tmp_path, capsys, monkeypatch):
+    """A script saw success although the photos of one event were in no album."""
+    from pyimgtag import applescript_writer
+    from pyimgtag.main import main
+    from pyimgtag.progress_db import ProgressDB
+
+    db_path = tmp_path / "p.db"
+    with ProgressDB(db_path) as db:
+        db.reconcile_events(
+            [
+                _cluster("Lisbon", ["/a.jpg"], "2026-06-01", "2026-06-01"),
+                _cluster("Berlin", ["/b.jpg"], "2026-07-01", "2026-07-01"),
+            ]
+        )
+    works = {"Lisbon", "Berlin"}
+    monkeypatch.setattr(
+        applescript_writer,
+        "add_to_album",
+        lambda name, paths, *, dry_run=False: (name in works, int(name in works)),
+    )
+    monkeypatch.setattr("sys.platform", "darwin")
+    command = ["events", "apply", "--photos-albums", "--db", str(db_path)]
+
+    assert main(command) == 0
+    works.remove("Berlin")
+    capsys.readouterr()
+    assert main(command) == 1
+    assert "1 album(s) touched, 1 photo(s) in them, 1 failed." in capsys.readouterr().err
+
+
 def test_events_list_marks_a_cut_name_with_an_ellipsis(tmp_path, capsys):
     """#441: a name longer than the column ends in "…", never cut silently."""
 

@@ -649,7 +649,7 @@ def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[
         f"{touched} album(s) touched, {added} photo(s) in them{extra}, {failed} failed.",
         file=sys.stderr,
     )
-    return 1 if failed and not touched else 0
+    return 1 if failed else 0
 
 
 def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
