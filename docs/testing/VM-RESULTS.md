@@ -28,7 +28,7 @@
 
 ## Formats and writers
 
-The tests in `tests/workflows/test_metadata_*.py` run the real CLI and read the files with ExifTool. They pass in Docker with ExifTool 13.25 and FFmpeg 7.1.6.
+The tests in `tests/workflows/test_metadata_*.py` run the real CLI and read the files with ExifTool. They pass in Docker with ExifTool 13.25 and FFmpeg 7.1.6. They also pass in a macOS 27.2 guest with ExifTool 13.55 and FFmpeg 9.0.2. Some FFmpeg versions cannot read the HEIC file. The comparison of its picture is then skipped.
 
 | Input | Real or synthetic | Result |
 |---|---|---|
