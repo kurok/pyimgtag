@@ -142,11 +142,9 @@ def test_faces_apply_names_every_photo_that_it_could_not_write(library: Library)
 # --- events apply -----------------------------------------------------------
 
 
+@pytest.mark.workflow("CLI-28", case="safety", kind="real")
 def test_events_apply_fails_when_one_keyword_was_not_written(library: Library) -> None:
-    """A photo of Apple Photos is skipped on purpose, and that alone is no failure.
-
-    No marker: the only checklist row of ``events apply`` is about Photos albums.
-    """
+    """A photo of Apple Photos is skipped on purpose, and that alone is no failure."""
     picture(library / "good.jpg")
     original = library / "Test.photoslibrary/originals/A/one.jpg"
     original.parent.mkdir(parents=True)
