@@ -151,3 +151,33 @@ def test_a_model_download_is_refused_in_a_child(tmp_path: Path, load: str) -> No
     assert result.returncode != 0
     assert "refused" in result.stderr.lower(), result.stderr
     assert list(target.iterdir()) == []
+
+
+def test_the_temporary_home_is_a_full_path(tmp_path: Path) -> None:
+    """Windows hands out short names such as RUNNER~1, which look like a ``~`` path."""
+    (tmp_path / "real").mkdir()
+    short = tmp_path / "RUNNER~1"
+    try:
+        short.symlink_to(tmp_path / "real", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    env = {**os.environ, "TMPDIR": str(short), "TEMP": str(short), "TMP": str(short)}
+    env.pop("PYIMGTAG_TEST_HOMES")
+    env["PYIMGTAG_DB"] = str(tmp_path / "developer.db")
+    code = (
+        "import os; from tests.home_isolation import isolate_home; isolate_home();"
+        "print(os.environ['HOME']); print(os.environ.get('PYIMGTAG_DB'))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    home, database = proc.stdout.splitlines()
+    assert Path(home).is_relative_to((tmp_path / "real").resolve())
+    assert database == "None"

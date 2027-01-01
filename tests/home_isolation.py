@@ -27,11 +27,14 @@ def isolate_home() -> None:
     # Playwright keeps its browsers below the real home. Tell it where.
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(_playwright_browsers()))
     if _BASE not in os.environ:
-        os.environ[_BASE] = tempfile.mkdtemp(prefix="pyimgtag-tests-")
+        # Full path: Windows may offer a short one (RUNNER~1), and "~" has a meaning here.
+        os.environ[_BASE] = os.path.realpath(tempfile.mkdtemp(prefix="pyimgtag-tests-"))
         atexit.register(shutil.rmtree, os.environ[_BASE], ignore_errors=True)
     home = tempfile.mkdtemp(prefix="home-", dir=os.environ[_BASE])
     os.environ["HOME"] = os.environ["USERPROFILE"] = home
     os.environ["PYIMGTAG_NO_UPDATE_CHECK"] = "1"
+    # A database named in the developer's shell is as off limits as the default one.
+    os.environ.pop("PYIMGTAG_DB", None)
 
 
 def _playwright_browsers() -> Path:
