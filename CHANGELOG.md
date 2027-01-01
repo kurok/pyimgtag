@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`watch` refused to start after a crash or a restart** when another program had got the PID in the old lock file (#538). The lock is now one that the system frees with the process. Stop a running `watch` before you update: an older version does not hold the new lock.
 - **`watch` could hang on Ctrl-C or SIGTERM** (#538) when the signal arrived at one moment of the wait between two polls.
 - **`run --resume-from-db` erased the stored date, GPS and place** of a photo whose file has none, and the place also when a lookup failed (#538). It now only adds to what is stored.
+- **`-j` could lose all further output** (#538) when exiftool is not installed: progress, write failures, the summary and `--jsonl-stdout` rows went nowhere after two photos were read at the same time.
 
 ## [0.30.1] - 2026-12-26
 

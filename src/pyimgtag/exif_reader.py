@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import subprocess  # nosec B404
 from datetime import datetime
@@ -21,6 +22,9 @@ from pyimgtag.models import ExifData
 
 try:
     import exifread
+
+    # It warns about every odd tag; an unreadable file is handled here anyway.
+    logging.getLogger("exifread").setLevel(logging.CRITICAL)
 except ImportError:  # pragma: no cover - exifread is a core dependency
     exifread = None  # type: ignore[assignment]
 
@@ -142,23 +146,12 @@ def _read_exifread(path: Path) -> ExifData | None:
     """Read EXIF via exifread.  Returns None if exifread is not installed or fails."""
     if exifread is None:
         return None
-    import contextlib
-    import io
-    import logging
 
     try:
-        exif_logger = logging.getLogger("exifread")
-        prev_level = exif_logger.level
-        exif_logger.setLevel(logging.CRITICAL)
-        try:
-            with (
-                open(path, "rb") as f,
-                contextlib.redirect_stdout(io.StringIO()),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                tags = exifread.process_file(f, details=False)
-        finally:
-            exif_logger.setLevel(prev_level)
+        # Nothing here may swap sys.stdout or sys.stderr: this runs in several
+        # threads at once, and the run would lose its own output.
+        with open(path, "rb") as f:
+            tags = exifread.process_file(f, details=False)
         if not tags:
             return None
 
