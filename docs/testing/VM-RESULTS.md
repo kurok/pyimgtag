@@ -183,7 +183,7 @@ The misses were `clock` on a motion-blurred clock, which the model read as a nig
 
 1 January 2027, macOS 27.2 with Photos 12.0 in a virtual Mac (`VirtualMac2,1`), Python 3.12.16. The library was new, without iCloud or an Apple account, and held only images made for the test and the face photos named [above](#library-workflows-with-real-models). Only the tagging model was a stand-in. Reproduce it with [`scripts/native/check.py`](LOCAL-TESTING.md#native-macos-checks).
 
-15 scenarios checked 141 claims and all held. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
+17 scenarios checked 157 claims and all held. All but `import-people` and `no-screen` ran on the final code. Those two ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
 
 ### Write into Photos and press Ctrl-C
 
@@ -205,10 +205,13 @@ Ctrl-C was pressed in a real terminal while `osascript` waited for Photos to sta
 | Automation refused | `automation_denied`, photo and row kept |
 | Accessibility refused | `accessibility_denied`, photo and row kept |
 | Drift check | Told a live photo, a file unknown to Photos and a lost file apart. The prune removed the lost one only |
+| A marked file in a folder, with the name of another photo in Photos | Left out as `not_in_photos_library`. The photo, the file and its row kept. The page counted it before the start |
+| A marked original of another library | `photo_not_in_library`. Nothing deleted, file and row kept |
+| The same, when Photos has a photo whose file name is that id | `photo_not_in_library`. That photo kept |
+| A marked original of a copy of the open library | **Deleted in the open library**: a copy has the same ids. The file in the copy stayed |
+| A marked original of the open library, together with the first two of these | Deleted, and no other photo went |
 
-With the version before the fix, the page reported 3 of 3 as deleted in the first case and removed the rows, while Photos still had all three photos.
-
-**Open:** the page finds a photo by its file name. A marked file in an ordinary folder deleted another picture with the same name in Photos.
+With the version before the fix, the page reported 3 of 3 as deleted in the first case and removed the rows, while Photos still had all three photos. A later version deleted them, but looked for the file name: in the case with a file in a folder it deleted the other photo of that name.
 
 ### Open in Photos
 
@@ -216,7 +219,7 @@ The button on `/review` selected the right one of two photos and brought Photos 
 
 ### People from Photos
 
-Two people were named by hand in five photos. `faces import-photos` read the names with osxphotos and matched each to the right face, also in a group photo with both. A third person and a photo without a name stayed unmatched. A repeat changed nothing. With Automation refused and no readable library it exited 1 and made no person.
+Two people were named by hand in five photos. `faces import-photos` read the names with osxphotos and matched each to the right face, also in a group photo with both. A third person and a photo without a name stayed unmatched. A repeat changed nothing. With Automation refused and without osxphotos it exited 1 and made no person. With `--library` and a missing path, a package without a library or an empty value it exited 1 too, with and without osxphotos, although Photos was open and answered. Before the fix it took the open library instead and exited 0.
 
 Photos 12 does not show its people to AppleScript, so the import needs the `[photos-db]` extra there.
 

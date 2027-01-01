@@ -1826,7 +1826,9 @@ hosts a single top-nav with these pages:
   originals of the Photos library that is open in Photos, and finds them by
   their Photos id. Any other marked file, such as an exported photo, is left
   out and stays in the database: Photos can have a different photo of the same
-  name. The page says how many are left out. Delete those files yourself.
+  name. The page says how many are left out. Delete those files yourself. A copy
+  of the open library has the same ids, so a photo marked in the copy is deleted
+  in the open library.
 - `/about` — installed version, latest PyPI release, update check, wiki links.
 - `/health` — plain JSON liveness probe (`{ok, version, db}`); used by
   the pre-PR + CI smoke runners.
