@@ -244,12 +244,13 @@ def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
             job.finished_at = time.time()
         raise RuntimeError("drift prune failed") from exc
 
+    still_there = set(kept)
     with _JOB_LOCK:
         job.ok = deleted
         job.done = len(prune_paths)
         # Keep the deleted-row sample short so the events panel stays
         # readable on a 22 k-photo library.
-        gone = (path for path in prune_paths if path not in kept)
+        gone = (path for path in prune_paths if path not in still_there)
         for path in itertools.islice(gone, _RECENT_LIMIT):
             job.recent.append({"file_name": path, "status": "ok"})
         job.state = "done"
