@@ -183,7 +183,7 @@ The misses were `clock` on a motion-blurred clock, which the model read as a nig
 
 1 January 2027, macOS 27.2 with Photos 12.0 in a virtual Mac (`VirtualMac2,1`), Python 3.12.16. The library was new, without iCloud or an Apple account, and held only images made for the test and the face photos named [above](#library-workflows-with-real-models). Only the tagging model was a stand-in. Reproduce it with [`scripts/native/check.py`](LOCAL-TESTING.md#native-macos-checks).
 
-19 scenarios checked 178 claims and all held. The four `edit` scenarios ran on commit `9e2c6b5`, after which only this page changed. 13 others ran on `923ddcf`, before the last changes to the delete script and the Edit page. `import-people` and `no-screen` ran on an earlier version of this change. One scenario is incomplete, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
+19 scenarios checked 178 claims and all held. The four `edit` scenarios ran on commit `9e2c6b5`, after which only this page changed. 13 others ran on `923ddcf`, before the last changes to the delete script and the Edit page. `import-people` and `no-screen` ran on an earlier version of this change. One scenario cannot be completed in the guest and was finished on a physical Mac, see [Vision](#names-from-a-people-page). No scenario changed or removed an original file in the library package, by SHA-256. Photos itself keeps the file of a deleted photo while it is in Recently Deleted.
 
 ### Write into Photos and press Ctrl-C
 
@@ -232,9 +232,27 @@ Photos 12 does not show its people to AppleScript, so the import needs the `[pho
 
 ### Names from a People page
 
-**Incomplete.** Vision fails at the accurate level that pyimgtag asks for, in this guest and for every program: a few lines of Swift get `nilError`. `capture-names` then exits 1 and names nobody.
+1 January 2027. Vision fails at the accurate level that pyimgtag asks for in this guest, for every program: a few lines of Swift get `nilError`. `capture-names` then exits 1 and names nobody. So the page came from the guest, and a physical Mac with macOS 27.3.1 read it.
 
-With Vision's fast level in its place, `capture-names` read three names from a prepared page, named both clusters with `--apply` only, and named nobody for an unknown face or a match above the threshold. On a capture of the real People page it found the four faces and their captions, but the fast level misread the names, which Photos 12 prints over the picture. A Mac where the accurate level works is needed to check that.
+**Real:** the People page of Photos 12.0, captured in the guest, window only, 1200 × 720 pixels without Retina. Also Vision at its accurate level, the face models and the command line. **Drawn:** the faces. They are pictures by `tests/local/people_page.py`, imported into Photos and named there by hand. This says nothing about how well photos of real people match.
+
+| Real page | Result |
+|---|---|
+| Three named people, two zoom levels | All three names read. The preview changed nothing. At one zoom level, `--apply` named both groups correctly, and nobody for the third person, who is in no photo. A repeat changed nothing |
+| The same with `--threshold 0.0001 --apply` | Nobody named |
+| Six tiles, with `Inês Gonçalves`, `Óscar Peña` and `Юрій Шевченко` | All six read exactly, with and without `--languages` |
+| The same, one person without a name, two zoom levels | That person got no name. At the larger zoom the last row was cut off and gave none either |
+| One person under two names | Not applied, because the names are equally close |
+
+**Found and fixed.** Photos 12 prints no text on a tile without a name, and *Finding People* below the last row. On this real page the version before took "Finding People - ©" for the name of the person without one. On drawn pages `--apply` wrote that text, or the name of a pet in another tile, to the whole group.
+
+`tests/local/test_capture_names.py` repeats this on drawn pages, see [the setup guide](LOCAL-TESTING.md#real-services-and-models).
+
+**Limits.**
+- If nobody on the page has a name, text right below a face can still be taken for one. Look at the preview before `--apply`.
+- On drawn pages Vision sometimes lost an accent in small text, such as `Oscar Peña` or `Zoë Angström`. `--languages` made no difference on this macOS.
+- The face detector missed one drawn face at the largest zoom of the real page. That person then gets no name.
+- No page had a group of people, and no page was captured and read by one `--live` call.
 
 Without the Screen Recording permission, `--live` exited 1, named the permission and kept no picture.
 
