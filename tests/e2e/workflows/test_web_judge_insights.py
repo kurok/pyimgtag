@@ -70,10 +70,17 @@ def _stat(page: Page, label: str) -> Locator:
     return card.locator(".stat-val")
 
 
+def _histogram(page: Page) -> dict[int, int]:
+    """Photos per judge score, as drawn; scores nobody has are left out."""
+    bars = {
+        int(bar.locator("span").inner_text()): int(bar.locator("b").inner_text())
+        for bar in page.locator(".hist > div").all()
+    }
+    return {score: count for score, count in bars.items() if count}
+
+
 def _table(page: Page, title: str) -> dict[str, int]:
-    box = page.locator("#content div").filter(
-        has=page.locator(f"xpath=./h3[normalize-space()='{title}']")
-    )
+    box = page.locator("div").filter(has=page.locator(f"xpath=./h3[normalize-space()='{title}']"))
     cells = box.locator("tbody tr")
     expect(cells.first).to_be_visible()
     return {
@@ -95,12 +102,8 @@ def test_the_totals_and_the_export_agree_with_the_database(
     expect(_stat(page, "errors")).to_have_text(count("status = 'error'"))
     expect(_stat(page, "photos with a capture date")).to_have_text(count("image_date IS NOT NULL"))
     expect(_stat(page, "judged photos")).to_have_text("3")
-    bars = {
-        int(bar.locator("span").inner_text()): int(bar.locator("b").inner_text())
-        for bar in page.locator(".hist > div").all()
-    }
     scores = dict(library.query("SELECT weighted_score, COUNT(*) FROM judge_scores GROUP BY 1"))
-    assert {score: count for score, count in bars.items() if count} == scores
+    assert _histogram(page) == scores
 
     years = dict(
         library.query(
@@ -138,6 +141,9 @@ def test_the_totals_and_the_export_agree_with_the_database(
         expect(body).to_contain_text(text)
     totals = export.inner_text("body")
     assert f"{count()}\nphotos in database" in totals.replace("\n\n", "\n")
+    assert _table(export, "Photos per year") == years
+    assert _table(export, "Top tags") == shown
+    assert _histogram(export) == scores
 
 
 @pytest.mark.workflow("WEB-09", case="safety", kind="real")

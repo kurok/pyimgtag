@@ -288,7 +288,8 @@ def _seed_faces(lib: Library, db: ProgressDB) -> None:
 
 def add_events(lib: Library) -> None:
     """Group the dated photos with the real ``events detect``."""
-    result = run_cli("events", "detect", "--db", str(lib.db), home=lib.home)
+    with isolated_env():
+        result = run_cli("events", "detect", "--db", str(lib.db), home=lib.home)
     assert result.returncode == 0, result.stderr
 
 
@@ -302,7 +303,8 @@ def add_duplicates(lib: Library) -> list[str]:
                 lib.photos / name,
                 ImageResult(file_path=lib.path(name), file_name=name, tags=["copy"]),
             )
-    result = run_cli("dedup", "scan", "--db", str(lib.db), home=lib.home)
+    with isolated_env():
+        result = run_cli("dedup", "scan", "--db", str(lib.db), home=lib.home)
     assert result.returncode == 0, result.stderr
     return names
 
@@ -394,6 +396,15 @@ def stop_process(proc: subprocess.Popen) -> None:
             proc.wait(10)
 
 
+def serves(base: str, lib: Library) -> bool:
+    """True when the server at *base* answers for *lib*, not for another library."""
+    try:
+        served = requests.get(f"{base}/health", timeout=1).json()["db"]
+    except (requests.RequestException, ValueError, KeyError):
+        return False
+    return Path(served).resolve() == lib.db.resolve()
+
+
 @dataclass
 class Cli:
     """A running ``python -m pyimgtag`` child and what it printed."""
@@ -427,18 +438,26 @@ def cli(*args: str, home: Path, env: dict[str, str] | None = None) -> Iterator[C
 def cli_server(
     lib: Library, *command: str, port: int | None = None, env: dict[str, str] | None = None
 ) -> Iterator[str]:
-    """Serve *lib* with ``pyimgtag review`` or ``pyimgtag faces ui``; yield the URL."""
-    port = port or free_port()
-    base = f"http://127.0.0.1:{port}"
-    args = (*command, "--db", str(lib.db), "--port", str(port), "--no-browser")
-    with cli(*args, home=lib.home, env=env) as child:
-        wait_until(
-            lambda: child.process.poll() is not None or healthy(base),
-            f"pyimgtag {' '.join(command)} to answer",
-            60,
-        )
-        assert child.process.poll() is None, child.output()
-        yield base
+    """Serve *lib* with ``pyimgtag review`` or ``pyimgtag faces ui``; yield the URL.
+
+    A free port can be taken before the child binds it, so a child that ends
+    during startup is started again on another, unless the caller chose one.
+    """
+    attempts = 1 if port else 3
+    for attempt in range(attempts):
+        chosen = port or free_port()
+        base = f"http://127.0.0.1:{chosen}"
+        args = (*command, "--db", str(lib.db), "--port", str(chosen), "--no-browser")
+        with cli(*args, home=lib.home, env=env) as child:
+            wait_until(
+                lambda: child.process.poll() is not None or serves(base, lib),
+                f"pyimgtag {' '.join(command)} to answer",
+                60,
+            )
+            if child.process.poll() is None:
+                yield base
+                return
+            assert attempt < attempts - 1, child.output()
 
 
 @dataclass
