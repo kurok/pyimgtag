@@ -1319,6 +1319,16 @@ class TestTagsWithCapitalsAndAccents:
             assert db.rename_tag("castle", "fortress") == 1
             assert self._tags(db) == {"x.jpg": after}
 
+    @pytest.mark.parametrize("new", ["castle", "CASTLE"])
+    def test_rename_to_another_spelling_keeps_the_tag(self, tmp_path, new):
+        """The commands refuse this, but a caller of the method must not lose the tag."""
+        with ProgressDB(db_path=tmp_path / "other.db") as db:
+            img = _make_image(tmp_path, "x.jpg")
+            tags = ["Sea", "Castle", "castle"]
+            db.mark_done(img, ImageResult(file_path=str(img), file_name="x.jpg", tags=tags))
+            assert db.rename_tag("Castle", new) == 1
+            assert self._tags(db) == {"x.jpg": ["Sea", "castle"]}
+
 
 class TestDeleteTag:
     def _populate(self, db: ProgressDB, tmp_path) -> None:

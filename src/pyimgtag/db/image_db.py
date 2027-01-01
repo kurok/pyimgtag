@@ -682,7 +682,8 @@ class ImageDB:
 
         Replaces every occurrence of *old_tag* (case-insensitive) with *new_tag*
         (lowercased). An image that already has *new_tag* keeps that one and only
-        loses *old_tag*. All other tags stay as they are.
+        loses *old_tag*. All other tags stay as they are. When the two differ only in
+        capitals, the tag stays, in small letters.
 
         Args:
             old_tag: The tag to rename.
@@ -700,7 +701,7 @@ class ImageDB:
                 if old_lower not in tags_lower:
                     continue
                 new_tags = [t for t in tags if t.lower() != old_lower]
-                if new_lower not in tags_lower:
+                if new_lower == old_lower or new_lower not in tags_lower:
                     new_tags.insert(tags_lower.index(old_lower), new_lower)
                 self._write_tags(file_path, new_tags)
                 updated += 1
