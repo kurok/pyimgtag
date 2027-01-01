@@ -229,11 +229,20 @@ def _run_job(db: ProgressDB, job: _Job, targets: list[dict], left_out: list[dict
         job.finished_at = time.time()
 
 
+# The panel and the prune job run in different threads. Two enumerations at once slow
+# each other down until both hit the time limit.
+_PHOTOS_PROBE_LOCK = threading.Lock()
+
+
 def _web_photos_probe() -> tuple[set[str], str | None]:
-    """Ask Photos for its photos, for at most ``WEB_DRIFT_PROBE_TIMEOUT_SECONDS``."""
+    """Ask Photos for its photos, for at most ``WEB_DRIFT_PROBE_TIMEOUT_SECONDS``.
+
+    Waits first while another thread asks.
+    """
     from pyimgtag.applescript_writer import fetch_photos_membership
 
-    return fetch_photos_membership(timeout=WEB_DRIFT_PROBE_TIMEOUT_SECONDS)
+    with _PHOTOS_PROBE_LOCK:
+        return fetch_photos_membership(timeout=WEB_DRIFT_PROBE_TIMEOUT_SECONDS)
 
 
 def _run_drift_prune_job(db: ProgressDB, job: _Job) -> None:
@@ -448,7 +457,8 @@ def build_edit_router(db: ProgressDB, api_base: str = "") -> Any:
         with _JOB_LOCK:
             return _snapshot(_JOB)
 
-    # One drift scan at a time per dashboard (a reload or second tab queues).
+    # One drift scan at a time per dashboard (a reload or second tab queues here and
+    # takes no worker thread). The prune job queues at ``_PHOTOS_PROBE_LOCK``.
     drift_scan_lock = asyncio.Lock()
 
     @router.get("/api/drift")

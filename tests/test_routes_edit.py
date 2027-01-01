@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
@@ -687,6 +690,32 @@ def test_the_page_keeps_photos_that_are_only_in_icloud(tmp_path, answer, counts,
     assert (job.state, job.ok, job.last_error) == ("done", counts[0], answer[1])
     assert list(db.iter_image_paths()) == [paths[i] for i in left]
     assert timeouts == [routes_edit.WEB_DRIFT_PROBE_TIMEOUT_SECONDS] * 2
+
+
+def test_the_panel_and_the_prune_job_do_not_ask_photos_at_the_same_time(tmp_path):
+    """Two enumerations slow each other down until both hit the time limit."""
+    db, client, _paths = _library_with_lost_files(tmp_path)
+    asking, most = [], []
+    first_is_in = threading.Event()
+
+    def probe(timeout):
+        asking.append(1)
+        most.append(len(asking))
+        first_is_in.set()
+        time.sleep(0.3)
+        asking.pop()
+        return set(), "timeout"
+
+    _reset_job_for_tests()
+    job = _Job(job_id="busy", state="running")
+    with patch("pyimgtag.applescript_writer.fetch_photos_membership", probe):
+        panel = threading.Thread(target=client.get, args=("/edit/api/drift",))
+        panel.start()
+        assert first_is_in.wait(10)
+        _run_drift_prune_job(db, job)
+        panel.join(10)
+    assert most == [1, 1]
+    assert job.state == "done"
 
 
 def test_the_cli_drift_probe_keeps_its_long_default(tmp_path, monkeypatch):
