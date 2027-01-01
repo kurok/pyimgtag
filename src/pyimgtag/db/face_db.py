@@ -337,14 +337,14 @@ class FaceDB:
         also marked ``confirmed=1, trusted=1`` so it survives re-clustering.
         """
         clean = label.strip()
-        if clean:
-            self._conn.execute(
-                "UPDATE persons SET label = ?, confirmed = 1, trusted = 1 WHERE id = ?",
-                (clean, person_id),
-            )
-        else:
-            self._conn.execute("UPDATE persons SET label = ? WHERE id = ?", ("", person_id))
-        self._conn.commit()
+        with self._conn:  # a failed update must not keep the write lock
+            if clean:
+                self._conn.execute(
+                    "UPDATE persons SET label = ?, confirmed = 1, trusted = 1 WHERE id = ?",
+                    (clean, person_id),
+                )
+            else:
+                self._conn.execute("UPDATE persons SET label = ? WHERE id = ?", ("", person_id))
 
     def confirm_person(self, person_id: int) -> None:
         """Mark a person cluster as confirmed and trusted.

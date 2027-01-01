@@ -621,3 +621,40 @@ class TestSearchWebapp(unittest.TestCase):
                 response = self._client().get("/search/api/search", params=params)
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("either q or similar_to", response.json()["detail"])
+
+
+class TestTokenizerApi(unittest.TestCase):
+    """tokenizers 1.0 moved ``encode`` from ``Tokenizer`` to ``compile()``."""
+
+    def _token_ids(self, tokenizer: object) -> list:
+        from unittest.mock import MagicMock, patch
+
+        from pyimgtag.search import embedder as module
+
+        fake = MagicMock()
+        fake.Tokenizer.from_file.return_value = tokenizer
+        session = MagicMock()
+        session.run.return_value = [np.ones((1, 512), dtype=np.float32)]
+        clip = module.ClipOnnxEmbedder(Path("v"), Path("t"), Path("tok"))
+        with patch.object(module, "_require", return_value=fake):
+            with patch.object(clip, "_session", return_value=session):
+                clip.embed_text("a castle")
+        return session.run.call_args.args[1]["input_ids"].tolist()[0]
+
+    def test_a_tokenizer_that_must_be_compiled(self):
+        class Compiled:
+            def encode(self, text):
+                return type("Encoding", (), {"ids": [1, 2, 3]})()
+
+        class Tokenizer:  # the 1.0 shape: no encode, no enable_truncation
+            def compile(self):
+                return Compiled()
+
+        self.assertEqual(self._token_ids(Tokenizer()), [1, 2, 3])
+
+    def test_a_tokenizer_that_encodes_itself(self):
+        class Tokenizer:  # the 0.x shape
+            def encode(self, text):
+                return type("Encoding", (), {"ids": [4, 5]})()
+
+        self.assertEqual(self._token_ids(Tokenizer()), [4, 5])
