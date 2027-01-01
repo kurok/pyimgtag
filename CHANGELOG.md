@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2027-01-01
+
+**Before you update:** scripts that use `faces apply` or `events apply` can see exit code 1 where it was 0, see *Changed*. The database does not change. If rows of photos that are only in iCloud were removed by `cleanup-drift --prune`, `run` the library again after the photos are back on the disk.
+
 ### Added
 - **`faces review --limit N --offset N`** shows one page of the persons. The order is the same from page to page, the face counts stay those of the whole library, and the table says which persons are shown. Without the options all persons are listed, as before.
 - **`query --offset N`**, and an `offset` parameter for `GET /query/api/images`, to read the results page by page with `--limit`. The response of the API is still a list.
