@@ -318,9 +318,11 @@ def test_review_of_an_empty_and_of_a_large_library(tmp_path: Path) -> None:
     nothing_json = cli(tmp_path, empty, "faces", "review", "--format", "json")
     everything = cli(tmp_path, large, "faces", "review", "--format", "json")
     missing = cli(tmp_path, tmp_path / "typo.db", "faces", "review")
+    page_of_nothing = cli(tmp_path, empty, "faces", "review", "--limit", "10", "--offset", "10")
 
     assert (nothing.returncode, nothing_json.returncode) == (0, 0)
     assert "No faces detected yet." in nothing.stderr
+    assert "No faces detected yet." in page_of_nothing.stderr
     assert json.loads(nothing_json.stdout) == []
     # Without --limit or --offset a long list is complete.
     assert [p["label"] for p in json.loads(everything.stdout)] == [
