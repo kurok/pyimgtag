@@ -199,9 +199,11 @@ pyimgtag faces import-photos  # reads system default Photos library
 #### Face features: model files are downloaded automatically
 
 `pip install 'pyimgtag[face]'` is sufficient. The `face_recognition`
-library depends on `face_recognition_models` (dlib `.dat` files) which
-was never published to PyPI. pyimgtag downloads those files automatically
-on first use to `~/.cache/pyimgtag/face_models/` (~130 MB, one-time).
+library depends on the `face_recognition_models` package (dlib `.dat`
+files), which pip installs with it. If that package cannot be imported,
+pyimgtag downloads the files on first use to
+`~/.cache/pyimgtag/face_models/` (~130 MB, one-time) from one pinned commit
+of the package's repository and checks each against a pinned SHA-256.
 
 ```bash
 pip install 'pyimgtag[face]'      # models download on first faces command

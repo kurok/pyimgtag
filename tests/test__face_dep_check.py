@@ -94,6 +94,7 @@ class TestEnsureFaceDepModelsMissing:
                     _ensure_face_dep()
         msg = str(exc.value)
         assert "Could not download face recognition models automatically" in msg
+        assert "network unreachable" in msg
         assert sys.executable in msg
 
     def test_models_import_fails_after_inject_raises_missing_error(self):

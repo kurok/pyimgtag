@@ -11,6 +11,56 @@ import pytest
 from pyimgtag._face_model_cache import ensure_models_cached, inject_shim
 
 # ---------------------------------------------------------------------------
+# what is downloaded, and what is accepted
+# ---------------------------------------------------------------------------
+
+
+def _requested(tmp_path: Path, content: bytes) -> list[str]:
+    """Download with a fake network that answers *content*; return the URLs asked for."""
+    import warnings
+
+    urls: list[str] = []
+
+    def _urlretrieve(url, dest):
+        urls.append(url)
+        Path(dest).write_bytes(content)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with patch("urllib.request.urlretrieve", side_effect=_urlretrieve):
+            ensure_models_cached(tmp_path)
+    return urls
+
+
+class TestDownloadIsPinned:
+    def test_a_download_with_other_content_is_refused_and_removed(self, tmp_path):
+        with pytest.raises(OSError, match="[Cc]hecksum"):
+            _requested(tmp_path, b"<html>404: Not Found</html>")
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_urls_name_one_immutable_commit_on_a_host_that_serves_the_files(self, tmp_path):
+        """The files are plain Git blobs: the LFS media host answers 404 for them."""
+        import re
+
+        urls: list[str] = []
+
+        def _urlretrieve(url, dest):
+            urls.append(url)
+            raise OSError("stop at the first request")
+
+        with pytest.warns(UserWarning), pytest.raises(OSError):
+            with patch("urllib.request.urlretrieve", side_effect=_urlretrieve):
+                ensure_models_cached(tmp_path)
+
+        assert re.fullmatch(
+            r"https://raw\.githubusercontent\.com/ageitgey/face_recognition_models/"
+            r"[0-9a-f]{40}/face_recognition_models/models/\w+\.dat",
+            urls[0],
+        ), urls[0]
+
+
+# ---------------------------------------------------------------------------
 # ensure_models_cached
 # ---------------------------------------------------------------------------
 

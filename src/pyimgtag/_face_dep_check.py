@@ -106,7 +106,8 @@ def _ensure_face_dep() -> ModuleType:
 
         inject_shim()
     except Exception as exc:
-        raise MissingFaceModelsError(_DOWNLOAD_FAILED_HINT.format(python=sys.executable)) from exc
+        hint = _DOWNLOAD_FAILED_HINT.format(python=sys.executable)
+        raise MissingFaceModelsError(f"{hint}\n\nReason: {exc}") from exc
 
     try:
         with warnings.catch_warnings():

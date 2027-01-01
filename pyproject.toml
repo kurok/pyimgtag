@@ -36,9 +36,9 @@ photos = ["photoscript>=0.5.3; sys_platform == 'darwin'"]
 # (exact names + photo UUIDs), so `faces import-photos` works on Photos builds
 # where AppleScript can't enumerate people (the -2741 failure).
 photos-db = ["osxphotos>=0.69; sys_platform == 'darwin'"]
-# face_recognition_models is NOT on PyPI (archived git-only project).
-# _face_model_cache.inject_shim auto-downloads the .dat files on first use
-# to ~/.cache/pyimgtag/face_models/ so no manual install step is required.
+# face-recognition depends on face_recognition_models (the dlib .dat files).
+# Where that package cannot be imported, _face_model_cache.inject_shim downloads
+# the files on first use to ~/.cache/pyimgtag/face_models/ and checks them.
 # Override with PYIMGTAG_FACE_MODEL_DIR to use pre-downloaded files.
 face = [
     "face-recognition>=1.3",
