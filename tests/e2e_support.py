@@ -85,13 +85,23 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def serves(base: str, db_path: Path) -> bool:
+    """True when the server at *base* answers for *db_path*, not for another database."""
+    try:
+        served = requests.get(f"{base}/health", timeout=1).json()["db"]
+    except (requests.RequestException, ValueError, KeyError):
+        return False
+    return Path(served).resolve() == db_path.resolve()
+
+
 @contextmanager
 def dashboard(db_path: Path, home: Path, timeout: float = 60.0, attempts: int = 3) -> Iterator[str]:
     """Serve the dashboard for *db_path*; yield its base URL until the block exits.
 
     ``free_port`` can race with another xdist worker grabbing the same port
     before the child binds it, so a child that exits during startup is
-    retried on a fresh port.
+    retried on a fresh port. Until then the other worker's server can answer
+    on that port; only one that serves *db_path* counts.
     """
     for attempt in range(attempts):
         try:
@@ -142,12 +152,8 @@ def _start_dashboard(
     while True:
         if proc.poll() is not None:
             raise _ExitedEarly(f"dashboard exited early:\n{log.read_text('utf-8')}")
-        try:
-            if requests.get(f"{base}/health", timeout=1).status_code == 200:
-                return proc, base
-        except requests.RequestException:
-            # Not listening yet: keep polling until the deadline.
-            pass
+        if serves(base, db_path):
+            return proc, base
         if time.monotonic() > deadline:
             proc.kill()
             proc.wait(10)
