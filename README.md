@@ -1443,7 +1443,7 @@ code, so cron jobs, `watch` wrappers and CI can tell a dead run from a quiet one
 | 1 | interrupted, or a setup error detected by the command (for example Ollama not reachable, or the model not pulled) |
 | 2 | argparse usage error (an unknown flag, a missing required argument) |
 | 3 | at least one item was attempted and **every** attempt failed at the model |
-| 4 | `run` only: tagging worked, but **every** metadata write that was asked for (`--write-exif`, `--sidecar-only`, `--write-back`) failed — e.g. exiftool missing or a read-only folder |
+| 4 | `run` only: tagging worked, but **every** metadata write that was asked for (`--write-exif`, `--sidecar-only`, `--write-back`) failed — e.g. exiftool missing or a read-only folder. Repair the cause, then run again with `--resume-from-db`: it writes the stored tags without a model call |
 
 A partial failure (some images tagged, some not) is still `0`; for `run` the
 summary's `Model failures` line counts them. Likewise a run where some writes

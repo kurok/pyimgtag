@@ -27,7 +27,7 @@ from typing import Any
 from PIL import Image
 
 from pyimgtag.cache import DiskCache
-from tests.e2e_support import child_env
+from tests.e2e_support import child_env, run_cli
 
 MODEL = "gemma4:e4b"
 _BITS = 8
@@ -273,3 +273,49 @@ def start_cli(
         encoding="utf-8",
         env=child_env(home, env),
     )
+
+
+class Album:
+    """A photo folder with its own home, database and geocoding cache."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.photos = home / "photos"
+        self.db = home / "progress.db"
+        self.cache = home / "geocode"
+        self.photos.mkdir(parents=True, exist_ok=True)
+        seed_geocoder(self.cache)
+
+    def tag_args(self, model: FakeModel, *args: str, command: str = "run") -> list[str]:
+        """Arguments of a ``run`` or ``watch`` of this album against *model*."""
+        return [
+            command,
+            *("--input-dir", str(self.photos), "--ollama-url", model.url),
+            *("--db", str(self.db), "--cache-dir", str(self.cache), "--no-web"),
+            *args,
+        ]
+
+    def tag(
+        self, model: FakeModel, *args: str, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run ``pyimgtag run`` to its end."""
+        return run_cli(*self.tag_args(model, *args), home=self.home, env=env)
+
+    def cli(
+        self, command: str, *args: str, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run another subcommand on this album's database."""
+        return run_cli(command, *args, "--db", str(self.db), home=self.home, env=env)
+
+
+def read_keywords(path: Path) -> list[str]:
+    """The keywords exiftool finds in *path*; needs exiftool."""
+    shown = subprocess.run(  # nosec B603 B607 — fixed tool, test file
+        ["exiftool", "-j", "-Subject", path.name],
+        cwd=path.parent,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    found = json.loads(shown.stdout)[0].get("Subject", [])
+    return found if isinstance(found, list) else [found]

@@ -1269,12 +1269,9 @@ def _finalize_result(
     stats: dict,
     vocabulary: Vocabulary | None = None,
 ) -> None:
-    """Mark done in DB, handle write-back, append to results list, print progress."""
+    """Handle write-back, mark done in DB, append to results list, print progress."""
     if result.phash is None:
         result.phash = phash_map.get(str(file_path))
-
-    if progress_db is not None:
-        progress_db.mark_done(file_path, result)
 
     rich_desc = result.build_description()
     written: list[str] = []
@@ -1335,6 +1332,12 @@ def _finalize_result(
                 written.append(wrote)
             else:
                 stats["metadata_write_failures"] += 1
+
+    # After the metadata, which changes the size and mtime stored here: recorded
+    # earlier, the photo would look changed to the next run and be sent to the
+    # model again. A run stopped during the write leaves the photo to do again.
+    if progress_db is not None:
+        progress_db.mark_done(file_path, result)
 
     results.append(result)
     stats["processed"] += 1

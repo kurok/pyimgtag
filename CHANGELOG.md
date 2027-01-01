@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Adobe Bridge keyword assignments** (#357) now include each hierarchy leaf in `XMP-dc:Subject` so Bridge can mark places, people and events in its Keywords panel.
 - **`dedup` could lose the only good copy** (#538). `resolve` and the web page now check both files right before a move or trash: the kept copy must still be there, and both must still be the scanned picture. A symbolic link no longer counts as a copy. `scan` hashes changed files again. Run `dedup scan --rehash` once if photos were replaced and tagged again with an older version.
 - **`dedup undo` forgot copies** (#538) when another photo had taken the name, or after `cleanup-drift --prune`. They stay recorded and can be restored.
+- **`run --write-exif` sent every photo to the model again** on the next run, and `watch --write-exif` did so for ever (#538): the size and time were stored before exiftool changed them. A run stopped during a metadata write now does that photo again.
 
 ## [0.30.1] - 2026-12-26
 
