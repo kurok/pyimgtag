@@ -1878,8 +1878,10 @@ hosts a single top-nav with these pages:
 - `/tags` — list, rename, merge, delete tags across the DB.
 - `/query` — full-text/tag/scene/judge filters (plus `bbox` / `year` /
   `month` / `day`) with hover thumbnails. *Limit* sets the page size, and
-  **Previous** and **Next** page through the rest. When results have left or
-  joined the list, **Next** loads the current page again and says so.
+  **Previous** and **Next** page through the rest. The address holds the filters
+  and the offset, so reload, Back, Forward and a shared link show the same page
+  of the library as it is then. When results have left or joined the list,
+  **Next** loads the current page again and says so.
 - `/search` — semantic natural-language photo search over the CLIP index.
 - `/events` — browse, rename, and inspect detected events and trips.
 - `/judge` — judge-score grid with rating filter / sort / pager.

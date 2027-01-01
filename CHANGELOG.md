@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **The address of the `/query` page keeps the page of results** (#535). It holds the filters and the offset, so reload, Back, Forward and a shared link show the same page. An offset that is not a number, or past the end, shows the first page.
+
 ## [0.32.0] - 2027-01-01
 
 **Before you update:** scripts that use `faces apply` or `events apply` can see exit code 1 where it was 0, see *Changed*. The database does not change. If rows of photos that are only in iCloud were removed by `cleanup-drift --prune`, `run` the library again after the photos are back on the disk.

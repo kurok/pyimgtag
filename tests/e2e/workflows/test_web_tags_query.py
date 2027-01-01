@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
@@ -451,3 +453,99 @@ def test_the_keyboard_keeps_its_place_when_the_pager_goes_away(
         # The next Tab goes on into the results, not back to the top of the page.
         page.keyboard.press("Tab")
         expect(_files(page).first).to_be_focused()
+
+
+def _address(page: Page) -> dict[str, str]:
+    return dict(parse_qsl(urlsplit(page.url).query))
+
+
+def _expect_address(page: Page, offset: int) -> None:
+    wanted = rf"[?&]offset={offset}(&|$)" if offset else r"^(?!.*[?&]offset=)"
+    expect(page).to_have_url(re.compile(wanted))
+
+
+@pytest.mark.workflow("WEB-05", case="success", kind="real")
+def test_the_address_keeps_the_page_of_results(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=23, others=4)
+    following = _button(page, "Next")
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip", sort="path_desc", limit="10")
+        expect(_files(page)).to_have_text(_names(14, 23)[::-1])
+        _expect_address(page, 0)
+        following.click()
+        expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+        _expect_address(page, 10)
+        assert _address(page) == {"tag": "trip", "sort": "path_desc", "limit": "10", "offset": "10"}
+        shared = page.url
+
+        # Reload and a shared link show the same page with the same filters.
+        for load in (page.reload, lambda: page.goto(shared)):
+            load()
+            expect(page.locator("#count")).to_have_text("Results 11\u201320")
+            expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+            expect(page.locator("#f_tag")).to_have_value("trip")
+            expect(page.locator("#f_sort")).to_have_value("path_desc")
+            expect(page.locator("#f_limit")).to_have_value("10")
+
+        following.click()
+        expect(_files(page)).to_have_text(_names(1, 3)[::-1])
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("Results 11\u201320")
+        expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+        page.go_forward()
+        expect(page.locator("#count")).to_have_text("Results 21\u201323")
+        expect(_files(page)).to_have_text(_names(1, 3)[::-1])
+
+
+@pytest.mark.workflow("WEB-05", case="success", kind="real")
+def test_back_brings_back_earlier_filters_and_the_empty_form(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=12, others=3)
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip")
+        expect(page.locator("#count")).to_have_text("12 results")
+        _search(page, tag="home")
+        expect(page.locator("#count")).to_have_text("3 results")
+
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("12 results")
+        expect(page.locator("#f_tag")).to_have_value("trip")
+
+        # A jump within the page is not another search.
+        page.locator("#f_tag").fill("typed")
+        page.evaluate("location.hash = 'results'")
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("#f_tag")).to_have_value("typed")
+        page.go_back()
+        expect(page.locator("#f_tag")).to_have_value("typed")
+
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("")
+        expect(page.locator("#f_tag")).to_have_value("")
+        expect(_files(page)).to_have_count(0)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("offset", ["-5", "abc", "1.5", "1e1", "99999999999999999999", ""])
+def test_an_offset_that_is_no_number_shows_the_first_page(
+    page: Page, tmp_path: Path, offset: str
+) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(f"{base}/query?limit=10&offset={offset}")
+        _expect_page(page, 1, 10)
+        _expect_address(page, 0)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_an_offset_past_the_end_shows_the_first_page(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(base + "/about")
+        page.goto(base + "/query?limit=10&offset=500")
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        _expect_address(page, 0)
+        # The address was replaced, not added to: Back leaves the page at once.
+        page.go_back()
+        expect(page).to_have_url(base + "/about/")

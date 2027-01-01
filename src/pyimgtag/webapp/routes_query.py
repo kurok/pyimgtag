@@ -164,6 +164,51 @@ document.querySelectorAll('.filter-card input').forEach(el => {
 let shown = {filters: '', offset: 0, size: 0, last: null};
 let latest = 0;  // number of the newest search; answers to older ones are dropped
 
+// Every filter: its name in the address and in the API, and the id of its field.
+const FIELDS = [
+  ['tag', 'f_tag'],
+  ['has_text', 'f_text'],
+  ['cleanup', 'f_cleanup'],
+  ['scene_category', 'f_cat'],
+  ['city', 'f_city'],
+  ['country', 'f_country'],
+  ['status', 'f_status'],
+  // The Map page's "Show as grid" lands here with ?bbox=…, and the
+  // Timeline page's day link with ?day=…; both must pre-fill and run.
+  ['bbox', 'f_bbox'],
+  ['year', 'f_year'],
+  ['month', 'f_month'],
+  ['day', 'f_day'],
+  ['min_judge_score', 'f_min_judge'],
+  ['max_judge_score', 'f_max_judge'],
+  ['judged', 'f_judged'],
+  ['sort', 'f_sort'],
+  ['limit', 'f_limit'],
+];
+
+function readFilters() {
+  const params = new URLSearchParams();
+  for (const [key, id] of FIELDS) {
+    const v = document.getElementById(id).value.trim();
+    if (v) params.set(key, v);
+  }
+  return params;
+}
+
+// The address holds the filters and the offset of what is on screen, so that a
+// reload, Back, Forward and a shared link show the same page.
+let addressed = window.location.search;
+
+function writeAddress(filters, offset, replace) {
+  const params = new URLSearchParams(filters);
+  if (offset > 0) params.set('offset', offset);
+  const query = '?' + params.toString();
+  if (query !== window.location.search) {
+    history[replace ? 'replaceState' : 'pushState'](null, '', query);
+  }
+  addressed = window.location.search;
+}
+
 function showPager(hasPrevious, hasNext) {
   const prev = document.getElementById('prevPage');
   const next = document.getElementById('nextPage');
@@ -189,29 +234,10 @@ async function libraryIsEmpty() {
 
 // after: the last file on screen, when the page that follows it is asked for.
 // changed: say that the results are not what they were on the page before.
-async function search(offset = 0, {after = null, changed = false} = {}) {
+// replace: the address is corrected, not added to the history.
+async function search(offset = 0, {after = null, changed = false, replace = false} = {}) {
   const turn = ++latest;
-  const params = new URLSearchParams();
-  const add = (id, key) => {
-    const v = document.getElementById(id).value.trim();
-    if (v) params.set(key, v);
-  };
-  add('f_tag', 'tag');
-  add('f_text', 'has_text');
-  add('f_cleanup', 'cleanup');
-  add('f_cat', 'scene_category');
-  add('f_city', 'city');
-  add('f_country', 'country');
-  add('f_status', 'status');
-  add('f_bbox', 'bbox');
-  add('f_year', 'year');
-  add('f_month', 'month');
-  add('f_day', 'day');
-  add('f_min_judge', 'min_judge_score');
-  add('f_max_judge', 'max_judge_score');
-  add('f_judged', 'judged');
-  add('f_sort', 'sort');
-  add('f_limit', 'limit');
+  const params = readFilters();
 
   // Another filter, sort or limit starts again at the first page.
   const filters = params.toString();
@@ -250,14 +276,15 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
     if (turn !== latest) return;
     // e.g. a 400 for year=abc: show the server's reason, never "undefined results".
     count.textContent = 'Search failed';
-    showLoadError(wrap, err.message, retryFor(err, () => search(offset, {after, changed})));
+    const again = () => search(offset, {after, changed, replace});
+    showLoadError(wrap, err.message, retryFor(err, again));
     return;
   }
   if (turn !== latest) return;
-  if (moved) return search(shown.offset, {changed: true});
+  if (moved) return search(shown.offset, {changed: true, replace});
   // The photos of this page are gone meanwhile. Going back page by page could take
   // a request for each, so start again at the first one.
-  if (!rows.length && offset > 0) return search(0, {changed: true});
+  if (!rows.length && offset > 0) return search(0, {changed: true, replace});
   const libraryEmpty = !rows.length && await libraryIsEmpty();
   if (turn !== latest) return;
   shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
@@ -270,6 +297,7 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
     text = rows.length === 1 ? '1 result' : rows.length + ' results';
   }
   count.textContent = (changed ? 'The results changed. ' : '') + text;
+  writeAddress(filters, offset, replace);
   showPager(offset > 0, hasNext);
   hideHoverThumb();
   wrap.innerHTML = '';
@@ -477,44 +505,47 @@ function hideHoverThumb() {
   _hoverThumb.innerHTML = '';
 }
 
-// On page load, pre-fill any filter from the URL (e.g. /query?tag=sunset
-// from the Tags page click-through) and auto-run the search so the user
-// lands on the results without an extra click.
-(function applyUrlFilters() {
-  const params = new URLSearchParams(window.location.search);
-  const presets = [
-    ['tag', 'f_tag'],
-    ['has_text', 'f_text'],
-    ['cleanup', 'f_cleanup'],
-    ['scene_category', 'f_cat'],
-    ['city', 'f_city'],
-    ['country', 'f_country'],
-    ['status', 'f_status'],
-    // The Map page's "Show as grid" lands here with ?bbox=…, and the
-    // Timeline page's day link with ?day=…; both must pre-fill and run.
-    ['bbox', 'f_bbox'],
-    ['year', 'f_year'],
-    ['month', 'f_month'],
-    ['day', 'f_day'],
-    ['min_judge_score', 'f_min_judge'],
-    ['max_judge_score', 'f_max_judge'],
-    ['judged', 'f_judged'],
-    ['sort', 'f_sort'],
-    ['limit', 'f_limit'],
-  ];
-  let any = false;
-  for (const [key, id] of presets) {
+// Fills the form from the address and runs its search: on page load (e.g.
+// /query?tag=sunset from the Tags page) and on Back and Forward. False when
+// the address asks for no search.
+function showFromAddress() {
+  addressed = window.location.search;
+  const params = new URLSearchParams(addressed);
+  let asked = params.has('offset');
+  for (const [key, id] of FIELDS) {
+    const el = document.getElementById(id);
+    if (el.tagName === 'SELECT') el.selectedIndex = 0;
+    else el.value = el.defaultValue;
     const v = params.get(key);
     if (v != null && v !== '') {
-      const el = document.getElementById(id);
-      if (el != null) {
-        el.value = v;
-        any = true;
-      }
+      el.value = v;
+      asked = true;
     }
   }
-  if (any) search();
-})();
+  if (!asked) return false;
+  const text = params.get('offset') || '';
+  const offset = /^\\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : 0;
+  // These filters count as the ones on screen, so search() keeps the offset.
+  const size = Number(document.getElementById('f_limit').value || 100);
+  shown = {filters: readFilters().toString(), offset, size, last: null};
+  search(offset, {replace: true});
+  return true;
+}
+
+window.addEventListener('popstate', () => {
+  // A jump within the page (#…) is not another search.
+  if (window.location.search === addressed) return;
+  if (showFromAddress()) return;
+  // Back to the page as it was before the first search.
+  latest++;
+  shown = {filters: '', offset: 0, size: 0, last: null};
+  document.getElementById('count').textContent = '';
+  document.getElementById('results').innerHTML = '';
+  showPager(false, false);
+  hideHoverThumb();
+});
+
+showFromAddress();
 </script>
 </main>
 </body>
