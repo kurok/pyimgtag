@@ -94,17 +94,61 @@ class TestPairFacesWithNames:
         # Also when the face that the name belongs to was not found, or is a pet.
         assert pair_faces_with_names(faces[:1], [name]) == []
 
+    def test_the_footer_of_the_page_is_no_name(self):
+        # Measured on a real People page of Photos 12.0. The third person has no
+        # name, and Photos prints "Finding People" below the tiles.
+        faces = [
+            (0.221, 0.562, 0.074, 0.124),
+            (0.353, 0.562, 0.075, 0.124),
+            (0.486, 0.562, 0.075, 0.124),
+            (0.619, 0.562, 0.074, 0.124),
+        ]
+        texts = [
+            OcrText(text="Alice Marques", x=0.218, y=0.711, w=0.073, h=0.017),
+            OcrText(text="Bo Nilsson", x=0.347, y=0.708, w=0.057, h=0.017),
+            OcrText(text="Юрій Шевченко", x=0.607, y=0.708, w=0.085, h=0.019),
+            OcrText(text="Finding People - ©", x=0.545, y=0.789, w=0.090, h=0.019),
+        ]
+        named = [(0, "Alice Marques"), (1, "Bo Nilsson"), (3, "Юрій Шевченко")]
+        assert pair_faces_with_names(faces, texts) == named
+
+    def test_the_footer_right_below_an_unnamed_face_is_no_name(self):
+        # The same page at a larger zoom, without the name of the third person.
+        # The footer is as near to the face as a name under a tile could be.
+        faces = [
+            (0.223, 0.571, 0.107, 0.179),
+            (0.385, 0.575, 0.089, 0.150),
+            (0.533, 0.571, 0.107, 0.179),
+        ]
+        texts = [
+            OcrText(text="Alice Marques", x=0.218, y=0.765, w=0.074, h=0.023),
+            OcrText(text="Bo Nilsson", x=0.372, y=0.767, w=0.057, h=0.017),
+            OcrText(text="Finding People - ©", x=0.545, y=0.847, w=0.090, h=0.019),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Alice Marques"), (1, "Bo Nilsson")]
+        # One named person is enough to tell them apart.
+        assert pair_faces_with_names(faces[1:], texts[1:]) == [(0, "Bo Nilsson")]
+
     @pytest.mark.parametrize("columns", [2, 4, 10])
-    @pytest.mark.parametrize("face_share", [0.4, 0.5, 0.65])
-    @pytest.mark.parametrize("over_picture", [True, False])
-    def test_only_the_face_of_the_same_tile_gets_the_name(self, columns, face_share, over_picture):
-        # Square tiles in two rows; every tile but one is without a name.
+    @pytest.mark.parametrize(
+        ("face_share", "height", "name_at", "row_gap"),
+        [
+            (0.63, 4 / 3, 0.9, 0.12),  # Photos 12: over the picture, upright tiles
+            (0.76, 4 / 3, 0.9, 0.12),
+            (0.5, 1.0, 1.1, 0.25),  # under a square tile
+            (0.65, 1.0, 1.1, 0.25),
+        ],
+    )
+    def test_only_the_face_of_the_same_tile_gets_the_name(
+        self, columns, face_share, height, name_at, row_gap
+    ):
+        # Two rows of tiles; every tile but one is without a name.
         tile = 0.95 / columns
-        row = 1.05 if over_picture else 1.25
+        row = height + row_gap
         faces = [
             (
-                (c * 1.05 + 0.5 - face_share / 2) * tile,
-                (r * row + 0.5 - face_share / 2) * tile,
+                (c * 1.12 + 0.5 - face_share / 2) * tile,
+                (r * row + height / 2 - face_share / 2) * tile,
                 face_share * tile,
                 face_share * tile,
             )
@@ -112,10 +156,10 @@ class TestPairFacesWithNames:
             for c in range(columns)
         ]
         for index in range(len(faces)):
-            left, top = (index % columns) * 1.05 * tile, (index // columns) * row * tile
+            left, top = (index % columns) * 1.12 * tile, (index // columns) * row * tile
             for width in (0.15, 0.8):  # a short name and a long one
-                x = left + (0.05 if over_picture else 0.5 - width / 2) * tile
-                y = top + (0.9 if over_picture else 1.1) * tile
+                x = left + (0.08 if name_at < 1 else 0.5 - width / 2) * tile
+                y = top + name_at * height * tile
                 name = OcrText("Name", x=x, y=y - 0.03 * tile, w=width * tile, h=0.06 * tile)
                 assert pair_faces_with_names(faces, [name]) == [(index, "Name")]
                 others = [face for i, face in enumerate(faces) if i != index]

@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **`faces capture-names` could give a person the name of the next tile** (#540). When a face on the People page had no name, it took the name of the tile to its right, also when that tile showed a pet or a face that was not found. With `--apply` the whole group of photos got the wrong name. A name now belongs to the face of its own tile only, at every zoom level, whether Photos prints it under the picture or over it as Photos 12 does.
+- **`faces capture-names` could give a person without a name another text of the People page** (#540): the name of the person or pet in the next tile, or the "Finding People" that Photos 12 prints below the last row. With `--apply` the whole group of photos got that name. Now only text in the tile of the face counts, or right under it, and only at the height where the page has its other names. If nobody on the page has a name, text right below a face can still be taken for one, so look at the preview first.
 
 ## [0.32.0] - 2027-01-01
 

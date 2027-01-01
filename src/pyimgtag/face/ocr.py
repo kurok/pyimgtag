@@ -31,6 +31,7 @@ import logging
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,16 +39,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Where the name of a face may be, in widths and heights of the face box. The
-# People grid has square tiles with the face in the middle, and Photos prints the
-# name under the tile, or since Photos 12 over the picture at its lower left. The
-# face takes up about 0.4 to 0.65 of its tile, so these limits hold at every zoom
-# level and end before the next tile: a name given to the face beside it would
-# put a wrong name on a whole cluster.
+# Where the name of a face may be, in widths and heights of the face box. Photos
+# shows the face in the middle of a tile. Photos 12 prints the name over the
+# picture at its lower left; a name under the tile is accepted too. On the pages
+# measured, the face box takes up 0.63 to 0.76 of the width of a tile.
+# These limits end before the next tile, also for a face of half the width: a name
+# given to the face beside it would put a wrong name on a whole cluster.
 _MAX_NAME_BELOW = 1.6  # from the bottom of the face down to the middle of the name
 _MAX_NAME_ABOVE = 0.5  # the same upwards, for a picture that is cropped tightly
 _MAX_NAME_START_LEFT = 1.6  # from the middle of the face to the start of the name
 _MAX_NAME_START_RIGHT = 0.25
+# Names are at the same height in every tile; other text, such as the "Finding
+# People" that Photos prints below the last row, is not. This much may differ,
+# because the face box is not at the same height in every tile.
+_NAME_LINE_TOLERANCE = 0.3
 
 _OCR_INSTALL_HINT = (
     "Screen OCR needs macOS and the [ocr] extra. Install with: pip install 'pyimgtag[ocr]'"
@@ -90,6 +95,10 @@ class _NormBox:
     @property
     def center_x(self) -> float:
         return self.x + self.w / 2
+
+    @property
+    def center_y(self) -> float:
+        return self.y + self.h / 2
 
     @property
     def bottom(self) -> float:
@@ -175,7 +184,8 @@ def pair_faces_with_names(
 ) -> list[tuple[int, str]]:
     """Pair each face with the caption of its own tile (pure geometry).
 
-    The caption is under the tile or over the lower part of the picture.
+    The caption is over the lower part of the picture or under the tile, and at
+    the same place in every tile of the page.
 
     Args:
         faces: Normalized top-left ``(x, y, w, h)`` boxes, one per detected face.
@@ -191,7 +201,8 @@ def pair_faces_with_names(
 
     # Build all viable (face, text) candidates with a distance score, then assign
     # greedily from closest to farthest so the best geometric fit wins ties.
-    candidates: list[tuple[float, int, int]] = []  # (score, face_index, text_index)
+    # A candidate is (score, face_index, text_index, drop from the face to the text).
+    candidates: list[tuple[float, int, int, float]] = []
     for box in boxes:
         for ti, t in enumerate(texts):
             if not t.text.strip():
@@ -204,13 +215,14 @@ def pair_faces_with_names(
                 continue
             # Vertical proximity dominates; horizontal breaks ties.
             score = max(below, 0.0) + abs(t.center_x - box.center_x) / box.w * 0.25
-            candidates.append((score, box.index, ti))
+            candidates.append((score, box.index, ti, t.center_y - box.center_y))
 
+    candidates = _on_the_name_line(candidates, boxes)
     candidates.sort(key=lambda c: c[0])
     used_faces: set[int] = set()
     used_texts: set[int] = set()
     pairs: list[tuple[int, str]] = []
-    for _score, fi, ti in candidates:
+    for _score, fi, ti, _drop in candidates:
         if fi in used_faces or ti in used_texts:
             continue
         used_faces.add(fi)
@@ -219,6 +231,24 @@ def pair_faces_with_names(
 
     pairs.sort(key=lambda p: p[0])
     return pairs
+
+
+def _on_the_name_line(
+    candidates: list[tuple[float, int, int, float]], boxes: list[_NormBox]
+) -> list[tuple[float, int, int, float]]:
+    """Keep the candidates at the height where most faces of the page have a text.
+
+    With equal numbers the text nearer to the face wins.
+    """
+    if not candidates:
+        return []
+    tolerance = median(box.h for box in boxes) * _NAME_LINE_TOLERANCE
+
+    def near(drop: float) -> list[tuple[float, int, int, float]]:
+        return [c for c in candidates if abs(c[3] - drop) <= tolerance]
+
+    line = max((c[3] for c in candidates), key=lambda d: (len({c[1] for c in near(d)}), -d))
+    return near(line)
 
 
 def build_references_from_screenshot(
