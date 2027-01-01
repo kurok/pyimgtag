@@ -2,8 +2,8 @@
 
 **Experimental.** Written against immich's published OpenAPI specification —
 the request shapes are checked against a committed slice of it in
-``tests/test_immich.py`` — but not yet exercised against a running server. See
-the README for what that does and does not guarantee.
+``tests/test_immich.py`` — and checked against a disposable 3.2.0 server by
+``scripts/workflows/immich_live.py``. See the README for the limits.
 
 One-way by design: pyimgtag pushes tags and favourites, and never reads edits
 back. Two-way sync needs a conflict model, and a tagger that silently

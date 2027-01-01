@@ -186,16 +186,17 @@ def _run_sync(args: argparse.Namespace, client: Any, rows: list[dict], *, apply:
                 file=sys.stderr,
             )
 
-        # Grouped by tag rather than by asset: one bulk call per tag instead of
-        # one per photo, which on a 40,000-photo library is the difference
-        # between a few dozen requests and forty thousand.
-        assets_by_tag: dict[str, list[str]] = {}
+        # Each asset gets all its tags in one call. After a tagging call immich
+        # rewrites the asset's sidecar in the background and reads the tags back
+        # from it, so a second call for the same asset can lose tags. Assets
+        # with the same set of tags share a call.
+        assets_by_tags: dict[tuple[str, ...], list[str]] = {}
         for asset_id, names in plan.tags_by_asset.items():
-            for name in names:
-                if name in tag_ids:
-                    assets_by_tag.setdefault(tag_ids[name], []).append(asset_id)
-        for tag_id, asset_ids in sorted(assets_by_tag.items()):
-            client.tag_assets([tag_id], sorted(set(asset_ids)))
+            ids = tuple(sorted({tag_ids[name] for name in names if name in tag_ids}))
+            if ids:
+                assets_by_tags.setdefault(ids, []).append(asset_id)
+        for ids, asset_ids in sorted(assets_by_tags.items()):
+            client.tag_assets(list(ids), sorted(asset_ids))
 
         if plan.favorites:
             client.set_favorite(sorted(set(plan.favorites)), True)
