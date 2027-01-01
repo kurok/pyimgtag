@@ -1216,6 +1216,8 @@ pyimgtag dedup undo                                # move quarantined copies bac
    photo so you can collect them in a smart album and delete them from Photos.
    An original that is only in iCloud cannot be compared, so it is not marked
    and its group stays open. Download it in Photos, then run `resolve` again.
+   If you deleted that original for good, `cleanup-drift --prune` removes it
+   from the database, together with every other photo that is not on this Mac.
 
 **Best-pick ranking** is deterministic and documented, applied in this order:
 

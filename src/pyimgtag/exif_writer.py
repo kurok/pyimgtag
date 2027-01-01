@@ -109,13 +109,26 @@ def _xmp_keyword_args(
     return args
 
 
-def _write(args: list[str]) -> str | None:
-    """Run exiftool on *args*. Returns None on success, or the error message."""
+def _timed_out(unfinished: str) -> str:
+    return "exiftool timed out after 30 seconds" + (f". {unfinished}" if unfinished else "")
+
+
+def _write(args: list[str], *, new_sidecar: Path | None = None) -> str | None:
+    """Run exiftool on *args*. Returns None on success, or the error message.
+
+    *new_sidecar* is the file it changes when the caller deletes that file after
+    an error. Then the temporary file is of no use, and must not take its place.
+    """
     try:
         proc = _run_exiftool(args, timeout=30)
     except subprocess.TimeoutExpired as exc:
         unfinished = getattr(exc, "unfinished", "")
-        return "exiftool timed out after 30 seconds" + (f". {unfinished}" if unfinished else "")
+        if unfinished and new_sidecar is not None:
+            unfinished = (
+                f"It may have left {new_sidecar}_exiftool_tmp: "
+                "delete that file when no exiftool is running"
+            )
+        return _timed_out(unfinished)
     except OSError as exc:
         return f"Failed to launch exiftool: {exc}"
 
@@ -282,8 +295,17 @@ def write_xmp_sidecar(
         # pass fails when there is nothing to copy.
         source = ["-tagsfromfile", "@", "-all", "-XMP:all"]
         # Only a pass without an error made the file. Otherwise one that is there
-        # now came from another process, and must not be removed below.
-        copied = _write(["exiftool", *source, "-o", str(sidecar_path), file_path]) is None
+        # now came from another process, and must not be removed below. A pass
+        # that was stopped may have left half a file: nothing is added to that.
+        try:
+            first = _run_exiftool(
+                ["exiftool", *source, "-o", str(sidecar_path), file_path], timeout=30
+            )
+            copied = first.returncode == 0
+        except subprocess.TimeoutExpired as exc:
+            return _timed_out(getattr(exc, "unfinished", ""))
+        except OSError as exc:
+            return f"Failed to launch exiftool: {exc}"
 
     args = ["exiftool"]
 
@@ -300,7 +322,7 @@ def write_xmp_sidecar(
     else:
         args += ["-o", str(sidecar_path), file_path]
 
-    error = _write(args)
+    error = _write(args, new_sidecar=sidecar_path if copied else None)
     if error and copied:
         # A sidecar without the new values would look like a finished one.
         sidecar_path.unlink(missing_ok=True)
