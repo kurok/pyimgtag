@@ -366,11 +366,13 @@ def test_the_windows_recipe_needs_no_schtasks_and_has_no_length_limit():
 # skip counts as a difference in the Docker run.
 if sys.platform == "win32":
     # Stands in for the one cmdlet that would create a task; the ones that build
-    # the action, the trigger and the settings are the real ones.
+    # the action, the trigger and the settings are the real ones. It has a name of
+    # its own: these load their module, whose Register-ScheduledTask would replace
+    # a function of that name and create the task.
     _CAPTURE = """\
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
 $ErrorActionPreference = 'Stop'
-function Register-ScheduledTask {
+function Show-TaskOfTheRecipe {
     param($TaskName, $RunLevel, $Trigger, $Action, $Settings)
     ConvertTo-Json @{
         name = $TaskName; level = "$RunLevel"; trigger = $Trigger.CimClass.CimClassName
@@ -386,10 +388,11 @@ function Register-ScheduledTask {
         if not shutil.which(shell):
             pytest.skip(f"{shell} is not installed")
         arguments = ["-m", "pyimgtag", "watch", "--input-dir", _AWKWARD]
+        line = _recipe_line([_PROGRAM, *arguments])
+        line = line.replace("Register-ScheduledTask ", "Show-TaskOfTheRecipe ", 1)
+        assert "Register-ScheduledTask" not in line  # it would create a real task
         script = tmp_path / "recipe.ps1"
-        script.write_text(
-            _CAPTURE + _recipe_line([_PROGRAM, *arguments]) + "\n", encoding="utf-8-sig"
-        )
+        script.write_text(f"{_CAPTURE}{line}\n", encoding="utf-8-sig")
 
         done = subprocess.run(
             [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
