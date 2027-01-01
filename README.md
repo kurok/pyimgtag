@@ -885,19 +885,19 @@ by picking one. Unmatched photos are listed, never guessed at.
 
 Prefer `IMMICH_API_KEY` in the environment over `--api-key`: an argument is
 visible in `ps aux` to every other user on the machine, and an immich key is a
-credential for the whole photo library.
+credential for the whole photo library. The key needs only `asset.read`,
+`asset.update`, `tag.read`, `tag.create` and `tag.asset`.
 
 `--tag-prefix pyimgtag/` nests everything under one immich parent tag, which
 makes the whole import reviewable — and removable — as a unit.
 
-> **Experimental: written against the immich API, not yet run against a
-> server.** Every request this command builds is validated in the test suite
-> against a pinned slice of immich's own published OpenAPI specification for
-> **3.2.0** (`tests/fixtures/immich_openapi_subset.json`), so the payload
-> shapes, required fields and timestamp formats are the ones immich documents.
-> What that does *not* prove is that a running server behaves the way its
-> specification says. Use `--apply` on a library you can afford to re-tag
-> first.
+> **Experimental.** Every request this command builds is validated in the test
+> suite against a pinned slice of immich's own published OpenAPI specification
+> for **3.2.0** (`tests/fixtures/immich_openapi_subset.json`), and
+> `python scripts/workflows/immich_live.py` checks preview, apply, retry and
+> matching against a disposable immich 3.2.0 server in Docker. It has not been
+> tried on a large library or on other immich versions. Use `--apply` on a
+> library you can afford to re-tag first.
 >
 > Two consequences of targeting 3.2.0 specifically: the command uses the nested
 > `filter` search object rather than the flat `originalFileName` / `takenAfter`

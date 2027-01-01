@@ -186,6 +186,22 @@ success (real): tests/workflows/test_x.py::test_a; safety (simulated): docs/test
 
 A Blocked row names the missing prerequisite in `Notes`. For another environment, add a row with the same ID and a different `Target environment`.
 
+## Real services and models
+
+Two checks need more than the default suite has. Both live in `tests/local` and skip without their prerequisite.
+
+**immich.** One command starts a disposable immich 3.2.0 server with Docker Compose, from the compose file of that release, runs `tests/local/test_immich_server.py` and removes the containers and volumes. Run it from the checkout in an environment with `.[dev]`. It downloads the compose file and the images, and it listens on a loopback port only. The machine learning service is not started.
+
+```zsh
+python scripts/workflows/immich_live.py
+```
+
+**Semantic search through MCP.** `tests/local/test_mcp_search_models.py` needs the `[search]` extra and a folder with the CLIP model files, for example a copy of `~/.cache/pyimgtag/search_models`.
+
+```zsh
+PYIMGTAG_SEARCH_MODEL_DIR=/path/to/copy python -m pytest tests/local/test_mcp_search_models.py --override-ini='addopts='
+```
+
 ## How to create or replace the macOS VM
 
 Create a clean base and a dedicated working guest in the private test directory. Use a local Apple silicon Mac with Tart, Docker Desktop, Git and Python 3. The scripts look for Homebrew Tart at `/opt/homebrew/bin/tart` and the Docker CLI at `$HOME/.docker/bin/docker` before trying PATH. The local setup used Tart 2.41.1.
