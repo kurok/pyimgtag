@@ -392,6 +392,24 @@ class TestWriteXmpSidecar:
         assert error is not None and "disk full" in error
         assert not sidecar.exists()
 
+    def test_a_sidecar_that_another_process_made_is_never_deleted(self, tmp_path):
+        """It can appear after the check, and then the copy pass finds it in its way."""
+        src = tmp_path / "photo.jpg"
+        src.touch()
+        sidecar = tmp_path / "photo.xmp"
+
+        def run(args, timeout):
+            if "-o" in args:
+                sidecar.write_text("<xmp>theirs</xmp>")
+                return _make_completed_process(1, stderr="photo.xmp already exists")
+            return _make_completed_process(1, stderr="disk full")
+
+        with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
+            with patch("pyimgtag.exif_writer._run_exiftool", side_effect=run):
+                error = write_xmp_sidecar(str(src), description="desc")
+        assert error is not None and "disk full" in error
+        assert sidecar.read_text() == "<xmp>theirs</xmp>"
+
     def test_a_missing_photo_gets_no_sidecar(self, tmp_path):
         with patch("pyimgtag.exif_writer.is_exiftool_available", return_value=True):
             error = write_xmp_sidecar(str(tmp_path / "gone.nef"), keywords=["k"])

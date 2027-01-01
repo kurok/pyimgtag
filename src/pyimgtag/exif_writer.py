@@ -280,8 +280,9 @@ def write_xmp_sidecar(
         # EXIF date would otherwise replace the XMP one and its time zone. The
         # pass fails when there is nothing to copy.
         source = ["-tagsfromfile", "@", "-all", "-XMP:all"]
-        _write(["exiftool", *source, "-o", str(sidecar_path), file_path])
-        copied = sidecar_path.exists()
+        # Only a pass without an error made the file. Otherwise one that is there
+        # now came from another process, and must not be removed below.
+        copied = _write(["exiftool", *source, "-o", str(sidecar_path), file_path]) is None
 
     args = ["exiftool"]
 
