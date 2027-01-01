@@ -120,6 +120,24 @@ def extract_raw_thumbnail(
         raise
 
 
+def raw_to_jpeg(file_path: str | Path) -> Path:
+    """The embedded JPEG of a RAW file, or else a rendering of it by rawpy.
+
+    Returns:
+        A JPEG in a temporary directory that the caller removes.
+
+    Raises:
+        RuntimeError: If there is no preview and rawpy is not installed, or
+            exiftool is missing and rawpy is too.
+    """
+    try:
+        return extract_raw_thumbnail(file_path)
+    except RuntimeError:
+        if not rawpy_available():
+            raise
+    return convert_raw_with_rawpy(file_path)
+
+
 def rawpy_available() -> bool:
     """Return True if rawpy is installed (install with: pip install pyimgtag[raw])."""
     return rawpy is not None

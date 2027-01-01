@@ -181,13 +181,17 @@ def _make_thumbnail(image_path: str, size: int) -> bytes | None:
 
     # PIL failed (likely HEIC without pillow-heif installed, RAW, or video) —
     # try macOS sips, RAW preview extraction, or ffmpeg keyframe extraction.
-    from pyimgtag.raw_converter import convert_raw_with_rawpy, extract_raw_thumbnail, is_raw
+    from pyimgtag.raw_converter import is_raw, raw_to_jpeg
 
     lower_path = image_path.lower()
     if data is None and lower_path.endswith((".heic", ".heif")):
         data = _thumb_via_sips(image_path, size)
     elif data is None and is_raw(image_path):
-        tmp_raw = extract_raw_thumbnail(image_path) or convert_raw_with_rawpy(image_path)
+        try:
+            tmp_raw = raw_to_jpeg(image_path)
+        except Exception as exc:  # noqa: BLE001 — no picture is the documented answer
+            logger.debug("no RAW preview for %s: %s", image_path, exc)
+            tmp_raw = None
         if tmp_raw is not None:
             try:
                 with Image.open(tmp_raw) as raw_img:
