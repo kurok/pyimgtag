@@ -2,8 +2,8 @@
 
 **Experimental.** Written against immich's published OpenAPI specification —
 the request shapes are checked against a committed slice of it in
-``tests/test_immich.py`` — but not yet exercised against a running server. See
-the README for what that does and does not guarantee.
+``tests/test_immich.py`` — and checked against a disposable 3.2.0 server by
+``scripts/workflows/immich_live.py``. See the README for the limits.
 
 One-way by design: pyimgtag pushes tags and favourites, and never reads edits
 back. Two-way sync needs a conflict model, and a tagger that silently
@@ -20,6 +20,7 @@ Only four endpoints are touched, all documented in immich 3.2.0:
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -218,7 +219,12 @@ class ImmichClient:
             raise ImmichError("PUT /tags returned unexpected JSON shape")
         return {str(r["value"]): str(r["id"]) for r in raw if r.get("id") and r.get("value")}
 
-    def tag_assets(self, tag_ids: list[str], asset_ids: list[str]) -> None:
+    def tag_assets(
+        self,
+        tag_ids: list[str],
+        asset_ids: list[str],
+        on_done: Callable[[list[str]], None] | None = None,
+    ) -> None:
         """Attach tags to assets in bulk, chunked to avoid payload limits.
 
         ``PUT /tags/assets`` is set semantics on immich's side, so running
@@ -230,14 +236,23 @@ class ImmichClient:
         for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
             chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
             self._request("PUT", "/tags/assets", {"tagIds": tag_ids, "assetIds": chunk})
+            if on_done:
+                on_done(chunk)
 
-    def set_favorite(self, asset_ids: list[str], favorite: bool = True) -> None:
+    def set_favorite(
+        self,
+        asset_ids: list[str],
+        favorite: bool = True,
+        on_done: Callable[[list[str]], None] | None = None,
+    ) -> None:
         """Mark assets as favourites, chunked to avoid payload limits."""
         if not asset_ids:
             return
         for start in range(0, len(asset_ids), self._WRITE_BATCH_SIZE):
             chunk = asset_ids[start : start + self._WRITE_BATCH_SIZE]
             self._request("PUT", "/assets", {"ids": chunk, "isFavorite": favorite})
+            if on_done:
+                on_done(chunk)
 
 
 def _isoformat(value: datetime) -> str:

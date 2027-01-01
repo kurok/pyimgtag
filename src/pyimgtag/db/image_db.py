@@ -930,11 +930,11 @@ class ImageDB:
 
     def update_image_tags(self, file_path: str, tags: list[str]) -> None:
         """Overwrite the tags list for an image."""
-        self._conn.execute(
-            "UPDATE processed_images SET tags = ? WHERE file_path = ?",
-            (json.dumps(tags), file_path),
-        )
-        self._conn.commit()
+        with self._conn:  # a failed update must not keep the write lock
+            self._conn.execute(
+                "UPDATE processed_images SET tags = ? WHERE file_path = ?",
+                (json.dumps(tags), file_path),
+            )
 
     def capture_date_rows(self) -> list[tuple[str, str | None, str]]:
         """Every row's ``(file_path, image_date, media_type)``, ordered by path."""
@@ -960,11 +960,11 @@ class ImageDB:
 
     def update_image_cleanup(self, file_path: str, cleanup_class: str | None) -> None:
         """Set or clear the cleanup_class for an image."""
-        self._conn.execute(
-            "UPDATE processed_images SET cleanup_class = ? WHERE file_path = ?",
-            (cleanup_class, file_path),
-        )
-        self._conn.commit()
+        with self._conn:  # a failed update must not keep the write lock
+            self._conn.execute(
+                "UPDATE processed_images SET cleanup_class = ? WHERE file_path = ?",
+                (cleanup_class, file_path),
+            )
 
     _DELETE_BATCH_SIZE: int = 500
     _SATELLITE_DELETE_TABLES: tuple[tuple[str, str], ...] = (

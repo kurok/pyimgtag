@@ -162,7 +162,7 @@ PYIMGTAG_WORKFLOW_REPORT=workflows.json python -m pytest tests/workflows -q
 
 Each row has a `summary` with the worst outcome per kind and case: `passed`, `failed`, `skipped`, `xfailed` or `missing`. Skipped tests keep their reason. If `exit_status` is not 0 or `unattributed_failures` is not empty, the run is not evidence. The Docker run saves the same data in `suite/workflows.json` and `normalized.json`.
 
-You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
+You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. It also blocks both ways to Apple Photos in the test process, `osascript` and the `photoscript` package, so a test does not start the Photos app, or read or change your library. That does not cover `pyimgtag` commands that a test starts as a separate process: give those a `PATH` without `osascript`, or replace the Photos call. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
 
 **Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test function whose marker has the same ID, case and kind, without a `[parameter]` suffix, or a heading in a document below `docs/`. The checker reads the source code, so write the marker values as plain strings. It does not know whether the test passed.
 
@@ -171,6 +171,22 @@ success (real): tests/workflows/test_x.py::test_a; safety (simulated): docs/test
 ```
 
 A Blocked row names the missing prerequisite in `Notes`. For another environment, add a row with the same ID and a different `Target environment`.
+
+## Real services and models
+
+Two checks need more than the default suite has. Both live in `tests/local` and skip without their prerequisite.
+
+**immich.** One command starts a disposable immich 3.2.0 server with Docker Compose, from the compose file of that release, runs `tests/local/test_immich_server.py` and removes the containers and volumes. Run it from the checkout in an environment with `.[dev]`. It downloads the compose file and the images, and it listens on a loopback port only. The machine learning service is not started.
+
+```zsh
+python scripts/workflows/immich_live.py
+```
+
+**Semantic search through MCP.** `tests/local/test_mcp_search_models.py` needs the `[search]` extra and a folder with the CLIP model files, for example a copy of `~/.cache/pyimgtag/search_models`.
+
+```zsh
+PYIMGTAG_SEARCH_MODEL_DIR=/path/to/copy python -m pytest tests/local/test_mcp_search_models.py --override-ini='addopts='
+```
 
 ## How to create or replace the macOS VM
 
