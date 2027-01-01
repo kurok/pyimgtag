@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 
 from pyimgtag.models import FaceDetection, ImageResult, JudgeResult, JudgeScores
 from pyimgtag.progress_db import ProgressDB
-from tests.e2e_support import child_env, dashboard, free_port, run_cli
+from tests.e2e_support import child_env, dashboard, free_port, run_cli, serves
 
 CLIP = Path(__file__).parent / "fixtures" / "clip.mp4"
 
@@ -396,15 +396,6 @@ def stop_process(proc: subprocess.Popen) -> None:
             proc.wait(10)
 
 
-def serves(base: str, lib: Library) -> bool:
-    """True when the server at *base* answers for *lib*, not for another library."""
-    try:
-        served = requests.get(f"{base}/health", timeout=1).json()["db"]
-    except (requests.RequestException, ValueError, KeyError):
-        return False
-    return Path(served).resolve() == lib.db.resolve()
-
-
 @dataclass
 class Cli:
     """A running ``python -m pyimgtag`` child and what it printed."""
@@ -450,7 +441,7 @@ def cli_server(
         args = (*command, "--db", str(lib.db), "--port", str(chosen), "--no-browser")
         with cli(*args, home=lib.home, env=env) as child:
             wait_until(
-                lambda: child.process.poll() is not None or serves(base, lib),
+                lambda: child.process.poll() is not None or serves(base, lib.db),
                 f"pyimgtag {' '.join(command)} to answer",
                 60,
             )
