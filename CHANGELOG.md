@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`dedup undo` forgot copies** (#538) when another photo had taken the name, or after `cleanup-drift --prune`. They stay recorded and can be restored.
 - **`run --write-exif` sent every photo to the model again** on the next run, and `watch --write-exif` did so for ever (#538): the size and time were stored before exiftool changed them. A run stopped during a metadata write now does that photo again.
 - **A wrong `--output-json` or `--output-csv` path** is refused by `run` and `judge` before the first model call, and a full, read-only or missing disk gives a message instead of a traceback (#538).
+- **Folders that cannot be read** were left out of a scan without a word; each one is now named in a warning (#538).
 
 ## [0.30.1] - 2026-12-26
 

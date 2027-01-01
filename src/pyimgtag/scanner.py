@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterable
+import logging
+import os
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: The image types a scan picks up unless ``--extensions`` says otherwise. One
 #: list for ``run``, ``judge`` and ``index`` so a library is read the same way
@@ -132,8 +136,21 @@ def scan_directory(
     root = Path(path).expanduser().resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"Directory not found: {root}")
-    pattern = "*" if not recursive else "**/*"
-    return _select(root.glob(pattern), exts, unsupported)
+    return _select(_walk(root) if recursive else root.glob("*"), exts, unsupported)
+
+
+def _walk(root: Path) -> Iterator[Path]:
+    """Every file below *root*; a folder that cannot be read is named in a warning."""
+
+    def report(error: OSError) -> None:
+        logger.warning(
+            "Cannot read folder %s (%s); its photos are left out",
+            error.filename,
+            error.strerror or error,
+        )
+
+    for folder, _subfolders, names in os.walk(root, onerror=report):
+        yield from (Path(folder, name) for name in names)
 
 
 def scan_photos_library(
@@ -164,10 +181,10 @@ def scan_photos_library(
             "Tried 'originals/' and 'Masters/'."
         )
 
-    files = _select(originals.rglob("*"), exts, unsupported)
+    files = _select(_walk(originals), exts, unsupported)
 
     if not files:
-        # rglob silently skips directories it cannot read (macOS TCC blocks listdir
+        # The walk skips directories it cannot read (macOS TCC blocks listdir
         # even when stat succeeds, so is_dir() passes but the contents are invisible).
         # Surface the real PermissionError so the user gets a useful message.
         _assert_readable(originals)
@@ -184,7 +201,7 @@ def _assert_readable(originals: Path) -> None:
             f"Cannot read Photos library originals at {originals}: permission denied. " + _FDA_HINT
         ) from exc
 
-    # Also probe one subdirectory — rglob will silently skip these if unreadable.
+    # Also probe one subdirectory: the walk only warns about these.
     for entry in entries:
         if entry.is_dir():
             try:

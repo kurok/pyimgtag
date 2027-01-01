@@ -392,3 +392,22 @@ def test_a_full_disk_stops_the_run_with_a_message_and_keeps_what_is_stored(
 
     assert album.tag(model).returncode == 0
     assert model.calls == {1: 1, 2: 1, 3: 2, 4: 1, 5: 1}
+
+
+@pytest.mark.workflow("CLI-02", case="safety", kind="simulated")
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs a user that folder permissions apply to",
+)
+def test_a_folder_that_cannot_be_read_is_named(album: Album, model: FakeModel) -> None:
+    locked = save_photo(album.photos / "private" / "6.jpg", 6).parent
+    digest = sha256(locked / "6.jpg")
+    locked.chmod(0)
+    try:
+        result = album.tag(model)
+    finally:
+        locked.chmod(0o755)
+    assert result.returncode == 0
+    assert f"Cannot read folder {locked}" in result.stderr
+    assert len(images(album.db)) == 5
+    assert sha256(locked / "6.jpg") == digest
