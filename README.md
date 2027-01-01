@@ -632,6 +632,14 @@ pip install 'pyimgtag[search]'
 pyimgtag index --input-dir ~/Pictures/exported
 pyimgtag index --photos-library ~/Pictures/Photos.photoslibrary
 pyimgtag index --input-dir ~/Pictures --rebuild       # re-embed everything
+```
+
+A run with `--input-dir` also drops the files that were deleted from that folder
+since the last run. It keeps the files of a folder that is missing, empty or
+unreadable, because a drive that is not connected looks like that. Use
+`--rebuild` when you removed a whole folder.
+
+```bash
 
 # Search it
 pyimgtag search "foggy morning on a red bridge"

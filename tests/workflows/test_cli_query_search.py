@@ -260,6 +260,51 @@ def test_incremental_index_equals_a_clean_rebuild(tmp_path: Path) -> None:
     assert sorted(vectors(stand.db)) == ["added.jpg", "changing.jpg", "red.jpg"]
 
 
+@pytest.mark.workflow("CLI-21", case="success", kind="simulated")
+def test_a_removed_file_leaves_the_index_as_a_clean_rebuild_would(tmp_path: Path) -> None:
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    removed = stand.picture("removed.jpg", (20, 220, 20))
+    assert stand.index().returncode == 0
+    removed.unlink()
+
+    incremental = stand.index()
+    calls = stand.calls()
+    clean = stand.index(db=tmp_path / "clean.db")
+
+    assert (incremental.returncode, clean.returncode) == (0, 0), incremental.stderr
+    assert "0 embedded, 1 unchanged, 1 removed" in incremental.stderr
+    assert calls == 2
+    assert vectors(stand.db) == vectors(tmp_path / "clean.db")
+    assert sorted(vectors(stand.db)) == ["red.jpg"]
+
+
+@pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
+def test_index_keeps_what_it_cannot_see(tmp_path: Path) -> None:
+    """A drive that is not connected looks like a missing or an empty folder."""
+    stand = Stand(tmp_path)
+    stand.picture("red.jpg", (220, 20, 20))
+    drive = stand.photos / "drive"
+    drive.mkdir()
+    away = stand.picture("drive/away.jpg", (20, 220, 20))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for name in ("kept.jpg", "gone.jpg"):
+        Image.new("RGB", (64, 64), (20, 20, 220)).save(elsewhere / name)
+    assert stand.run("index", "--input-dir", str(elsewhere)).returncode == 0
+    assert stand.index().returncode == 0
+    (elsewhere / "gone.jpg").unlink()  # not below the folder that is indexed next
+    away.unlink()  # the folder stays behind, empty, like a mount point
+
+    empty = stand.index()
+    drive.rmdir()
+    missing = stand.index()
+
+    assert (empty.returncode, missing.returncode) == (0, 0), empty.stderr + missing.stderr
+    assert "removed" not in empty.stderr + missing.stderr
+    assert sorted(vectors(stand.db)) == ["away.jpg", "gone.jpg", "kept.jpg", "red.jpg"]
+
+
 @pytest.mark.workflow("CLI-21", case="safety", kind="simulated")
 def test_unchanged_files_are_not_embedded_again(tmp_path: Path) -> None:
     stand = Stand(tmp_path)

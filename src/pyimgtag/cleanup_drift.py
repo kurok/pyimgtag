@@ -162,6 +162,21 @@ def _classify(
     return CAT_PHOTOS_MISSING
 
 
+def gone_below(root: Path, paths: Iterable[str]) -> list[str]:
+    """The *paths* below *root* whose file is gone, by the rules of :func:`_classify`.
+
+    A file of a missing, empty or unreadable folder is not reported: its drive may
+    not be connected.
+    """
+    in_use = functools.cache(_in_use)
+    return [
+        path
+        for path in paths
+        if Path(path).is_relative_to(root)
+        and _classify(path, None, _folder_in_use=in_use) == CAT_DISK_MISSING
+    ]
+
+
 def scan_drift(
     db: ProgressDB,
     *,

@@ -39,6 +39,7 @@ def _load_embedder(args: argparse.Namespace):  # type: ignore[no-untyped-def]
 
 def cmd_index(args: argparse.Namespace) -> int:
     """Execute the index subcommand."""
+    from pyimgtag.cleanup_drift import gone_below
     from pyimgtag.search.indexer import build_index
 
     try:
@@ -71,6 +72,11 @@ def cmd_index(args: argparse.Namespace) -> int:
             limit=args.limit,
             on_progress=_progress,
         )
+        if args.input_dir:
+            # Files deleted from the scanned folder leave the index too.
+            root = Path(args.input_dir).expanduser().resolve()  # as the scan stores it
+            gone = gone_below(root, db.embedded_paths())
+            stats.removed = db.delete_embeddings(gone)
 
     for path, error in stats.errors[:10]:
         print(f"  {path}: {error}", file=sys.stderr)
