@@ -69,6 +69,7 @@ class ImageDB:
         The hash and dimensions of an earlier ``dedup scan`` are kept only while
         the file has the recorded size and mtime: a changed file may be another
         picture, and a stale hash would offer it as a duplicate.
+        A *result* that carries the same hash says that the picture is the same.
 
         If ``file_path.stat()`` fails (permission error, vanished file), the
         stored size/mtime fall back to ``0``/``0.0``. Such a row can never match
@@ -118,12 +119,14 @@ class ImageDB:
                      AND processed_images.file_mtime IS excluded.file_mtime
                     THEN processed_images.phash END),
                 width = CASE
-                    WHEN processed_images.file_size IS excluded.file_size
-                     AND processed_images.file_mtime IS excluded.file_mtime
+                    WHEN processed_images.phash = excluded.phash
+                      OR (processed_images.file_size IS excluded.file_size
+                     AND processed_images.file_mtime IS excluded.file_mtime)
                     THEN processed_images.width END,
                 height = CASE
-                    WHEN processed_images.file_size IS excluded.file_size
-                     AND processed_images.file_mtime IS excluded.file_mtime
+                    WHEN processed_images.phash = excluded.phash
+                      OR (processed_images.file_size IS excluded.file_size
+                     AND processed_images.file_mtime IS excluded.file_mtime)
                     THEN processed_images.height END,
                 gps_lat = excluded.gps_lat,
                 gps_lon = excluded.gps_lon,
