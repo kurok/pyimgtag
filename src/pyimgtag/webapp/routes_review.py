@@ -499,7 +499,8 @@ def build_review_router(db: ProgressDB, api_base: str = "") -> Any:
         and one of these stable category strings is returned to the
         client: ``image_not_found`` (DB lookup failed),
         ``platform_unsupported`` (non-macOS host), ``photos_timeout``
-        (osascript exceeded its window), ``accessibility_denied``,
+        (osascript exceeded its window), ``automation_denied`` (macOS does
+        not let this program control Photos), ``accessibility_denied``,
         ``photo_not_in_library`` (the file is not in Photos.app),
         ``photos_unavailable`` (osascript / AppleScript missing), or
         ``photos_error`` (any other failure); the same mapping as the

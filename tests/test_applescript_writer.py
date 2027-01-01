@@ -1610,6 +1610,11 @@ from pyimgtag import applescript_writer as _aw  # noqa: E402
         ("Apple Photos delete is only available on macOS", "platform_unsupported"),
         ("osascript timed out after 30 seconds", "photos_timeout"),
         (
+            "AppleScript error (exit 1): 27:40: execution error: Not authorized to send"
+            " Apple events to Photos. (-1743)",
+            "automation_denied",
+        ),
+        (
             "AppleScript error (exit 1): not allowed assistive access (-25204)",
             "accessibility_denied",
         ),

@@ -290,8 +290,8 @@ def categorise_error(err: str) -> str:
     """Collapse a verbose Photos/AppleScript error onto a stable category.
 
     The browser only ever sees one of: ``platform_unsupported``,
-    ``photos_timeout``, ``accessibility_denied``, ``photo_not_in_library``,
-    ``photos_unavailable`` or ``photos_error``; ``osascript`` line/column
+    ``photos_timeout``, ``automation_denied``, ``accessibility_denied``,
+    ``photo_not_in_library``, ``photos_unavailable`` or ``photos_error``; ``osascript`` line/column
     references stay server-side. The one copy of this mapping is shared by
     the Review and Edit endpoints.
     """
@@ -303,6 +303,9 @@ def categorise_error(err: str) -> str:
         return "photo_not_in_library"
     if "ambiguous:" in low or "not deleted:" in low:
         return "photos_error"
+    # The question "... wants to control Photos" was answered with Don't Allow.
+    if "(-1743)" in err:
+        return "automation_denied"
     if "macos" in low:
         return "platform_unsupported"
     if "timed out" in low or "timeout" in low:
