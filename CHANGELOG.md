@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **digiKam import check** (#537): `run-controls.py` imports all control photos into fresh darktable and digiKam catalogs. The docs list what each reader shows, and say that digiKam has no importer for the `export --format digikam` file.
 
 ### Fixed
+- **An interrupted database upgrade replaced its backup** (#540). When an upgrade was stopped part way, by a kill, a crash or a full disk, the next start backed up the half upgraded database and removed the copy of the old one. Two pyimgtag processes that opened an old database together could do the same. The backup and the upgrade now happen under one write lock, and the upgrade is stored in one step.
+- **Two processes opening a database at the same time** (#540) could end with a `database is locked` traceback. Opening now waits up to 60 seconds for the other process, and then says so in one line.
+- **`mcp` without its extra** (#540) ended with `Error: No module named 'anyio'`. It now says to install `pyimgtag[mcp]`.
+- **A database backup that ran out of disk space** (#540) left a small `.bak-tmp-…-journal` file behind at every attempt.
 - **Windows service recipe** (#541): the printed `schtasks` line was split at the space of a path in PowerShell. The recipe now uses `Register-ScheduledTask`, works in Windows PowerShell and PowerShell 7, and its task starts no dashboard and has no time limit.
 - **Removed photos stayed in the search index** (#541): `index --input-dir` now drops the files that were deleted from that folder, and keeps those of a folder that is missing, empty or unreadable, of a Photos library, and files with an `.icloud` placeholder.
 - **RAW files without an embedded JPEG** (#541) could not be indexed and had no web thumbnail, although `rawpy` was installed. Both now decode them, as `run` does.

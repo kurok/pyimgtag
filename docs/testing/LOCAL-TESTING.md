@@ -222,6 +222,59 @@ python -m pytest tests/e2e/workflows --override-ini='addopts=' -n 4
 
 The child processes get a `PATH` without `osascript` and a home directory of their own, so a run on a Mac does not reach the Photos library.
 
+## Packages, upgrades, limits and recovery
+
+`scripts/workflows/reliability.py` checks the installable package in Docker. It needs Docker Desktop, [uv](https://docs.astral.sh/uv/) and a private folder outside the checkout. Start with `build`, which is the only step that uses the network. The other steps run in containers with `--network none`, as your own user, that see only the scripts, the built packages and their results. `build` deletes `pkg/dist` and `pkg/wheelhouse` in the lab only if it made them, and `limits` refuses a Docker volume of its name that exists already.
+
+```zsh
+python3 scripts/workflows/reliability.py --lab "$lab" build
+python3 scripts/workflows/reliability.py --lab "$lab" packages upgrade limits watch
+```
+
+| Step | What it does | Limits |
+|---|---|---|
+| `build` | Builds the sdist and the wheel, collects every dependency and two old releases as wheels (dlib is compiled, which takes a few minutes), and builds the test image. `uv build` on the host and `docker build` run without limits | 6 CPUs, 12 GB for the wheels |
+| `packages` | Installs the wheel plain and with each extra, and the sdist, each into a new environment. Starts the entry points, the dashboard and the MCP server, uses what each extra adds, and reads the message of every command whose extra is missing | 6 CPUs, 12 GB |
+| `upgrade` | Writes databases with the released 0.29.2 and 0.30.1, upgrades a copy in place with pip and goes back. Kills a 100,000 row upgrade at fixed moments and after delays, and fills the disk during it | 4 CPUs, 4 GB |
+| `limits` | Tags 200 and 2,000 generated photos three times each and records time, latency per photo, memory and disk use. Then fills the disk in the middle of a run | 2 CPUs, 1 GB, 256 MB of disk for the state |
+| `watch` | Follows `watch` for 600 cycles while photos appear, change and go, with one restart | 2 CPUs, 1 GB |
+
+Each step after `build` writes `results/<step>.json` in the lab and exits with 1 if a check failed. `--search-models DIR` names a folder with the CLIP files, for example a copy of `~/.cache/pyimgtag/search_models`: without it `packages` does not try semantic search. `--keep-wheels` lets `build` reuse the collected wheels. `--prefix` names the containers, the image and the volume. The containers and the volume are removed at the end of each step. The test image stays: remove it with `docker image rm <prefix>-img`.
+
+Read the numbers with care. The model is a stand-in that answers at once, so the times are those of pyimgtag alone. A run with a real model takes as long as the model does. The load of the computer is written next to each measurement: compare runs only if it was low and about the same.
+
+Not covered by these steps: macOS and Windows installs, x86 processors, the Apple extras (they install nothing on Linux), decoding a RAW photo, and face recognition on a picture with a face.
+
+### Results of 1 January 2027
+
+Docker Desktop 29.9.3 on an Apple silicon Mac (linux/arm64), Python 3.12.16, ExifTool 13.25, FFmpeg 7.1.6, on builds of the `test/540-packaging-reliability` branch after 0.30.1. The installation, upgrade, limit and recovery cases have no row in the checklist, so they are recorded here.
+
+| Case | Result |
+|---|---|
+| Install from cached artifacts without network | Passed, 164 checks: plain, each of the 12 extras and the sdist. All 47 subcommands answer `--help`, the dashboard serves its 14 pages through all three entry points, and the MCP server lists 10 tools, or 14 with writes |
+| Dependencies a user gets | pip ignores the Pillow pin in `pyproject.toml`, which only uv reads. The wheel asks for `Pillow>=12.3` and got 13.0.0, which does not have the fix for CVE-2026-137940. pyimgtag does not use `ImageMath`, where that crash is |
+| Upgrade from 0.29.2 (schema 12) and 0.30.1 (schema 19) | Passed. Every table keeps its row count, no photo goes to the model again, the original file is untouched and the restored database opens with the old release. There is no migration from 0.30.1: the schema is the same |
+| Upgrade killed | Passed after a fix, at 5 fixed moments and after 12 delays, on 100,000 rows: the database was whole every time, old or new, and the one backup held the old data |
+| Several processes opening one database | Passed after a fix, on macOS, outside Docker: 4 and 8 processes at once, 100 rounds each for a new database and for schemas 0, 12 and 17. The test suite forces the orders that lost the backup before |
+| Disk full during the upgrade | Passed after a fix: with 0.5 to 1.3 times the size of the database free the upgrade stops with a message, leaves the database as it was and finishes once there is room. With 1.6 times it goes through |
+| Disk full during a run | Passed with `-j 1` and `-j 4`: a message, a sound database, and the same command finishes the library. Photos whose answers were not yet stored go to the model again, 1 with `-j 1` and 7 with `-j 4` |
+| `watch` | Passed: 604 cycles, 127 pictures, each sent to the model once across a restart. Resident memory stayed at 58 to 59 MiB and 4 files stayed open |
+
+The limits runs, with 2 CPUs, 1 GB of memory and JPEGs of 1600 x 1200 pixels. The one minute load of the Mac was between 3 and 5 during these runs, after a busier quarter of an hour, so small differences mean nothing:
+
+| Library, three runs each | Wall time | Photos per second | p95 per photo | Peak memory of pyimgtag | Database | Peak disk of the state |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 photos | 12.7 to 12.9 s | 15.5 to 15.7 | 67 to 68 ms | 92 to 93 MiB | 0.2 MB | 4.4 MB |
+| 2,000 photos | 124 to 130 s | 15.4 to 16.1 | 70 to 77 ms | 93 to 96 MiB | 0.9 MB | 5.0 MB |
+
+Memory does not grow with the library. The container as a whole reached its 1 GB limit on the large one, which is the file cache of the 639 MB of photos; nothing was killed. A second run over an unchanged library took 0.3 s and called the model for no photo.
+
+Open:
+
+- A process killed while it copies the database leaves `<db>.bak-tmp-*` files behind. No later run removes them, because another process could be writing one.
+- Releases up to 0.29.2 do not refuse a database of a newer schema. Restore the backup before you go back to one of them.
+- macOS and Windows installs, x86 processors, RAW decoding and face recognition on a picture with a face are not covered.
+
 ## How to create or replace the macOS VM
 
 Create a clean base and a dedicated working guest in the private test directory. Use a local Apple silicon Mac with Tart, Docker Desktop, Git and Python 3. The scripts look for Homebrew Tart at `/opt/homebrew/bin/tart` and the Docker CLI at `$HOME/.docker/bin/docker` before trying PATH. The local setup used Tart 2.41.1.
