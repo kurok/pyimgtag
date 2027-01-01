@@ -1570,6 +1570,7 @@ def test_cli_reports_a_failed_migration_backup(tmp_path, capsys, monkeypatch):
     db_path = tmp_path / "progress.db"
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE processed_images (file_path TEXT PRIMARY KEY, status TEXT)")
+    conn.execute("INSERT INTO processed_images (file_path) VALUES ('/p/a.jpg')")  # to back up
     conn.execute("PRAGMA user_version = 15")
     conn.commit()
     conn.close()
