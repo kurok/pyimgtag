@@ -835,9 +835,11 @@ failed, also when others worked, and the last line says how many failed. A file
 that is missing from a Photos library, or that has an `.icloud` file in its
 place, may be only in iCloud: it is skipped and counted as skipped, not as
 failed. When the keywords go to an `.xmp` sidecar that is there, it is written
-without the photo. Any other missing file is a failure. For `faces apply` so is
-every photo of a library that is not there, as when its drive is not connected;
-`events apply --write-keywords` always skips the originals of a Photos library.
+without the photo. Any other missing file is a failure. Both commands say that
+it is missing from disk, and how many photos are; `--dry-run` says so too and
+exits 0. For `faces apply` every photo of a library that is not there, as when its
+drive is not connected, is such a failure; `events apply --write-keywords` always
+skips the originals of a Photos library.
 
 | Branch | Lightroom `XMP-lr:HierarchicalSubject` | digiKam `XMP-digiKam:TagsList` |
 |---|---|---|
@@ -1056,8 +1058,10 @@ merging. You can repeat the command: it skips the links and copies it made
 before. With `--copy` it knows a copy only while the photo is unchanged. After
 you edit or tag the photo, the next run adds a second copy. The command exits 1
 when a link or a copy failed, also when others worked. `--copy` skips photos that
-may be only in iCloud. Photos of a library that is not there, as when its drive
-is not connected, count as failed.
+may be only in iCloud; a link to one is made and works when the photo is back.
+Any other photo that is missing from disk gets no link and no copy. It is named,
+counted and failed. That includes the photos of a library that is not there, as
+when its drive is not connected.
 
 `--photos-albums` adds **album membership only**. Nothing is moved, renamed or
 deleted in your Photos library, so it is safe to run against a curated one.

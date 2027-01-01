@@ -566,11 +566,14 @@ def _handle_faces_review(args: argparse.Namespace) -> int:
 def _handle_faces_apply(args: argparse.Namespace) -> int:
     """Write person keywords to image metadata.
 
-    A photo that is only in iCloud is skipped.
+    A photo that is only in iCloud is skipped. Other photos that are missing from
+    disk are named and counted, and a write to one of them fails.
 
     Returns:
         1 when a write that was asked for failed, else 0.
     """
+    from pyimgtag.cleanup_drift import MISSING_NOTE, missing_from_disk
+
     with ProgressDB(db_path=args.db, must_exist=args.db is not None) as db:
         persons = db.get_persons()
         if not persons:
@@ -607,7 +610,7 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
     from pyimgtag.exif_writer import SUPPORTED_DIRECT_WRITE_EXTENSIONS
 
     writes = args.dry_run or args.write_exif or args.sidecar_only
-    written = failed = skipped = 0
+    written = failed = skipped = missing = 0
     for image_path, keywords in sorted(image_keywords.items()):
         ext = Path(image_path).suffix.lower()
         to_sidecar = args.sidecar_only or ext not in SUPPORTED_DIRECT_WRITE_EXTENSIONS
@@ -617,7 +620,13 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
             continue
 
         if args.dry_run:
-            print(f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
+            gone = missing_from_disk(image_path, to_sidecar=to_sidecar)
+            missing += gone
+            note = f" ({MISSING_NOTE})" if gone else ""
+            print(
+                f"  [dry-run] {Path(image_path).name}: {', '.join(keywords)}{note}",
+                file=sys.stderr,
+            )
             continue
 
         if not (args.write_exif or args.sidecar_only):
@@ -627,22 +636,27 @@ def _handle_faces_apply(args: argparse.Namespace) -> int:
         err = _write_person_keywords(image_path, keywords, args)
         if err:
             failed += 1
-            print(f"  {Path(image_path).name}: FAILED - {err}", file=sys.stderr)
+            gone = missing_from_disk(image_path, to_sidecar=to_sidecar)
+            missing += gone
+            note = f" ({MISSING_NOTE}: {image_path})" if gone else ""
+            print(f"  {Path(image_path).name}: FAILED - {err}{note}", file=sys.stderr)
         else:
             written += 1
             print(f"  {Path(image_path).name}: {', '.join(keywords)}", file=sys.stderr)
 
+    # Said before the summary, which stays the last line.
+    count = f"{missing} photo(s) are missing from disk.\n" if missing else ""
     extra = f"; {failed} failed" if failed else ""
     if skipped:
         extra += f"; {skipped} skipped"
     if args.dry_run:
         print(
-            f"\n[dry-run] Would write to {len(image_keywords) - skipped} image(s){extra}.",
+            f"\n{count}[dry-run] Would write to {len(image_keywords) - skipped} image(s){extra}.",
             file=sys.stderr,
         )
     elif args.write_exif or args.sidecar_only:
         print(
-            f"\nWrote person keywords to {written}/{len(image_keywords)} image(s){extra}.",
+            f"\n{count}Wrote person keywords to {written}/{len(image_keywords)} image(s){extra}.",
             file=sys.stderr,
         )
     else:

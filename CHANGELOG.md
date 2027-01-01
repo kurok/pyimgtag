@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Next on the `/query` page goes on after the last result on screen** (#535) when results have left or joined the list. Before, it loaded the current page again, and it skipped photos when more than one page had left. It still says that the results changed. Photos that joined before that place are on the earlier pages.
+- **`events apply --export-dir` makes no link to a photo that is missing from disk** (#535). Before, it made a link that led nowhere, counted it as linked and exited 0, also when every photo was missing. Such a photo now counts as failed, so the command exits 1. A photo that may be only in iCloud is still linked.
+- **`faces apply` and `events apply` say which photos are missing from disk** (#535), and how many, also in a `--dry-run`. Before, a write to one showed only the error of the writer.
 
 ## [0.32.0] - 2027-01-01
 
