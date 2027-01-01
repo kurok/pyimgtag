@@ -1234,6 +1234,13 @@ def _add_query_subcommand(subparsers: Any) -> None:
     # 1 or more: query builds LIMIT N, so 0 would silently return nothing.
     query_p.add_argument("--limit", type=_positive_int, help="Max results to return")
     query_p.add_argument(
+        "--offset",
+        type=_non_negative_int,
+        default=0,
+        metavar="N",
+        help="Skip the first N results, e.g. with --limit to read the next page",
+    )
+    query_p.add_argument(
         "--type",
         dest="media_type",
         choices=["image", "video"],

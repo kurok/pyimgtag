@@ -608,7 +608,11 @@ pyimgtag query --month 2024-03 --bbox 39.30,-9.30,39.42,-9.10 --tag beach
 # Output as JSON or just paths (e.g. for shell pipelines)
 pyimgtag query --tag beach --format json
 pyimgtag query --tag beach --format paths --limit 50
+pyimgtag query --tag beach --format paths --limit 50 --offset 50  # the next 50
 ```
+
+Without `--offset` the results start at the first match. They are ordered by
+path, so pages do not overlap.
 
 | Filter | Value | Notes |
 |---|---|---|
