@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -51,9 +52,22 @@ def _expect_current(page: Page, label: str) -> None:
     expect(page.locator("nav.nav a.nav-link[aria-current=page]")).to_have_text(label)
 
 
-def _assert_clean(page: Page) -> None:
-    assert not page.console_errors, page.console_errors  # type: ignore[attr-defined]
-    assert not page.bad_responses, page.bad_responses  # type: ignore[attr-defined]
+def _watch_requests(page: Page) -> list[str]:
+    """Note every request of *page* that the server refused or failed."""
+    failed: list[str] = []
+    page.on("response", lambda r: r.status >= 400 and failed.append(f"{r.status} {r.url}"))
+    return failed
+
+
+def _assert_clean(page: Page, failed: list[str]) -> None:
+    errors = page.console_errors  # type: ignore[attr-defined]
+    if not shutil.which("ffmpeg"):
+        # Without FFmpeg the video has no still frame. That one request may
+        # fail; any other failed request is still in the list.
+        failed = [f for f in failed if not ("/review/thumbnail" in f and "clip.mp4" in f)]
+        errors = [e for e in errors if "status of 404" not in e]
+    assert not failed, failed
+    assert not errors, errors
 
 
 def _tour(page: Page, base: str, column: int) -> None:
@@ -66,16 +80,18 @@ def _tour(page: Page, base: str, column: int) -> None:
 
 
 def test_every_destination_shows_the_seeded_library(page: Page, full: str) -> None:
+    failed = _watch_requests(page)
     _tour(page, full, 1)
-    _assert_clean(page)
+    _assert_clean(page, failed)
 
 
 def test_every_destination_says_that_an_empty_library_is_empty(page: Page, tmp_path: Path) -> None:
+    failed = _watch_requests(page)
     # The map asks for tiles even when it has no photos to put on them.
     nothing = S.empty_library(tmp_path)
     with S.tile_server() as (tiles, _), S.serve(nothing, PYIMGTAG_MAP_TILES=tiles) as base:
         _tour(page, base, 2)
-    _assert_clean(page)
+    _assert_clean(page, failed)
 
 
 def test_every_destination_is_reached_with_the_keyboard(page: Page, full: str) -> None:
@@ -106,6 +122,7 @@ def test_every_destination_fits_a_narrow_screen(
     else:
         library = S.empty_library(tmp_path / "nothing")
     page.set_viewport_size({"width": 390, "height": 800})
+    failed = _watch_requests(page)
     with S.tile_server() as (tiles, _), S.serve(library, PYIMGTAG_MAP_TILES=tiles) as base:
         page.goto(base + "/")
         for path, spec in DESTINATIONS.items():
@@ -118,4 +135,4 @@ def test_every_destination_fits_a_narrow_screen(
             assert width <= 390, f"{path} scrolls sideways: {width}px"
             active = page.locator("nav.nav a.nav-link[aria-current=page]").bounding_box()
             assert active and active["x"] >= 0 and active["x"] + active["width"] <= 390, path
-    _assert_clean(page)
+    _assert_clean(page, failed)
