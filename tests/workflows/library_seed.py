@@ -16,7 +16,6 @@ import random
 import signal
 import sqlite3
 import subprocess  # nosec B404 — the tests run the package's own entry point
-import sys
 import threading
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -28,7 +27,7 @@ from typing import Any
 from PIL import Image
 
 from pyimgtag.cache import DiskCache
-from tests.e2e_support import child_env, run_cli
+from tests.e2e_support import child_env, own_interpreter, run_cli
 
 MODEL = "gemma4:e4b"
 #: No test may open a page in the browser of the person who runs it.
@@ -290,13 +289,15 @@ def start_cli(
     if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
         # A shell starts background jobs like this, and a child inherits it.
         signal.signal(signal.SIGINT, signal.default_int_handler)
+    child = child_env(home, {**_NO_BROWSER, **(env or {})})
     return subprocess.Popen(  # nosec B603 — fixed interpreter and module
-        [sys.executable, "-m", "pyimgtag", *args],
+        # After kill() and wait() the program is gone and its database free.
+        [own_interpreter(child), "-m", "pyimgtag", *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-        env=child_env(home, {**_NO_BROWSER, **(env or {})}),
+        env=child,
     )
 
 

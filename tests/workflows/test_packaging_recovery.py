@@ -6,12 +6,14 @@ The long run, many cycles with the memory watched, is
 
 from __future__ import annotations
 
+import subprocess  # nosec B404 — the tests run this interpreter on a fixed script
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from tests.e2e_support import run_cli
+from tests.e2e_support import child_env, own_interpreter, run_cli
 from tests.workflows.library_seed import Album, FakeModel, images, save_photo, serve
 
 
@@ -45,3 +47,25 @@ def test_a_restarted_watch_does_each_picture_once(tmp_path: Path, model: FakeMod
         "3.jpg": "ok",
         "4.jpg": "ok",
     }
+
+
+def test_the_started_process_is_the_interpreter_that_runs(tmp_path: Path) -> None:
+    """What ``kill()`` ends and ``wait()`` waits for has to be the program itself."""
+    env = child_env(tmp_path)
+    process = subprocess.Popen(  # nosec B603 — this interpreter and a fixed script
+        [own_interpreter(env), "-c", "import os, sys, pyimgtag; print(os.getpid(), sys.prefix)"],
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    out, _ = process.communicate(timeout=60)
+    assert out.strip().split(" ", 1) == [str(process.pid), sys.prefix]
+
+
+def test_on_windows_a_virtual_environment_is_entered_without_its_launcher(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "executable", "venv-python.exe")
+    monkeypatch.setattr(sys, "_base_executable", "base-python.exe")
+    env: dict[str, str] = {}
+    assert own_interpreter(env) == "base-python.exe"
+    assert env == {"__PYVENV_LAUNCHER__": "venv-python.exe"}

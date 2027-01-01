@@ -44,6 +44,22 @@ def child_env(home: Path, extra: Mapping[str, str] | None = None) -> dict[str, s
     return env
 
 
+def own_interpreter(env: dict[str, str]) -> str:
+    """Return the interpreter to start, so that the process started is the one that runs.
+
+    In a virtual environment on Windows ``sys.executable`` is a launcher that
+    starts the interpreter as its child. ``kill()`` then ends the launcher, and
+    ``wait()`` returns while the interpreter is still ending; a database it had
+    open can answer "disk I/O error" for that moment. Starting the interpreter
+    itself, and telling it its environment, is what :mod:`multiprocessing` does.
+    *env* is changed to say so.
+    """
+    if sys.platform != "win32" or sys.executable == sys._base_executable:
+        return sys.executable
+    env["__PYVENV_LAUNCHER__"] = sys.executable
+    return sys._base_executable
+
+
 def run_cli(
     *args: str,
     home: Path,
@@ -116,7 +132,7 @@ def _start_dashboard(
     log = home / f"dashboard-{port}.log"
     with open(log, "w", encoding="utf-8") as out:
         proc = subprocess.Popen(  # nosec B603 — fixed interpreter and module
-            [sys.executable, "-m", "pyimgtag.webapp"],
+            [own_interpreter(env), "-m", "pyimgtag.webapp"],
             env=env,
             stdout=out,
             stderr=subprocess.STDOUT,
