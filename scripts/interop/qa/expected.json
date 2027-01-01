@@ -1,0 +1,48 @@
+{
+  "files": {
+    "pyimgtag-interop-embedded.jpg": {
+      "paths": [
+        "Events|Portugal 2026",
+        "People|Alice Marques",
+        "People|Bo Nilsson",
+        "Places|Portugal|Leiria|Óbidos",
+        "Tags|Nature|Coast|beach",
+        "Tags|castle",
+        "Tags|sunset"
+      ],
+      "subjects": [
+        "Alice Marques",
+        "Bo Nilsson",
+        "Portugal 2026",
+        "beach",
+        "castle",
+        "sunset",
+        "Óbidos"
+      ],
+      "rating": 4,
+      "caption": "pyimgtag interop fixture: sunset over the castle at Obidos"
+    },
+    "pyimgtag-interop-sidecar.jpg": {
+      "paths": [
+        "Events|Portugal 2026",
+        "People|Alice Marques",
+        "People|Bo Nilsson",
+        "Places|Portugal|Leiria|Óbidos",
+        "Tags|Nature|Coast|beach",
+        "Tags|castle",
+        "Tags|sunset"
+      ],
+      "subjects": [
+        "Alice Marques",
+        "Bo Nilsson",
+        "Portugal 2026",
+        "beach",
+        "castle",
+        "sunset",
+        "Óbidos"
+      ],
+      "rating": 4,
+      "caption": "pyimgtag interop fixture: sunset over the castle at Obidos"
+    }
+  }
+}

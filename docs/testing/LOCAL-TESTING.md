@@ -18,7 +18,7 @@ printf 'Test directory %s\nCheckout %s\n' "$lab" "$repo"
 ./Linux.command "$repo"
 ```
 
-Save both paths for future shells. Run subsequent host commands in the test directory. A nonzero Linux exit is expected if a reader fails a strict assertion. Check the individual reports before using the generated fixture. The initial Linux darktable check failed on the missing standalone city tag. This is tracked in [#536](https://github.com/kurok/pyimgtag/issues/536) and [#537](https://github.com/kurok/pyimgtag/issues/537).
+Save both paths for future shells. Run subsequent host commands in the test directory. The first run builds two images and takes a few minutes. Today it ends with exit code 1, because darktable does not show the flat Óbidos tag of the JPEG. That is a real reader difference, tracked in [#537](https://github.com/kurok/pyimgtag/issues/537), and it stays an error until it is resolved. See [exit codes](#exit-codes).
 
 ## Development loop
 
@@ -28,39 +28,149 @@ Edit code in the local Git worktree. For a fresh test run without opening a macO
 ./Linux.command "$repo"
 ```
 
-This refreshes the snapshot, reuses dependency layers and forces the check stages to run. Pass the checkout root explicitly unless it is the sibling directory named `pyimgtag`. The plain `Start.command` uses the existing snapshot and may reuse previously cached results. Run one job at a time.
+This refreshes the snapshot, reuses the dependency images and runs every check again. Check results are never cached. Pass the checkout root explicitly unless it is the sibling directory named `pyimgtag`. The plain `Start.command` tests the existing snapshot. Run one job at a time in a test directory, because a refresh replaces the snapshot.
 
-For an untracked test file, copy it into the matching path under `qa/project/` after refreshing, then use `./Start.command`. The next refresh replaces the snapshot. Review `snapshot.txt` for the captured revision and SHA-256 values. The file list uses the Git index, while the contents come from disk. A commit ID alone does not identify local edits. Previous input copies live under `history/`.
+The scripts in the test directory must be the ones of the checkout. If `scripts/interop/` changed, copy it again with the `cp -R` command above. A run with other scripts exits with code 2.
+
+For an untracked test file, run `git add -N FILE` in the checkout first. Or copy it into the matching path under `qa/project/` after refreshing, then run `python3 run-linux.py`. The next refresh replaces the snapshot. Review `snapshot.txt` for the captured revision and SHA-256 values. The file list uses the Git index, while the contents come from disk. A commit ID alone does not identify local edits. Previous input copies live under `history/`.
 
 | Location | Purpose |
 |---|---|
 | `qa/project/` | Disposable source copy used by Docker |
+| `run-linux.py` | Builds the images, runs the containers and saves the report |
 | `qa/Dockerfile` and `qa/checks.sh` | Python 3.12, ExifTool, FFmpeg, focused and default tests, Ruff, mypy and Bandit |
-| `qa/Photos.dockerfile` | Linux darktable CLI import and SQLite checks using the generated fixtures |
+| `qa/Photos.dockerfile` and `qa/darktable.sh` | Linux darktable CLI imports of the generated fixtures, one new catalog per setting |
+| `qa/read-darktable.py` | Compares a catalog with the manifest, file by file |
+| `qa/expected.json` | The expected names, paths, rating and caption, typed by hand |
+| `logs/` | One directory per run |
 | `share/control/` | Generated six-subject baseline and synthetic IPTC comparison files |
-| `share/updated/` | Last successfully generated fixture, which may be older than a failed run |
+| `share/updated/` | Fixture from the newest run. Empty if that run produced none |
 | `share/apps/` | Locally staged application archives, if requested |
 | `tart/vms/` | Clean base and working macOS disks |
 
-The Linux build downloads dependencies before running its checks with `--network=none`. The focused tests also use pytest-socket. The default pytest suite excludes the separate browser and screenshot suites in `tests/e2e` and `tests/local`. No personal photo catalog or host home directory is mounted. Docker caches local layers and the Mac retains the reports. Tart provides shared networking to the guest. The guest launch scripts use a process sandbox to deny direct network access to the test applications. This leaves the VM's network settings unchanged.
+The image builds download the dependencies. The check containers then run with `--network none`, a read-only root file system and read-only mounts of the source, photos and manifest. They can write only to their own results directory and to a temporary file system, and they are removed afterwards. The focused tests also use pytest-socket. The default pytest suite excludes the separate browser and screenshot suites in `tests/e2e` and `tests/local`. No personal photo catalog or host home directory is mounted. Docker keeps the two images, tagged `pyimgtag-interop:suite` and `pyimgtag-interop:readers`, and the Mac retains the reports. Set `PYIMGTAG_LAB_PREFIX` to use another name for the images and containers. Tart provides shared networking to the guest. The guest launch scripts use a process sandbox to deny direct network access to the test applications. This leaves the VM's network settings unchanged.
 
 ## Read the results
 
-Use the newest timestamped run directory. A successful Docker build means that the logs were exported. Individual checks can still fail.
+The command prints every check, every file in both darktable catalogs and a verdict. The same data is in the run directory under `logs/`.
+
+| File | Content |
+|---|---|
+| `report.json` | Outcome, source and fixture hashes, versions, configuration, duration of each stage and check |
+| `normalized.json` | Outcomes only: checks, failed and skipped test names, [workflow evidence](#link-a-test-to-the-checklist) and the stored fields of every photo. No times or local paths |
+| `source.sha256` | SHA-256 of every file that was tested |
+| `suite/` | Log of each check, JUnit files, versions and the generated photos |
+| `readers/` | darktable import log, text and JSON for each catalog |
+
+### Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | Every check passed and every graded catalog matched the manifest |
+| 1 | **The harness worked, and a result differs.** A project check failed, a test was skipped, or a reader does not show what the manifest expects. All later rows are still in the report. The image has every tool, so a skipped test is not normal there |
+| 2 | **The harness broke.** An image build, a container, a check or an import could not run or left no result, the scripts differ from the tested source, or something unexpected happened. Do not use the run as evidence |
+| 3 | `--status` only: the newest run does not describe the checkout. There is no run, it is unfinished or damaged, the checkout changed, or the run used other scripts or another manifest |
+
+`Linux.command` and `Start.command` also exit with 2 if they fail before the run starts.
+
+Before you quote a result, ask whether it still describes the checkout:
 
 ```zsh
-cd "$lab"
-runs=(logs/*(/Nom))
-if (( ${#runs} )); then
-  run=$runs[1]
-  echo "$run"
-  cat "$run/linux/status.txt"
-  tail -n 4 "$run/linux/focus.log" "$run/linux/full.log"
-  cat "$run/import/darktable.status"
-fi
+./Linux.command --status "$repo"
 ```
 
-Look for eight PASS lines covering fixture, metadata, focus, lint, format, mypy, bandit and full. Review the pytest summaries for skips or warnings. Inspect `linux/metadata.log` for the actual fields and `import/darktable.log` for catalog entries. Check `build.log` or `photos-build.log` if the status files are absent. Guest logs include `tart.log`, `resize.log`, `guest-version.txt` and `guest-disk.txt` when available. A missing guest-agent response may mean the guest lacks the Tart agent. Check the VM window as well.
+### Sample output
+
+Shortened and without local paths. This is the known Linux result, exit code 1.
+
+```text
+suite ...
+  fixture: passed (0 s)
+  ...
+  full: passed (45 s)
+    3900 passed, 0 failed, 0 skipped
+readers ...
+
+darktable 5.0.1, default catalog, description_flag=default, 4
+pyimgtag-interop-embedded.jpg: DIFFERS
+    subjects: ["Alice Marques", "Bo Nilsson", "Portugal 2026", "beach", "castle", "sunset"]
+    rating: 4
+    caption: "pyimgtag interop fixture: sunset over the castle at Obidos"
+  ! subjects: {"missing": ["Óbidos"]}
+pyimgtag-interop-sidecar.jpg: MATCHES
+    ...
+
+Effect of description_flag in darktable 5.0.1
+  default (default, 4): 2 of 2 exact captions
+  caption (4): 2 of 2 exact captions
+  flag-1 (1): 0 of 2 exact captions
+  flag-2 (2): 0 of 2 exact captions
+  flag-8 (8): 0 of 2 exact captions
+
+DIFFERS  darktable 5.0.1, default catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, caption catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-1 catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-2 catalog: pyimgtag-interop-embedded.jpg differs in subjects
+DIFFERS  darktable 5.0.1, flag-8 catalog: pyimgtag-interop-embedded.jpg differs in subjects
+The harness worked. The results above differ from what is expected.
+```
+
+There are five catalogs: darktable's default, one with the caption import enabled (`description_flag=4`), and one each for the values 1, 2 and 8. The caption must match in the first two. In the other three it is only counted, to record what the flag does. All other fields must match in every catalog. The reader reports missing, unexpected and repeated names and files, and compares the rating and the exact caption. Tags that start with `darktable|` are its own and are listed without a grade.
+
+The `metadata` check is a dump of the ExifTool fields in `suite/metadata.log`. The exact comparison of those fields is in `tests/test_interop_fixture.py`, which runs in `focus` and `full`.
+
+### Check the harness itself
+
+Two runs of one source must give the same normalized bytes:
+
+```zsh
+./Linux.command "$repo"; ./Linux.command "$repo"
+runs=(logs/*(/On))
+cmp $runs[1]/normalized.json $runs[2]/normalized.json && echo identical
+```
+
+A wrong value must be reported without hiding the rows after it. Use a changed copy of the manifest. The run says that it used another manifest, and `--status` exits with 3 for it.
+
+```zsh
+sed '1,/"Tags|castle"/s/"Tags|castle"/"Tags|injected"/' qa/expected.json > wrong.json
+python3 run-linux.py --expected "$PWD/wrong.json"; echo "exit $?"
+```
+
+The first file then lists `Tags|injected` as missing and `Tags|castle` as unexpected, and the second file still matches. If you change the fixture on purpose, edit `qa/expected.json` by hand. `tests/test_interop_reader.py` fails until the writer and the manifest agree.
+
+Guest logs of `Start.command` include `tart.log`, `resize.log`, `guest-version.txt` and `guest-disk.txt` when available. A missing guest-agent response may mean the guest lacks the Tart agent. Check the VM window as well.
+
+## Link a test to the checklist
+
+A test names the row of [the feature checklist](FEATURE-COVERAGE.csv) that it covers. Put it in `tests/workflows/`. These tests belong to the default suite, so they need no network and must pass on Linux, macOS and Windows. The marker also works in the browser suites `tests/e2e/` and `tests/local/`, which you run separately.
+
+```python
+@pytest.mark.workflow("CLI-04", case="success", kind="real")
+def test_status_totals_match_the_rows_in_text_and_json(tmp_path): ...
+```
+
+- `case` is `success` for the acceptance check of the row, or `safety` for its failure or safety check.
+- `kind` is `real`, or `simulated` if a stand-in such as `fake_ollama` or a patched function replaces something the row is about. A simulated pass covers that contract only.
+- Use the marker more than once if a test covers several rows. `pytest.param(..., marks=...)` works too. A wrong ID, case or kind stops the run.
+- Start the real CLI or dashboard with the helpers in `tests/e2e_support.py`. They move the home directory into `tmp_path`.
+
+To write the outcomes per row, name a file. This works with and without xdist, and two runs of one tree give the same bytes.
+
+```zsh
+PYIMGTAG_WORKFLOW_REPORT=workflows.json python -m pytest tests/workflows -q
+```
+
+Each row has a `summary` with the worst outcome per kind and case: `passed`, `failed`, `skipped`, `xfailed` or `missing`. Skipped tests keep their reason. If `exit_status` is not 0 or `unattributed_failures` is not empty, the run is not evidence. The Docker run saves the same data in `suite/workflows.json` and `normalized.json`.
+
+You do not need to change `HOME`. `tests/conftest.py` gives every test process a temporary home directory, so the suite does not read or write your `~/.cache/pyimgtag`. It also refuses model downloads and turns the update check off. A test that needs cached models can get them from a directory that you name in `PYIMGTAG_SEARCH_MODEL_DIR` or `PYIMGTAG_FACE_MODEL_DIR`.
+
+**Update the checklist** by hand after a real run. `tests/test_workflow_evidence.py` checks the file. A Passed row cites both cases in `Run evidence`, separated by semicolons. Each reference is a test function whose marker has the same ID, case and kind, without a `[parameter]` suffix, or a heading in a document below `docs/`. The checker reads the source code, so write the marker values as plain strings. It does not know whether the test passed.
+
+```text
+success (real): tests/workflows/test_x.py::test_a; safety (simulated): docs/testing/VM-RESULTS.md#section
+```
+
+A Blocked row names the missing prerequisite in `Notes`. For another environment, add a row with the same ID and a different `Target environment`.
 
 ## How to create or replace the macOS VM
 
@@ -91,7 +201,7 @@ The launcher disables clipboard, audio and USB accessory sharing. The only share
 
 ## Launch the guest and refresh fixtures
 
-Run these host commands with the checkout path in `$repo`. This step may reuse cached Docker layers. Use `Linux.command` for a fresh Linux check. Keep the window open until the guest shuts down.
+Run these host commands with the checkout path in `$repo`. Keep the window open until the guest shuts down.
 
 ```zsh
 cd "$lab"
@@ -101,7 +211,7 @@ cd "$lab"
 
 - `Refresh.command` makes a local snapshot of tracked files from the specified checkout. It includes local edits and omits untracked files. It does not stage, commit or push anything.
 - `Start.command` uses the dedicated `pyimgtag-357` guest, reuses it if running, and launches the Docker job. It requests a 100 GB virtual disk when starting a stopped guest. Check the actual capacity in the guest before installing software.
-- Open the directory printed at startup under `logs/`. The Docker build and guest boot are independent. Check both even when one fails. An open Tart window alone does not confirm a successful test run.
+- Open the directory printed at startup under `logs/`. The Docker build and guest boot are independent. Check both even when one fails. `Start.command` exits with the code of the Linux run after the guest has shut down. An open Tart window alone does not confirm a successful test run.
 
 If the command reports denied Docker access or unavailable virtualization in a restricted workspace, run the local launcher in your regular macOS Terminal. No Docker socket permission changes, root access on the host or changes to Gatekeeper are required.
 
@@ -138,7 +248,7 @@ Inside the guest, look in **Finder → My Shared Files → pyimgtag** or under `
 | Embedded JPEG | Four stars, the fixture description, seven assigned names and seven paths |
 | JPEG paired with the XMP | The JPEG itself is bare. Readers that support this pairing should obtain metadata from the sidecar |
 | Bridge | Open **Window → Workspace → Keywords**. Confirm **Places → Portugal → Leiria → Óbidos** is checked. Compare **File → File Info → Basic** with **Raw Data** |
-| darktable | Check the two images in a clean catalog. The Linux job stops at the first failed assertion. Read its log before counting a second image as verified |
+| darktable | Check the two images in a clean catalog. The Linux run reports every field of both images and compares them with the manifest |
 | digiKam | In the guest, enable sidecar reading and compatible sidecar filenames under **Settings → Configure digiKam → Metadata → Sidecars**. Import a fresh copy. Selecting Óbidos should return both images |
 | Lightroom Classic | Only with an available license, use a test catalog and **File → Import Photos and Video → Add**. Check the embedded JPEG. For sidecars, pair the XMP with a disposable supported proprietary RAW under the same base name |
 
