@@ -1,9 +1,11 @@
-"""An upgrade of the database that is killed part way, and the way back.
+"""An upgrade of the database that stops dead part way, and the way back.
 
 A child process opens a database of an older schema, as every command does
-after an upgrade of pyimgtag. It stops at a chosen moment of the migration and
-is killed there. The old data has to survive that, the next start has to finish
-the upgrade, and the backup written before it has to be the old database.
+after an upgrade of pyimgtag. At a chosen moment of the migration it ends
+without closing anything, as a killed process does. The old data has to survive
+that, the next start has to finish the upgrade, and the backup written before it
+has to be the old database. ``scripts/workflows/reliability.py upgrade`` kills
+the installed package from outside.
 """
 
 from __future__ import annotations
@@ -24,14 +26,13 @@ from pyimgtag.db.progress_db import (
     ProgressDB,
 )
 from tests.e2e_support import child_env, run_cli
-from tests.workflows.library_seed import time_limit
 
 #: The schema of pyimgtag 0.29, which has seven versions to go.
 OLD = 12
 ROWS = 40
 NAMES = "Schweiz/Suisse/Svizzera/Svizra"
 
-#: Where the child stops: "backup" is before the finished copy gets its name,
+#: Where the child ends: "backup" is before the finished copy gets its name,
 #: anything else is part of the SQL statement that is about to run.
 MOMENTS = {
     "during-the-backup": "backup",
@@ -42,30 +43,32 @@ MOMENTS = {
 }
 
 _CHILD = """
-import sqlite3, sys, time
+import os, sqlite3, sys
 
-database, moment = sys.argv[1:]
+database, moment, died = sys.argv[1:]
 
-def stop():
-    print("stopped", flush=True)
-    time.sleep(120)
+def die():
+    # No clean-up of any kind. A kill from outside would miss the process on
+    # Windows, where the python of a virtual environment starts another one.
+    os._exit(int(died))
 
 from pyimgtag.db import progress_db
 
 if moment == "backup":
-    progress_db.os.replace = lambda *_args: stop()
+    progress_db.os.replace = lambda *_args: die()
 else:
     connect = sqlite3.connect
 
     def traced(*args, **kwargs):
         connection = connect(*args, **kwargs)
-        connection.set_trace_callback(lambda sql: moment in sql and stop())
+        connection.set_trace_callback(lambda sql: moment in sql and die())
         return connection
 
     sqlite3.connect = traced
 progress_db.ProgressDB(database).close()
-print("finished", flush=True)
 """
+#: The exit code of a child that reached its moment.
+_DIED = 7
 
 
 def _old_database(path: Path) -> None:
@@ -96,33 +99,27 @@ def _read(path: Path) -> tuple[int, str, list[tuple]]:
         )
 
 
-def _kill_at(database: Path, moment: str) -> None:
-    process = subprocess.Popen(  # nosec B603 — this interpreter and a fixed script
-        [sys.executable, "-c", _CHILD, str(database), moment],
-        stdout=subprocess.PIPE,
+def _die_at(database: Path, moment: str) -> None:
+    result = subprocess.run(  # nosec B603 — this interpreter and a fixed script
+        [sys.executable, "-c", _CHILD, str(database), moment, str(_DIED)],
+        capture_output=True,
         text=True,
         env=child_env(database.parent),
+        timeout=60,
+        check=False,
     )
-    try:
-        assert process.stdout is not None
-        with time_limit(process):
-            said = process.stdout.readline().strip()
-        assert said == "stopped", f"the child did not reach {moment!r}: {said!r}"
-    finally:
-        assert process.pid > 1
-        process.kill()
-        process.communicate(timeout=30)
+    assert result.returncode == _DIED, f"did not reach {moment!r}: {result.stderr}"
 
 
 @pytest.mark.parametrize("moment", MOMENTS.values(), ids=MOMENTS.keys())
-def test_a_killed_upgrade_keeps_the_old_data_and_its_backup(tmp_path, monkeypatch, moment):
+def test_a_stopped_upgrade_keeps_the_old_data_and_its_backup(tmp_path, monkeypatch, moment):
     monkeypatch.delenv(NO_MIGRATION_BACKUP_ENV, raising=False)
     database = tmp_path / "progress.db"
     _old_database(database)
     old = _read(database)
     assert old[:2] == (OLD, "ok") and len(old[2]) == ROWS
 
-    _kill_at(database, moment)
+    _die_at(database, moment)
 
     assert _read(database) == old
 
