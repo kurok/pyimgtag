@@ -85,6 +85,15 @@ class TestPairFacesWithNames:
         texts = [_text("  Spacey  ", cx=0.2, cy=0.42)]
         assert pair_faces_with_names(faces, texts) == [(0, "Spacey")]
 
+    def test_a_name_that_was_read_in_two_parts_is_put_together(self):
+        faces = [(0.2, 0.3, 0.1, 0.15), (0.4, 0.3, 0.1, 0.15)]
+        texts = [
+            OcrText("Maria", x=0.223, y=0.47, w=0.03, h=0.02),
+            OcrText("Anna", x=0.19, y=0.47, w=0.028, h=0.02),
+            OcrText("Bo Nilsson", x=0.39, y=0.47, w=0.06, h=0.02),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Anna Maria"), (1, "Bo Nilsson")]
+
     def test_an_unnamed_face_does_not_take_the_name_of_the_next_tile(self):
         # Measured on a page in the layout of Photos 12: the name is at the left
         # edge of its tile, over the picture. The first tile has no name.

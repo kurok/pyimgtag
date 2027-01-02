@@ -229,7 +229,7 @@ def pair_faces_with_names(
         for box in row:
             own = [run for run, faces_of in zip(line, owners, strict=True) if faces_of == [box]]
             if len(own) == 1:
-                pairs.append((box.index, own[0][0].text.strip()))
+                pairs.append((box.index, " ".join(part.text.strip() for part in own[0])))
     return sorted(pairs)
 
 

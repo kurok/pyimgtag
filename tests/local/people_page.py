@@ -142,6 +142,6 @@ def draw_page(
         elif name:
             draw.text((x + width / 2, y + height + 34), name, "black", font, anchor="mm")
     middle = (left + page.width) / 2
-    draw.text((middle, bottom + 74), "Finding People", (120, 120, 120), font, anchor="mm")
+    draw.text((middle, bottom + 40), "Finding People", (120, 120, 120), font, anchor="mm")
     page.save(path)
     return path

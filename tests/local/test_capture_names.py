@@ -108,7 +108,8 @@ def accurate_vision(tmp_path_factory: pytest.TempPathFactory) -> None:
         texts = recognize_text(page)
     except OcrUnavailableError as exc:
         pytest.skip(f"Vision cannot read at its accurate level here: {exc}")
-    assert "Alice Marques" in [text.text for text in texts]
+    else:
+        assert "Alice Marques" in [text.text for text in texts]
 
 
 @pytest.fixture
@@ -202,7 +203,8 @@ def test_a_face_without_a_name_does_not_get_another_text(
     assert done.returncode == 0, done.stderr
     assert "Read 1 name(s) from 1 face(s): Alice Marques\n" in done.stderr
     people = faces.people()
-    assert people.pop("Alice Marques") == (True, ALICE)
+    alice = people.pop("Alice Marques")
+    assert alice == (True, ALICE)
     assert list(people.values()) == [(False, BO)]
 
 
