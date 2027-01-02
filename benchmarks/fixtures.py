@@ -82,15 +82,23 @@ def fill_faces(db: ProgressDB, people: int, references: int) -> dict[str, list[n
 
 def fill_embeddings(db: ProgressDB, count: int) -> np.ndarray:
     """Store *count* unit vectors as ``p0``, ``p1``...; returns the one of ``p17``."""
-    vectors = np.random.default_rng(SEED).standard_normal((count, EMBEDDING_DIM), dtype=np.float32)
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-    with db._conn as conn:
-        conn.executemany(
-            """INSERT INTO image_embeddings (file_path, model, dim, embedding, indexed_at)
-               VALUES (?, 'fixture', ?, ?, '2026-01-01')""",
-            ((f"p{i}", EMBEDDING_DIM, row.tobytes()) for i, row in enumerate(vectors)),
-        )
-    return vectors[17].copy()
+    rng = np.random.default_rng(SEED)
+    query = None
+    # In blocks: a whole matrix here would hide how much memory the search needs.
+    for start in range(0, count, 1000):
+        size = (min(1000, count - start), EMBEDDING_DIM)
+        vectors = rng.standard_normal(size, dtype=np.float32)
+        vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+        if query is None:
+            query = vectors[17].copy()
+        with db._conn as conn:
+            conn.executemany(
+                """INSERT INTO image_embeddings (file_path, model, dim, embedding, indexed_at)
+                   VALUES (?, 'fixture', ?, ?, '2026-01-01')""",
+                [(f"p{start + i}", EMBEDDING_DIM, row.tobytes()) for i, row in enumerate(vectors)],
+            )
+    assert query is not None
+    return query
 
 
 def event_clusters(count: int) -> list[dict]:
