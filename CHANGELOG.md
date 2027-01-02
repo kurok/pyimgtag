@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`events apply --export-dir` makes no link to a photo that is missing from disk** (#535). Before, it made a link that led nowhere, counted it as linked and exited 0, also when every photo was missing. Such a photo now counts as failed, so the command exits 1. That is so on a repeat too, when the photo of an earlier link has gone or its drive is away: the link stays. A photo that may be only in iCloud is still linked.
 - **`faces apply` and `events apply` say which photos are missing from disk** (#535), and how many, also in a `--dry-run`, which counts them as failed and exits 0. Before, a write to one showed only the error of the writer.
 
+### Fixed
+- **`faces capture-names` could give a person without a name another text of the People page** (#540): the name of the person or pet in the next tile, or the "Finding People" that Photos 12 prints below the last row. With `--apply` the whole group of photos got that name. Now a name has to be on the line that has the names of its row of tiles, and in the tile of the face. When it is not clear which text is the name, the person gets none. A wrong name is still possible when the tiles are very large or the faces are far from their usual place in them, mostly "Finding People" when the last row shows no name at all, so look at the preview first.
+
 ## [0.32.0] - 2027-01-01
 
 **Before you update:** scripts that use `faces apply` or `events apply` can see exit code 1 where it was 0, see *Changed*. The database does not change. If rows of photos that are only in iCloud were removed by `cleanup-drift --prune`, `run` the library again after the photos are back on the disk.

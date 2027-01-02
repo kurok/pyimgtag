@@ -188,7 +188,7 @@ A Blocked row names the missing prerequisite in `Notes`. For another environment
 
 ## Real services and models
 
-Two checks need more than the default suite has. Both live in `tests/local` and skip without their prerequisite.
+These checks need more than the default suite has. They live in `tests/local` and skip without their prerequisite.
 
 **immich.** One command starts a disposable immich 3.2.0 server with Docker Compose, from the compose file of that release, runs `tests/local/test_immich_server.py` and removes the containers and volumes. Run it from the checkout in an environment with `.[dev]`. It downloads the compose file and the images, and it listens on a loopback port only. The machine learning service is not started.
 
@@ -200,6 +200,12 @@ python scripts/workflows/immich_live.py
 
 ```zsh
 PYIMGTAG_SEARCH_MODEL_DIR=/path/to/copy python -m pytest tests/local/test_mcp_search_models.py --override-ini='addopts='
+```
+
+**Names from a People page.** `tests/local/test_capture_names.py` needs a physical Mac and the `[face]` and `[ocr]` extras. Vision cannot read at its accurate level in a virtual Mac, so the tests skip there. They draw the faces and the page, never use `--live`, and refuse to start `osascript`, so they do not reach your Photos library.
+
+```zsh
+python -m pytest tests/local/test_capture_names.py --override-ini='addopts='
 ```
 
 ## Browser workflows

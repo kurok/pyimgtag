@@ -5,7 +5,7 @@ This is the "screen OCR" path: instead of reading the Photos library DB
 (``match-references``), it takes a *screenshot* of the People album — a grid of
 face thumbnails each captioned with a name — and turns it into the same
 ``{name: [embedding]}`` reference map those paths produce. The face under each
-tile is detected and embedded; the caption beneath it is read with macOS'
+tile is detected and embedded; the caption of the tile is read with macOS'
 Vision OCR; the two are paired by position. The resulting references are fed to
 the existing :func:`pyimgtag.face.naming.match_clusters_to_references` matcher.
 
@@ -31,6 +31,7 @@ import logging
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,13 +39,31 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Default vertical/horizontal tolerances for pairing a caption to its tile, as a
-# fraction of image height/width. The People grid puts the name directly under
-# the thumbnail, so the label's center is a short hop below the face and roughly
-# in the same column. Generous enough for varied zoom levels, tight enough that
-# a neighbouring tile's name does not get stolen.
-_MAX_VERTICAL_GAP = 0.18
-_MAX_HORIZONTAL_OFFSET = 0.12
+# Where the name of a face may be, in widths and heights of the face box. Photos
+# shows the face in the middle of a tile. Photos 12 prints the name over the
+# picture at its lower left; a name under the tile is accepted too. On the pages
+# measured, the face box takes up 0.63 to 0.76 of the width of a tile, and these
+# limits hold down to 0.5. They are narrower than a tile, so that two faces side by
+# side cannot both have the same text.
+_MAX_NAME_BELOW = 0.8  # from the bottom of the face down to the middle of the name
+_MAX_NAME_ABOVE = 0.5  # the same upwards, for a picture that is cropped tightly
+_MAX_NAME_START_LEFT = 1.1  # from the middle of the face to the start of the name
+_MAX_NAME_START_RIGHT = 0.25
+# A single text in the last row can be the "Finding People" that Photos prints below
+# it, about 1.6 text heights above the end of the tile for a name and 2.8 below it
+# for that text. The end of the tile is 0.33 to 0.5 of the face box below the face,
+# so the limit has a part for the face and one for the text. It is on the strict
+# side: a missing name is better than a wrong one.
+_MAX_SINGLE_NAME_BELOW = 0.33
+_MAX_SINGLE_NAME_BELOW_TEXT = 0.4
+
+# The next ones are in text heights. Photos prints that text about four below the
+# line of the names, at every zoom level.
+_SAME_LINE = 0.75
+_NEXT_LINE = (2.5, 6.0)  # where that text is, seen from a name of the last row
+_SAME_PLACE_IN_TILE = 1.5
+_SAME_TEXT = 1.2  # a smaller gap does not separate two names
+_SAME_COLUMN = 0.75  # for the start or the middle of two names
 
 _OCR_INSTALL_HINT = (
     "Screen OCR needs macOS and the [ocr] extra. Install with: pip install 'pyimgtag[ocr]'"
@@ -87,6 +106,10 @@ class _NormBox:
     @property
     def center_x(self) -> float:
         return self.x + self.w / 2
+
+    @property
+    def center_y(self) -> float:
+        return self.y + self.h / 2
 
     @property
     def bottom(self) -> float:
@@ -169,62 +192,143 @@ def _resized_dims(width: int, height: int, max_dim: int) -> tuple[float, float]:
 def pair_faces_with_names(
     faces: list[tuple[float, float, float, float]],
     texts: list[OcrText],
-    *,
-    max_vertical_gap: float = _MAX_VERTICAL_GAP,
-    max_horizontal_offset: float = _MAX_HORIZONTAL_OFFSET,
 ) -> list[tuple[int, str]]:
-    """Pair each face with the caption directly beneath its tile (pure geometry).
+    """Pair each face with the caption of its own tile (pure geometry).
+
+    The caption is over the lower part of the picture or under the tile. All
+    captions in a row of tiles are on one line. Other text on the page, such as the
+    "Finding People" below the last row, must not become a name: a wrong name goes
+    to a whole cluster. So a face gets no name when it is not clear which text is
+    its caption.
 
     Args:
         faces: Normalized top-left ``(x, y, w, h)`` boxes, one per detected face.
         texts: Recognized text runs (normalized top-left).
-        max_vertical_gap: Max distance (fraction of height) from a face's bottom
-            edge down to a caption's center for them to be considered a pair.
-        max_horizontal_offset: How far (fraction of width) a caption's center may
-            sit outside the face's horizontal extent and still belong to it.
 
     Returns:
         ``(face_index, name)`` pairs, sorted by ``face_index``. Faces with no
-        caption beneath them (unnamed tiles) are omitted, and each caption is
-        consumed by at most one face (the nearest), so two tiles never share a
-        name.
+        caption of their own (unnamed tiles) are omitted, and so is a caption
+        that could belong to two faces.
     """
+    texts = [t for t in texts if t.text.strip()]
     boxes = [_NormBox(i, x, y, w, h) for i, (x, y, w, h) in enumerate(faces)]
+    if not texts or not boxes:
+        return []
+    # Text further left belongs to the sidebar.
+    grid_left = min(box.center_x - _MAX_NAME_START_LEFT * box.w for box in boxes)
+    texts = [t for t in texts if t.x >= grid_left]
 
-    # Build all viable (face, text) candidates with a distance score, then assign
-    # greedily from closest to farthest so the best geometric fit wins ties.
-    candidates: list[tuple[float, int, int]] = []  # (score, face_index, text_index)
-    for box in boxes:
-        for ti, t in enumerate(texts):
-            if not t.text.strip():
-                continue
-            v_gap = t.center_y - box.bottom
-            if v_gap < -box.h * 0.5 or v_gap > max_vertical_gap:
-                # Caption must be below the tile (a little overlap tolerated), not
-                # above it and not in the next row down.
-                continue
-            left = box.x - max_horizontal_offset
-            right = box.x + box.w + max_horizontal_offset
-            if not (left <= t.center_x <= right):
-                continue
-            h_dist = abs(t.center_x - box.center_x)
-            # Vertical proximity dominates; horizontal breaks ties.
-            score = max(v_gap, 0.0) + h_dist * 0.25
-            candidates.append((score, box.index, ti))
+    rows = _rows_of_tiles(boxes)
+    lines = [_name_line(row, texts) for row in rows]
+    if len(lines[-1]) == 1 and not _is_name_in_last_row(rows, lines, texts):
+        lines[-1] = []
 
-    candidates.sort(key=lambda c: c[0])
-    used_faces: set[int] = set()
-    used_texts: set[int] = set()
     pairs: list[tuple[int, str]] = []
-    for _score, fi, ti in candidates:
-        if fi in used_faces or ti in used_texts:
-            continue
-        used_faces.add(fi)
-        used_texts.add(ti)
-        pairs.append((fi, texts[ti].text.strip()))
+    for row, line in zip(rows, lines, strict=True):
+        owners = [[box for box in row if _may_be_name_of(box, run[0])] for run in line]
+        for box in row:
+            own = [run for run, faces_of in zip(line, owners, strict=True) if faces_of == [box]]
+            if len(own) == 1:
+                pairs.append((box.index, " ".join(part.text.strip() for part in own[0])))
+    return sorted(pairs)
 
-    pairs.sort(key=lambda p: p[0])
-    return pairs
+
+def _may_be_name_of(box: _NormBox, text: OcrText) -> bool:
+    below = (text.center_y - box.bottom) / box.h
+    return -_MAX_NAME_ABOVE <= below <= _MAX_NAME_BELOW and _starts_in_tile_of(box, text)
+
+
+def _starts_in_tile_of(box: _NormBox, text: OcrText) -> bool:
+    start = (text.x - box.center_x) / box.w
+    return -_MAX_NAME_START_LEFT <= start <= _MAX_NAME_START_RIGHT
+
+
+def _rows_of_tiles(boxes: list[_NormBox]) -> list[list[_NormBox]]:
+    """Return the faces in rows, from top to bottom."""
+    rows: list[list[_NormBox]] = []
+    for box in sorted(boxes, key=lambda b: b.center_y):
+        if rows and box.center_y - _middle(rows[-1]) <= box.h * 0.6:
+            rows[-1].append(box)
+        else:
+            rows.append([box])
+    return rows
+
+
+def _middle(row: list[_NormBox]) -> float:
+    return median(box.center_y for box in row)
+
+
+def _aspect(row: list[_NormBox]) -> float:
+    """Return what turns a height into the same length as a width: face boxes are square."""
+    return median(box.w / box.h for box in row)
+
+
+def _name_line(row: list[_NormBox], texts: list[OcrText]) -> list[list[OcrText]]:
+    """Return the line of text that has the names of a row of tiles.
+
+    It is the one with the most texts, or the upper one of two. The texts of tiles
+    without a face count too, such as the name of a pet. Each entry is one text, as
+    a list of its parts from left to right.
+    """
+    top = median(box.bottom - _MAX_NAME_ABOVE * box.h for box in row)
+    end = median(box.bottom + _MAX_NAME_BELOW * box.h for box in row)
+    aspect = _aspect(row)
+    lines: list[list[OcrText]] = []
+    for text in sorted(texts, key=lambda t: t.center_y):
+        if not top <= text.center_y <= end:
+            continue
+        if lines and text.center_y - lines[-1][0].center_y <= text.h * _SAME_LINE:
+            lines[-1].append(text)
+        else:
+            lines.append([text])
+    best: list[list[OcrText]] = []
+    for line in lines:
+        runs: list[list[OcrText]] = []
+        for text in sorted(line, key=lambda t: t.x):
+            if runs and text.x - (runs[-1][-1].x + runs[-1][-1].w) < text.h * aspect * _SAME_TEXT:
+                runs[-1].append(text)
+            else:
+                runs.append([text])
+        if len(runs) > len(best):
+            best = runs
+    return best
+
+
+def _is_name_in_last_row(
+    rows: list[list[_NormBox]], lines: list[list[list[OcrText]]], texts: list[OcrText]
+) -> bool:
+    """Tell the only text of the last row from a text below the tiles.
+
+    It is a name when the text below the tiles is there too, further down. If not,
+    and there are names in other rows, it has to be as far below the faces as they
+    are. Under a name of the same column it has to line up with it, and otherwise it
+    has to be close to the face.
+    """
+    ((text, *_),) = lines[-1]
+    near, far = (text.center_y + text.h * part for part in _NEXT_LINE)
+    if any(near <= other.center_y <= far for other in texts):
+        return True
+    others = [(row, line) for row, line in zip(rows[:-1], lines[:-1], strict=True) if line]
+    if others:
+        place = median(line[0][0].center_y - _middle(row) for row, line in others)
+        if abs(text.center_y - _middle(rows[-1]) - place) > text.h * _SAME_PLACE_IN_TILE:
+            return False
+    slack = text.h * _aspect(rows[-1]) * _SAME_COLUMN
+    for box in rows[-1]:
+        if not _may_be_name_of(box, text):
+            continue
+        column = [
+            name for _row, line in others for name, *_ in line if _starts_in_tile_of(box, name)
+        ]
+        if column:
+            return any(
+                min(abs(text.x - name.x), abs(text.center_x - name.center_x)) <= slack
+                for name in column
+            )
+        limit = _MAX_SINGLE_NAME_BELOW * box.h + _MAX_SINGLE_NAME_BELOW_TEXT * text.h
+        if text.center_y - box.bottom > limit:
+            return False
+    return True
 
 
 def build_references_from_screenshot(

@@ -85,6 +85,125 @@ class TestPairFacesWithNames:
         texts = [_text("  Spacey  ", cx=0.2, cy=0.42)]
         assert pair_faces_with_names(faces, texts) == [(0, "Spacey")]
 
+    def test_a_name_that_was_read_in_two_parts_is_put_together(self):
+        faces = [(0.2, 0.3, 0.1, 0.15), (0.4, 0.3, 0.1, 0.15)]
+        texts = [
+            OcrText("Maria", x=0.223, y=0.47, w=0.03, h=0.02),
+            OcrText("Anna", x=0.19, y=0.47, w=0.028, h=0.02),
+            OcrText("Bo Nilsson", x=0.39, y=0.47, w=0.06, h=0.02),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Anna Maria"), (1, "Bo Nilsson")]
+
+    def test_an_unnamed_face_does_not_take_the_name_of_the_next_tile(self):
+        # Measured on a page in the layout of Photos 12: the name is at the left
+        # edge of its tile, over the picture. The first tile has no name.
+        faces = [(0.231, 0.578, 0.101, 0.170), (0.445, 0.576, 0.084, 0.142)]
+        name = OcrText(text="Zoë Ångström", x=0.395, y=0.761, w=0.079, h=0.024)
+        assert pair_faces_with_names(faces, [name]) == [(1, "Zoë Ångström")]
+        # Also when the face that the name belongs to was not found, or is a pet.
+        assert pair_faces_with_names(faces[:1], [name]) == []
+
+    def test_the_footer_of_the_page_is_no_name(self):
+        # Measured on a real People page of Photos 12.0. The third person has no
+        # name, and Photos prints "Finding People" below the tiles.
+        faces = [
+            (0.221, 0.562, 0.074, 0.124),
+            (0.353, 0.562, 0.075, 0.124),
+            (0.486, 0.562, 0.075, 0.124),
+            (0.619, 0.562, 0.074, 0.124),
+        ]
+        texts = [
+            OcrText(text="Alice Marques", x=0.218, y=0.711, w=0.073, h=0.017),
+            OcrText(text="Bo Nilsson", x=0.347, y=0.708, w=0.057, h=0.017),
+            OcrText(text="Юрій Шевченко", x=0.607, y=0.708, w=0.085, h=0.019),
+            OcrText(text="Finding People - ©", x=0.545, y=0.789, w=0.090, h=0.019),
+        ]
+        named = [(0, "Alice Marques"), (1, "Bo Nilsson"), (3, "Юрій Шевченко")]
+        assert pair_faces_with_names(faces, texts) == named
+
+    def test_the_footer_right_below_an_unnamed_face_is_no_name(self):
+        # The same page at a larger zoom, without the name of the third person.
+        # The footer is as near to the face as a name under a tile could be.
+        faces = [
+            (0.223, 0.571, 0.107, 0.179),
+            (0.385, 0.575, 0.089, 0.150),
+            (0.533, 0.571, 0.107, 0.179),
+        ]
+        texts = [
+            OcrText(text="Alice Marques", x=0.218, y=0.765, w=0.074, h=0.023),
+            OcrText(text="Bo Nilsson", x=0.372, y=0.767, w=0.057, h=0.017),
+            OcrText(text="Finding People - ©", x=0.545, y=0.847, w=0.090, h=0.019),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Alice Marques"), (1, "Bo Nilsson")]
+        # Also with one other name in the row.
+        assert pair_faces_with_names(faces[1:], texts[1:]) == [(0, "Bo Nilsson")]
+
+    def test_one_footer_does_not_outvote_the_only_name(self):
+        # The page above in a window of 932 points: two faces are near the footer.
+        k = 1200 / 932
+        faces = [
+            (0.223 * k, 0.571, 0.107 * k, 0.179),
+            (0.385 * k, 0.575, 0.089 * k, 0.150),
+            (0.533 * k, 0.571, 0.107 * k, 0.179),
+        ]
+        footer_x = (0.545 * 1200 - 134) / 932
+        texts = [
+            OcrText("Alice Marques", 0.218 * k, 0.765, 0.074 * k, 0.023),
+            OcrText("Finding People", footer_x, 0.847, 0.09 * k, 0.019),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Alice Marques")]
+
+    def test_the_footer_is_no_name_at_a_large_zoom(self):
+        # Two tiles of 360 points, 1200 x 1000: the footer is near in face heights.
+        faces = [(0.253, 0.481, 0.21, 0.252), (0.567, 0.481, 0.21, 0.252)]
+        texts = [
+            OcrText("Bo Nilsson", 0.218, 0.806, 0.057, 0.013),
+            OcrText("Finding People", 0.545, 0.864, 0.09, 0.013),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Bo Nilsson")]
+
+    @pytest.mark.parametrize("columns", [2, 4, 10])
+    @pytest.mark.parametrize(
+        ("face_share", "height", "name_at", "row_gap"),
+        [
+            (0.63, 4 / 3, 0.9, 0.12),  # Photos 12: over the picture, upright tiles
+            (0.76, 4 / 3, 0.9, 0.12),
+            (0.5, 1.0, 1.1, 0.25),  # under a square tile
+            (0.65, 1.0, 1.1, 0.25),
+        ],
+    )
+    def test_only_the_face_of_the_same_tile_gets_the_name(
+        self, columns, face_share, height, name_at, row_gap
+    ):
+        # Two rows of tiles.
+        tile = 0.95 / columns
+        row = height + row_gap
+        faces = [
+            (
+                (c * 1.12 + 0.5 - face_share / 2) * tile,
+                (r * row + height / 2 - face_share / 2) * tile,
+                face_share * tile,
+                face_share * tile,
+            )
+            for r in range(2)
+            for c in range(columns)
+        ]
+        for width in (0.15, 0.8):  # short names and long ones
+            names = []
+            for index in range(len(faces)):
+                left, top = (index % columns) * 1.12 * tile, (index // columns) * row * tile
+                x = left + (0.08 if name_at < 1 else 0.5 - width / 2) * tile
+                y = top + name_at * height * tile
+                size = {"w": width * tile, "h": 0.06 * tile}
+                names.append(OcrText(f"Name {index}", x=x, y=y - 0.03 * tile, **size))
+            expected = [(i, name.text) for i, name in enumerate(names)]
+            assert pair_faces_with_names(faces, names) == expected
+            for index, name in enumerate(names):
+                others = [face for i, face in enumerate(faces) if i != index]
+                assert pair_faces_with_names(others, [name]) == []
+                if name_at < 1:  # the only name of a page, when it is over the picture
+                    assert pair_faces_with_names(faces, [name]) == [expected[index]]
+
 
 class TestRecognizeText:
     def test_missing_file_raises(self, tmp_path):
