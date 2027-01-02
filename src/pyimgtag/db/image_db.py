@@ -12,7 +12,7 @@ import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyimgtag.models import ImageResult
 
@@ -218,6 +218,38 @@ class ImageDB:
         "shot_asc": "pi.image_date ASC NULLS LAST, pi.file_path ASC",
     }
 
+    #: The column a sort orders by before the path; the path sorts have none.
+    _SORT_KEY_COLUMNS: dict[str, str] = {
+        "newest": "pi.processed_at",
+        "oldest": "pi.processed_at",
+        "judge_desc": "js.weighted_score",
+        "judge_asc": "js.weighted_score",
+        "shot_desc": "pi.image_date",
+        "shot_asc": "pi.image_date",
+    }
+
+    @classmethod
+    def _after_cursor(
+        cls, sort: str, path: str, key: str | float | None
+    ) -> tuple[str, list[object]]:
+        """The ``(sql, params)`` selecting the rows that sort after ``(key, path)``."""
+        column = cls._SORT_KEY_COLUMNS.get(sort)
+        if column is None:
+            compare = "<" if sort == "path_desc" else ">"
+            return f"pi.file_path {compare} ?", [path]
+        # Rows without a value come first in "oldest" and last in every other order.
+        nulls_first = sort == "oldest"
+        if key is None:
+            sql = f"{column} IS NULL AND pi.file_path > ?"
+            if nulls_first:
+                sql = f"({sql}) OR {column} IS NOT NULL"
+            return f"({sql})", [path]
+        compare = "<" if sort in ("newest", "judge_desc", "shot_desc") else ">"
+        sql = f"{column} {compare} ? OR ({column} = ? AND pi.file_path > ?)"
+        if not nulls_first:
+            sql += f" OR {column} IS NULL"
+        return f"({sql})", [key, key, path]
+
     @staticmethod
     def _bbox_conditions(bbox: tuple[float, float, float, float]) -> tuple[str, list[object]]:
         """Return the ``(sql, params)`` pair selecting rows inside *bbox*.
@@ -245,16 +277,16 @@ class ImageDB:
 
     @staticmethod
     def _build_query_conditions(
-        tag: str | None,
-        has_text: bool | None,
-        cleanup_class: str | None,
-        scene_category: str | None,
-        city: str | None,
-        country: str | None,
-        status: str | None,
-        min_judge_score: int | None,
-        max_judge_score: int | None,
-        judged: bool | None,
+        tag: str | None = None,
+        has_text: bool | None = None,
+        cleanup_class: str | None = None,
+        scene_category: str | None = None,
+        city: str | None = None,
+        country: str | None = None,
+        status: str | None = None,
+        min_judge_score: int | None = None,
+        max_judge_score: int | None = None,
+        judged: bool | None = None,
         tags_any: list[str] | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         date_prefix: str | None = None,
@@ -366,6 +398,7 @@ class ImageDB:
         order_clause: str,
         limit: int | None,
         offset: int = 0,
+        key_column: str | None = None,
     ) -> str:
         """Assemble the SELECT SQL for query_images from pre-validated parts."""
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
@@ -383,8 +416,9 @@ class ImageDB:
             "pi.cleanup_class, pi.scene_category, pi.emotional_tone, pi.event_hint, "
             "pi.significance, pi.nearest_city, pi.nearest_region, pi.nearest_country, "
             "pi.error_message, js.weighted_score, js.reason, js.verdict, pi.image_date, "
-            "pi.gps_lat, pi.gps_lon, COALESCE(pi.media_type, 'image'), pi.duration_sec "
-            "FROM processed_images pi "
+            "pi.gps_lat, pi.gps_lon, COALESCE(pi.media_type, 'image'), pi.duration_sec"
+            + (f", {key_column} " if key_column else " ")  # nosec B608
+            + "FROM processed_images pi "
             "LEFT JOIN judge_scores js ON js.file_path = pi.file_path "
             + where  # nosec B608
             + f" ORDER BY {order_clause} "  # nosec B608
@@ -411,6 +445,7 @@ class ImageDB:
         media_type: str | None = None,
         event_id: int | None = None,
         offset: int = 0,
+        with_sort_key: bool = False,
     ) -> list[dict]:
         """Query images with advanced filters.
 
@@ -443,6 +478,9 @@ class ImageDB:
                 never hides an older library.
             event_id: Only members of this event (see ``events list``).
             offset: Row offset for pagination (default 0).
+            with_sort_key: Add ``sort_key`` to every row: the value the sort
+                orders by before the path, None for the path sorts. See
+                :meth:`query_position`.
 
         Returns:
             List of image metadata dicts.
@@ -466,11 +504,45 @@ class ImageDB:
         )
         order_clause = self._QUERY_SORTS.get(sort, self._QUERY_SORTS["path_asc"])
         safe_offset = max(0, min(int(offset), (1 << 63) - 1))
-        query = self._build_images_query(conditions, order_clause, limit, safe_offset)
+        key_column = self._SORT_KEY_COLUMNS.get(sort) if with_sort_key else None
+        query = self._build_images_query(conditions, order_clause, limit, safe_offset, key_column)
         if safe_offset > 0:
             params.append(safe_offset)
         rows = self._conn.execute(query, params).fetchall()
-        return [self._query_row_to_dict(r) for r in rows]
+        found = [self._query_row_to_dict(r) for r in rows]
+        if with_sort_key:
+            for item, row in zip(found, rows):
+                item["sort_key"] = row[-1] if key_column else None
+        return found
+
+    def query_position(
+        self, after_path: str, after_key: str | float | None, sort: str, **filters: Any
+    ) -> tuple[int, int]:
+        """Where a cursor stands in the results of a query.
+
+        The cursor is the path and ``sort_key`` of a row that was read earlier.
+        The row itself may have left the results or the library since.
+
+        Args:
+            after_path: ``file_path`` of that row.
+            after_key: ``sort_key`` of that row.
+            sort: The sort of the query, as for :meth:`query_images`.
+            **filters: The filters of the query, as for :meth:`query_images`.
+
+        Returns:
+            The number of matches that sort at or before the cursor, which is
+            the offset of the first one after it, and the number of all matches.
+        """
+        conditions, params = self._build_query_conditions(**filters)
+        after, after_params = self._after_cursor(sort, after_path, after_key)
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        # The parameters of the cursor come first: it is in the SELECT list.
+        total, following = self._conn.execute(
+            f"SELECT COUNT(*), COALESCE(SUM({after}), 0) FROM processed_images pi "  # nosec B608
+            f"LEFT JOIN judge_scores js ON js.file_path = pi.file_path {where}",
+            after_params + params,
+        ).fetchone()
+        return total - following, total
 
     @staticmethod
     def _query_row_to_dict(row: tuple) -> dict:

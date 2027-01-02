@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
@@ -381,6 +383,38 @@ def test_next_does_not_skip_results_that_have_left_the_list(page: Page, tmp_path
         expect(_files(page)).to_have_text(_names(21, 30))
 
 
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("sort", ["path_asc", "judge_desc"])
+def test_next_shows_the_first_unseen_photo_when_more_than_a_page_left(
+    page: Page, tmp_path: Path, sort: str
+) -> None:
+    lib = _many(tmp_path, trips=60)
+    lib.execute("UPDATE processed_images SET cleanup_class = 'review'")
+    # Equal scores, so that the path decides the order.
+    lib.execute(
+        "INSERT INTO judge_scores "
+        "(file_path, scored_at, weighted_score, core_score, visible_score) "
+        "SELECT file_path, '2024-01-01', 7.35, 7, 7 FROM processed_images"
+    )
+    with S.serve(lib) as base:
+        page.goto(f"{base}/query?cleanup=review&sort={sort}&limit=10")
+        _expect_page(page, 1, 10)
+        for start in (11, 21):
+            _button(page, "Next").click()
+            _expect_page(page, start, start + 9)
+        # Everything seen so far is decided: three pages of it.
+        keep = "UPDATE processed_images SET cleanup_class = 'keep' WHERE file_path <= ?"
+        lib.execute(keep, lib.path("p030.jpg"))
+
+        _button(page, "Next").click()
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        expect(_files(page)).to_have_text(_names(31, 40))
+        _expect_address(page, 0)
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(41, 50))
+        _expect_address(page, 10)
+
+
 @pytest.mark.workflow("WEB-05", case="safety", kind="simulated")
 def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_path: Path) -> None:
     lib = _many(tmp_path, trips=25)
@@ -402,10 +436,13 @@ def test_next_does_not_repeat_results_when_photos_were_added(page: Page, tmp_pat
         page.unroute("**/query/api/images?*")
 
         page.get_by_role("button", name="Retry").click()
-        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        # What follows the last photo that was on screen, not that photo again.
+        expect(page.locator("#count")).to_have_text("The results changed. Results 12\u201321")
+        expect(_files(page)).to_have_text(_names(11, 20))
+        _button(page, "Previous").click()
+        expect(_files(page)).to_have_text(_names(1, 10))
+        _button(page, "Previous").click()
         expect(_files(page)).to_have_text(_names(0, 9))
-        _button(page, "Next").click()
-        expect(_files(page)).to_have_text(_names(10, 19))
 
 
 @pytest.mark.workflow("WEB-05", case="safety", kind="real")
@@ -427,7 +464,8 @@ def test_an_emptied_page_is_left_in_a_few_requests(page: Page, tmp_path: Path, b
         expect(_files(page)).to_have_text(_names(1, 1))
         page.wait_for_load_state("networkidle")
         # However far the page was from the first: Next asks for the page and the row
-        # before it, then for the page it was on, then for the first one.
+        # before it, then (after asking where the last photo stands) for the page it
+        # was on, then for the first one.
         assert len(requests) <= 4, requests
 
 
@@ -451,3 +489,132 @@ def test_the_keyboard_keeps_its_place_when_the_pager_goes_away(
         # The next Tab goes on into the results, not back to the top of the page.
         page.keyboard.press("Tab")
         expect(_files(page).first).to_be_focused()
+
+
+def _address(page: Page) -> dict[str, str]:
+    return dict(parse_qsl(urlsplit(page.url).query))
+
+
+def _expect_address(page: Page, offset: int) -> None:
+    wanted = rf"[?&]offset={offset}(&|$)" if offset else r"^(?!.*[?&]offset=)"
+    expect(page).to_have_url(re.compile(wanted))
+
+
+@pytest.mark.workflow("WEB-05", case="success", kind="real")
+def test_the_address_keeps_the_page_of_results(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=23, others=4)
+    following = _button(page, "Next")
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip", sort="path_desc", limit="10")
+        expect(_files(page)).to_have_text(_names(14, 23)[::-1])
+        _expect_address(page, 0)
+        following.click()
+        expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+        _expect_address(page, 10)
+        assert _address(page) == {"tag": "trip", "sort": "path_desc", "limit": "10", "offset": "10"}
+        shared = page.url
+
+        # Reload and a shared link show the same page with the same filters.
+        for load in (page.reload, lambda: page.goto(shared)):
+            load()
+            expect(page.locator("#count")).to_have_text("Results 11\u201320")
+            expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+            expect(page.locator("#f_tag")).to_have_value("trip")
+            expect(page.locator("#f_sort")).to_have_value("path_desc")
+            expect(page.locator("#f_limit")).to_have_value("10")
+
+        following.click()
+        expect(_files(page)).to_have_text(_names(1, 3)[::-1])
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("Results 11\u201320")
+        expect(_files(page)).to_have_text(_names(4, 13)[::-1])
+        page.go_forward()
+        expect(page.locator("#count")).to_have_text("Results 21\u201323")
+        expect(_files(page)).to_have_text(_names(1, 3)[::-1])
+
+
+@pytest.mark.workflow("WEB-05", case="success", kind="real")
+def test_back_brings_back_earlier_filters_and_the_empty_form(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=12, others=3)
+    with S.serve(lib) as base:
+        page.goto(base + "/query")
+        _search(page, tag="trip")
+        expect(page.locator("#count")).to_have_text("12 results")
+        _search(page, tag="home")
+        expect(page.locator("#count")).to_have_text("3 results")
+
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("12 results")
+        expect(page.locator("#f_tag")).to_have_value("trip")
+
+        # A jump within the page is not another search.
+        page.locator("#f_tag").fill("typed")
+        page.evaluate("location.hash = 'results'")
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("#f_tag")).to_have_value("typed")
+        page.go_back()
+        expect(page.locator("#f_tag")).to_have_value("typed")
+
+        page.go_back()
+        expect(page.locator("#count")).to_have_text("")
+        expect(page.locator("#f_tag")).to_have_value("")
+        expect(_files(page)).to_have_count(0)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("offset", ["-5", "abc", "1.5", "1e1", "99999999999999999999", ""])
+def test_an_offset_that_is_no_number_shows_the_first_page(
+    page: Page, tmp_path: Path, offset: str
+) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(f"{base}/query?limit=10&offset={offset}")
+        _expect_page(page, 1, 10)
+        _expect_address(page, 0)
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+def test_an_offset_past_the_end_shows_the_first_page(page: Page, tmp_path: Path) -> None:
+    lib = _many(tmp_path, trips=15)
+    with S.serve(lib) as base:
+        page.goto(base + "/about")
+        page.goto(base + "/query?limit=10&offset=500")
+        expect(page.locator("#count")).to_have_text("The results changed. Results 1\u201310")
+        _expect_address(page, 0)
+        # The address was replaced, not added to: Back leaves the page at once.
+        page.go_back()
+        expect(page).to_have_url(base + "/about/")
+
+
+@pytest.mark.workflow("WEB-05", case="safety", kind="real")
+@pytest.mark.parametrize("typed_only", [False, True], ids=["searched", "typed"])
+def test_the_form_shows_the_search_that_back_returns_to(
+    page: Page, tmp_path: Path, typed_only: bool
+) -> None:
+    """A browser puts old form values back after the script has filled the form."""
+    lib = _many(tmp_path, trips=25, others=5)
+    with S.serve(lib) as base:
+        page.goto(base + "/query?tag=trip&limit=10")
+        _expect_page(page, 1, 10)
+        _button(page, "Next").click()
+        _expect_page(page, 11, 20)
+        if typed_only:
+            steps = 1
+            page.locator("#f_tag").fill("home")
+            page.locator("#f_sort").select_option("path_desc")
+        else:
+            steps = 2
+            _search(page, tag="home", sort="path_desc")
+            expect(page.locator("#count")).to_have_text("5 results")
+        page.goto(base + "/tags")
+        expect(page.locator("#status")).to_have_text("2 tags")
+        # Several steps at once, as the menu of the Back button does.
+        page.evaluate(f"setTimeout(() => history.go(-{steps}))")
+
+        _expect_page(page, 11, 20)
+        expect(page.locator("#f_tag")).to_have_value("trip")
+        expect(page.locator("#f_sort")).to_have_value("path_asc")
+        page.wait_for_load_state("load")
+        _button(page, "Next").click()
+        expect(_files(page)).to_have_text(_names(21, 25))

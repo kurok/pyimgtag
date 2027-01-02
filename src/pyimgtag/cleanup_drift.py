@@ -297,6 +297,30 @@ def _may_be_in_icloud(path: Path) -> bool:
 ICLOUD_SKIP_NOTE = "skipped, it may be only in iCloud (the file is not on this disk)"
 
 
+MISSING_NOTE = "the file is missing from disk"
+
+
+def missing_from_disk(path: str, *, to_sidecar: bool = False) -> bool:
+    """True when there is certainly no file for a write to go to.
+
+    With *to_sidecar* the write goes to the ``.xmp`` file of the photo; when that
+    file is there, the photo is not needed. A file that may only be in iCloud is
+    missing too: ask :func:`only_in_icloud` first.
+
+    A path below a file has no file either. ``_may_be_on_disk`` does not say so,
+    and must not: it guards what ``cleanup-drift`` may delete.
+    """
+    if to_sidecar and Path(path).with_suffix(".xmp").exists():
+        return False
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 def only_in_icloud(path: str, *, to_sidecar: bool = False) -> bool:
     """True when the file is not on the disk and macOS may have taken it off.
 

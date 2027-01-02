@@ -149,3 +149,87 @@ def test_the_api_takes_an_offset_and_still_answers_with_a_list(tmp_path: Path) -
             assert names(f"offset={(1 << 63) - 1}") == []
             for bad in ("-1", str(1 << 63), "x"):
                 assert client.get(f"/api/images?offset={bad}").status_code == 422, bad
+
+
+@pytest.mark.parametrize("sort", sorted(EXPECTED))
+def test_a_cursor_finds_its_place_in_every_order(tmp_path: Path, sort: str) -> None:
+    """Also when the row it was taken from has left the results or the library."""
+    expected = [f"{letter}.jpg" for letter in EXPECTED[sort]]
+    path = _seed(tmp_path)
+    with ProgressDB(path) as db:
+        rows = db.query_images(sort=sort, with_sort_key=True)
+        assert [row["file_name"] for row in rows] == expected
+
+        def position(row: dict, **filters: str) -> tuple[int, int]:
+            return db.query_position(row["file_path"], row["sort_key"], sort, **filters)
+
+        for index, row in enumerate(rows):
+            assert position(row) == (index + 1, len(NAMES)), row["file_name"]
+
+        for index, row in enumerate(rows):
+            with db._conn:
+                db._conn.execute(
+                    "UPDATE processed_images SET cleanup_class = 'review' WHERE file_path != ?",
+                    (row["file_path"],),
+                )
+                db._conn.execute(
+                    "UPDATE processed_images SET cleanup_class = 'keep' WHERE file_path = ?",
+                    (row["file_path"],),
+                )
+            assert position(row, cleanup_class="review") == (index, len(NAMES) - 1)
+
+        for row in rows[:3]:
+            with db._conn:
+                db._conn.execute(
+                    "DELETE FROM processed_images WHERE file_path = ?", (row["file_path"],)
+                )
+            assert position(row) == (0, len(db.query_images()))
+
+
+@pytest.mark.parametrize("sort", ["newest", "oldest"])
+def test_a_cursor_finds_its_place_among_rows_without_a_time(tmp_path: Path, sort: str) -> None:
+    """Such rows come last when the newest is first, and first when the oldest is."""
+    with ProgressDB(_seed(tmp_path)) as db:
+        with db._conn:
+            db._conn.execute(
+                "UPDATE processed_images SET processed_at = NULL WHERE file_path >= ?",
+                (str(tmp_path / "e.jpg"),),
+            )
+        rows = db.query_images(sort=sort, with_sort_key=True)
+        assert [row["sort_key"] for row in rows].count(None) == 3
+        for index, row in enumerate(rows):
+            found = db.query_position(row["file_path"], row["sort_key"], sort)
+            assert found == (index + 1, len(NAMES)), row["file_name"]
+
+
+def test_rows_carry_no_sort_key_unless_it_is_asked_for(tmp_path: Path) -> None:
+    with ProgressDB(_seed(tmp_path)) as db:
+        assert "sort_key" not in db.query_images(sort="newest", limit=1)[0]
+
+
+def test_the_api_says_where_a_cursor_stands(tmp_path: Path) -> None:
+    fastapi = pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    from pyimgtag.webapp.routes_query import build_query_router
+
+    with ProgressDB(_seed(tmp_path)) as db:
+        app = fastapi.FastAPI()
+        app.include_router(build_query_router(db))
+        with TestClient(app) as client:
+            for sort in EXPECTED:
+                rows = client.get(f"/api/images?sort={sort}").json()
+                for index, row in enumerate(rows):
+                    params = {"sort": sort, "after_path": row["file_path"]}
+                    if row["sort_key"] is not None:
+                        params["after_key"] = str(row["sort_key"])
+                    answer = client.get("/api/position", params=params)
+                    assert answer.json() == {"offset": index + 1, "total": len(NAMES)}, sort
+
+            # The filters are those of /api/images.
+            last = str(tmp_path / "g.jpg")
+            answer = client.get("/api/position", params={"after_path": last, "day": "2024-02-02"})
+            assert answer.json() == {"offset": 2, "total": 2}
+            assert client.get("/api/position").status_code == 422
+            bad = {"sort": "judge_desc", "after_path": last, "after_key": "high"}
+            assert client.get("/api/position", params=bad).status_code == 400

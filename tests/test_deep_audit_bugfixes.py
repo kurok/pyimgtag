@@ -111,6 +111,8 @@ def test_events_apply_keywords_fails_when_any_write_failed(
     """A photo of Apple Photos is skipped on purpose, and is no failure."""
     original = tmp_path / "Photos.photoslibrary" / "originals" / "c.jpg"
     paths = [str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg"), str(original)]
+    for path in paths[:2]:
+        Path(path).write_bytes(b"x")  # a preview counts a missing photo as failed
     with ProgressDB(db_path=tmp_path / "test.db") as db:
         with (
             patch.object(db, "event_paths", return_value=paths),
