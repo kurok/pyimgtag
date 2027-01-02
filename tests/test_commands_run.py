@@ -1442,37 +1442,41 @@ class TestRequestPhotosAccessDialogBody:
 
 
 class TestComputeDedupMap:
-    def test_builds_phash_map_and_skip_set(self, tmp_path: Path, capsys) -> None:
+    @pytest.mark.parametrize("threshold", [-1, 0, 5, 8])
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_indexed_skip_set_matches_pairwise_grouping(self, threshold, reverse, capsys):
         from pyimgtag.commands.run import _compute_dedup_map
+        from pyimgtag.dedup import find_duplicate_groups
 
-        f1 = tmp_path / "a.jpg"
-        f2 = tmp_path / "b.jpg"
-        f3 = tmp_path / "c.jpg"
-        for f in (f1, f2, f3):
-            f.write_bytes(b"x")
-
-        def fake_phash(p):
-            # f3 has no hash (unreadable); f1/f2 collide as a duplicate group
-            if str(p).endswith("c.jpg"):
-                return None
-            return "ffff"
-
-        def fake_groups(records, threshold):
-            # records contains f1 and f2 (both "ffff") -> one group
-            return [[str(f1), str(f2)]]
+        # z -> m -> a is a transitive chain at 5 bits. The lexicographically
+        # first member wins even when it is the last photo scanned.
+        hashes = {
+            "z.jpg": "0000000000000000",
+            "y.jpg": "ffffffffffffffff",
+            "bad.jpg": None,
+            "m.jpg": "000000000000001f",
+            "b.jpg": "ffffffffffffffff",
+            "a.jpg": "00000000000003ff",
+            "c.jpg": "ffffffffffffff00",
+        }
+        files = [Path(name) for name in hashes]
+        if reverse:
+            files.reverse()
+        records = [(str(p), hashes[str(p)]) for p in files if hashes[str(p)] is not None]
+        groups = find_duplicate_groups(records, threshold)
+        expected = {path for group in groups for path in sorted(group)[1:]}
 
         with (
-            patch("pyimgtag.dedup.compute_phash", side_effect=fake_phash),
-            patch("pyimgtag.dedup.find_duplicate_groups", side_effect=fake_groups),
+            patch("pyimgtag.dedup.compute_phash", side_effect=lambda p: hashes[str(p)]),
+            patch("pyimgtag.dedup.find_duplicate_groups", side_effect=AssertionError("pairwise")),
         ):
-            phash_map, skipped = _compute_dedup_map([f1, f2, f3], threshold=5)
+            phash_map, skipped = _compute_dedup_map(files, threshold)
 
-        assert phash_map == {str(f1): "ffff", str(f2): "ffff"}
-        # The larger of the sorted group (everything past index 0) is skipped.
-        assert skipped == {str(f2)}
+        assert phash_map == dict(records)
+        assert skipped == expected
         err = capsys.readouterr().err
         assert "Computing perceptual hashes" in err
-        assert "duplicate groups" in err
+        assert f"Found {len(groups)} duplicate groups ({len(expected)} images skipped" in err
 
 
 # ---------------------------------------------------------------------------
