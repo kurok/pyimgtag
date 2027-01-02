@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 #: Smaller differences are not called faster or slower.
-NOTABLE = 0.10
+NOTABLE = 0.20
 
 
 def _ms(value: float) -> str:
@@ -20,8 +20,8 @@ def environment_lines(env: dict) -> list[str]:
     packages = ", ".join(f"{k} {v}" for k, v in env["packages"].items() if v)
     return [
         f"pyimgtag {(env['revision'] or 'unknown revision')[:12]}{changed}",
-        f"{env['processor']}, {env['cores']} cores, {env['machine']}, {env['system']} "
-        f"{env['release']}, load {env['load_average']}, Python {env['python']}, "
+        f"{env['processor']}, {env['cores']} cores, {env['memory_gb']} GB, {env['machine']}, "
+        f"{env['system']} {env['release']}, load {env['load_average']}, Python {env['python']}, "
         f"SQLite {env['sqlite']}, {packages}",
     ]
 
@@ -61,6 +61,10 @@ def comparison_table(before: dict, after: dict) -> list[str]:
             rows.append(
                 (1, 0.0, f"| {new['id']} | - | {_ms(new['median_ms'])} | - | new case | - |")
             )
+            continue
+        if was["counts"] != new["counts"]:
+            text = f"| {new['id']} | - | {_ms(new['median_ms'])} | - | other input | - |"
+            rows.append((1, 0.0, text))
             continue
         kind = verdict(was, new)
         ratio = new["median_ms"] / was["median_ms"]

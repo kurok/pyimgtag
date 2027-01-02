@@ -51,6 +51,7 @@ def measure(case: Case, samples: int) -> dict:
             start = time.perf_counter()
             out = work.call()
             first = time.perf_counter() - start
+            rss = peak_rss()  # now: the checks below need memory too
             data = work.result(out)
             if not work.expect(data):
                 raise CheckFailed(f"{case.id}: the result is not the expected one")
@@ -66,7 +67,6 @@ def measure(case: Case, samples: int) -> dict:
                 for _ in range(loops):
                     out = work.call()
                 warm.append((time.perf_counter() - start) * 1000 / loops)
-            rss = peak_rss()
             if _digest(work.result(out)) != digest:
                 raise CheckFailed(f"{case.id}: the last call gave another result than the first")
     return {
@@ -135,6 +135,13 @@ def _processor() -> str:
     return platform.processor() or "unknown"
 
 
+def _memory_gb() -> int | None:
+    try:
+        return round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30)
+    except (AttributeError, ValueError, OSError):  # Windows
+        return None
+
+
 def _version(package: str) -> str | None:
     try:
         return metadata.version(package)
@@ -156,6 +163,7 @@ def environment() -> dict:
         "machine": platform.machine(),
         "processor": _processor(),
         "cores": os.cpu_count(),
+        "memory_gb": _memory_gb(),
         "load_average": round(os.getloadavg()[0], 1) if hasattr(os, "getloadavg") else None,
         "python": platform.python_version(),
         "sqlite": sqlite3.sqlite_version,

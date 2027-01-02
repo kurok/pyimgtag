@@ -12,7 +12,7 @@ python -m benchmarks group/ search/     # only cases whose ID contains one of th
 python -m benchmarks --backend indexed  # only one implementation
 ```
 
-Exit code 1 means a wrong result: a case did not give what it must, or two implementations disagree. Slow is never an error.
+Exit code 1 means a wrong result: a case did not give what it must, or two implementations disagree. Exit code 2 is a wrong option. Slow is never an error.
 
 ## Compare two versions
 
@@ -23,16 +23,16 @@ PYTHONPATH=/path/to/old/src python -m benchmarks --json before.json
 python -m benchmarks --json after.json --compare before.json
 ```
 
-A case is called faster or slower only when its median moved by at least 10 % and the samples of the two runs do not overlap. Look at the small inputs too: a method that wins with 100,000 photos can lose with 16. The **Result** column says whether both versions returned the same data.
+A case is called faster or slower only when its median moved by at least 20 % and the samples of the two runs do not overlap. Short cases can still differ by chance, so run a surprising one again. Look at the small inputs too: a method that wins with 100,000 photos can lose with 16. The **Result** column says whether both versions returned the same data.
 
 The report names the commit, the machine, the load when the run started and the versions of the packages. If one of those differs between the runs, the comparison says so, except for the load: check that one yourself.
 
 ## What the numbers mean
 
 - Each case runs in a new process.
-- **First call** includes what is loaded on first use, such as image plug-ins. The disk cache is not emptied, so it is not a cold disk.
+- **First call** includes what is loaded on first use, such as SciPy for hashing. The disk cache is not emptied, so it is not a cold disk.
 - **Median** and **Min to max** are over the warm samples after it, five by default. Times are milliseconds for one call. Short calls are repeated within a sample.
-- **Peak memory** is for the whole process, in MB. **Before the call** is the peak that loading the code and making the input had reached. If both are equal, the call needed no more than that. Windows has no number here.
+- **Peak memory** is for the whole process up to the end of the first call, in MB. **Before the call** is the peak that loading the code and making the input had reached. If both are equal, the call needed no more than that. Windows has no number here.
 
 | Cases | What is timed |
 |---|---|
@@ -54,4 +54,6 @@ This hashes and groups the photos of a folder. It only reads them. The report ha
 
 ## Add an implementation
 
-Add it to `GROUPERS` in `benchmarks/cases.py`. It is then measured next to the others, and `tests/test_benchmarks.py` compares it with checking all pairs. Those tests run in the normal CI and never check a time.
+Add it to `GROUPERS` in `benchmarks/cases.py`. It is then measured next to the others in the `group/` cases and with `--photos`, and `tests/test_benchmarks.py` compares it with checking all pairs. Those tests run in the normal CI and never check a time.
+
+The other cases, marked `[current]`, call the command code as it is. To see what a new implementation does for a whole command, use it in the code and [compare two versions](#compare-two-versions).

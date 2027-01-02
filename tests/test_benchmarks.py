@@ -68,9 +68,18 @@ def test_fixtures_are_the_same_each_time() -> None:
     assert digest.startswith("c01fdf584369dac3"), "old reports cannot be compared with new ones"
 
 
-def test_a_wrong_result_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(cases.GROUPERS, "indexed", lambda rows, threshold: [])
-    case = next(c for c in QUICK if c.id == "group/clustered-128-t5[indexed]")
+@pytest.mark.parametrize("name", ["clustered-128-t5", "clustered-1000-t8", "equal-128-t5"])
+@pytest.mark.parametrize("fault", ["nothing", "other members"])
+def test_a_wrong_result_is_an_error(name: str, fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    right = cases.GROUPERS["indexed"]
+
+    def wrong(rows: cases.Records, threshold: int) -> list[list[str]]:
+        groups = right(rows, threshold)
+        groups[0][0] = rows[1][0]  # as many groups of the same size
+        return groups if fault == "other members" else []
+
+    monkeypatch.setitem(cases.GROUPERS, "indexed", wrong)
+    case = next(c for c in QUICK if c.id == f"group/{name}[indexed]")
     with pytest.raises(runner.CheckFailed, match="not the expected one"):
         runner.measure(case, samples=1)
 
@@ -148,6 +157,43 @@ def test_noise_is_not_called_a_change(samples: list[int], expected: str) -> None
 
 
 def test_a_changed_result_stands_out_in_a_comparison() -> None:
-    row = {"id": "a", "median_ms": 1.0, "min_ms": 1.0, "max_ms": 1.0, "result": "x"}
+    row = {"id": "a", "median_ms": 1.0, "min_ms": 1.0, "max_ms": 1.0, "result": "x", "counts": {}}
     table = report.comparison_table({"results": [row]}, {"results": [{**row, "result": "y"}]})
     assert "**different**" in table[-1]
+
+
+def test_other_input_is_not_compared() -> None:
+    row = {"id": "a", "median_ms": 1.0, "min_ms": 1.0, "max_ms": 1.0, "result": "x"}
+    table = report.comparison_table(
+        {"results": [{**row, "counts": {"photos": 1}}]},
+        {"results": [{**row, "counts": {"photos": 2}}]},
+    )
+    assert "other input" in table[-1]
+
+
+@pytest.mark.parametrize("content", [None, "no json", "[]", '{"schema": 0}'])
+def test_a_bad_report_to_compare_with_is_a_wrong_option(
+    content: str | None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "old.json"
+    if content is not None:
+        target.write_text(content, "utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        command.main(["--quick", "--compare", str(target)])
+    assert stopped.value.code == 2
+    assert "--compare" in capsys.readouterr().err
+
+
+def test_photos_in_other_groups_of_the_same_size_give_another_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixtures.write_jpegs(tmp_path, 16, (64, 48))
+    monkeypatch.setattr(runner, "MIN_SAMPLE_SECONDS", 0.0)
+    case = next(
+        c for c in cases.photo_folder_cases(tmp_path, 100) if c.suite == "local" and "t5" in c.id
+    )
+    results = []
+    for groups in ([["0000006", "0000007"]], [["0000001", "0000002"]]):
+        monkeypatch.setitem(cases.GROUPERS, case.backend, lambda rows, threshold, g=groups: g)
+        results.append(runner.measure(case, samples=1)["result"])
+    assert results[0] != results[1]

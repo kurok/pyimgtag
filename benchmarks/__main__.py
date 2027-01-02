@@ -75,7 +75,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         print("\n".join(c.id for c in selected))
         return 0
-    before = json.loads(args.compare.read_text("utf-8")) if args.compare else None
+    before = None
+    if args.compare:
+        try:
+            before = json.loads(args.compare.read_text("utf-8"))
+        except (OSError, ValueError) as exc:
+            parser.error(f"--compare: cannot read {args.compare}: {exc}")
+        if not isinstance(before, dict) or before.get("schema") != SCHEMA:
+            parser.error(f"--compare: {args.compare} is not a report of this version")
 
     extra = ["--quick"] if args.quick else []
     if args.photos:

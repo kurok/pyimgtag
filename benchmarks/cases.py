@@ -66,18 +66,27 @@ GROUPERS: dict[str, Callable[[Records, int], list[list[str]]]] = {
 PAIRS_LIMIT = 256
 
 
+def _right_groups(rows: Records, shape: str, threshold: int, found: list[list[str]]) -> bool:
+    """Compare *found* with the groups that the made-up rows are known to have."""
+    paths = [path for path, _ in rows]
+    if shape == "equal":
+        return found == [paths]
+    # Row 9, 19, 29... is 4 bits from the row before it.
+    pairs = [paths[i - 1 : i + 1] for i in range(9, len(paths), 10)] if threshold >= 4 else []
+    if threshold <= 5:
+        return found == pairs
+    # With more bits unrelated rows can be alike too, so a group may have more members.
+    group_of = {path: number for number, group in enumerate(found) for path in group}
+    return all(group_of.get(a, -1) == group_of.get(b, -2) for a, b in pairs)
+
+
 def _group(backend: str, shape: str, count: int, threshold: int) -> Case:
     @contextlib.contextmanager
     def build(folder: Path) -> Iterator[Workload]:
         rows = fixtures.phash_rows(shape, count)
-        groups = 1 if shape == "equal" else count // 10
         yield Workload(
             call=lambda: GROUPERS[backend](rows, threshold),
-            # Unrelated random hashes can be near each other too, at 8 bits.
-            expect=lambda data: (
-                len(data) == (0 if threshold < 4 and shape == "clustered" else groups)
-                or (threshold > 5 and len(data) >= groups)
-            ),
+            expect=lambda data: _right_groups(rows, shape, threshold, data),
             counts={"hashes": count},
         )
 
@@ -144,6 +153,7 @@ def _cached_scan(count: int, threshold: int) -> Case:
     def build(folder: Path) -> Iterator[Workload]:
         with _hashed_library(folder, count) as db:
             args = SimpleNamespace(db=folder / "progress.db", threshold=threshold, rehash=False)
+            _quiet(lambda: _handle_scan(args))  # every timed scan replaces a plan
             yield Workload(
                 call=lambda: _quiet(lambda: _handle_scan(args)),
                 result=lambda out: [out[0], out[1].splitlines()[:2], _plan(db)],
@@ -178,6 +188,7 @@ def _scan_write(count: int) -> Case:
         with _hashed_library(folder, count) as db:
             rows = [(str(folder / "photos" / p), h) for p, h in _clustered(count)]
             plan = [(g.kind, list(g.paths)) for g in group_by_phash(rows, 5)]
+            db.replace_unresolved_dedup_groups(plan, 5)  # every timed write replaces a plan
             yield Workload(
                 call=lambda: db.replace_unresolved_dedup_groups(plan, 5),
                 result=lambda _: _plan(db),
@@ -281,7 +292,7 @@ def full_cases() -> list[Case]:
     return [
         *_small(),
         *(_group(b, "clustered", n, t) for n in sizes for t in (0, 5, 8) for b in large),
-        *(_group(b, "equal", n, 5) for n in sizes for b in large),
+        *(_group(b, "equal", n, t) for n in sizes for t in (0, 5, 8) for b in large),
         _hash_jpegs(16),
         _run_dedup(128),
         _run_dedup(256),
@@ -313,11 +324,12 @@ def photo_folder_cases(folder: Path, limit: int) -> list[Case]:
     def grouping(backend: str, threshold: int) -> Case:
         def build(_: Path) -> contextlib.AbstractContextManager[Workload]:
             files = scan_directory(folder)[:limit]
-            rows = [(str(p), h) for p in files if (h := compute_phash(p)) is not None]
+            # Numbers in place of names, so that the result says nothing about the photos.
+            hashes = [h for p in files if (h := compute_phash(p)) is not None]
+            rows = [(f"{i:07}", h) for i, h in enumerate(hashes)]
             return contextlib.nullcontext(
                 Workload(
                     call=lambda: GROUPERS[backend](rows, threshold),
-                    result=lambda groups: sorted(len(g) for g in groups),
                     counts={"hashes": len(rows)},
                 )
             )
