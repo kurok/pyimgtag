@@ -207,6 +207,34 @@ def test_a_face_without_a_name_does_not_get_another_text(
 
 
 @pytest.mark.workflow("CLI-15", case="safety", kind="real")
+@pytest.mark.parametrize(
+    ("first", "width", "room"),
+    [("stranger", 320, 1240), ("alice", 320, 1060), ("alice", 720, None)],
+    ids=["two-unnamed-faces", "footer-below-unnamed", "large-zoom"],
+)
+def test_finding_people_never_becomes_a_name(
+    faces: Faces, tmp_path: Path, first: str, width: int, room: int | None
+) -> None:
+    names = {"stranger": "Carol Dias", "alice": "Alice Marques", "bo": "Bo Nilsson"}
+    shown = ["stranger", "bo", "alice"] if first == "stranger" else ["alice", "bo"]
+
+    def page(*named: str) -> Path:
+        tiles = [(who, names[who] if who in named else None) for who in shown]
+        size = {"columns": len(tiles), "width": width, "room": room}
+        return draw_page(tmp_path / "people.png", tiles, **size)
+
+    control = faces.capture(page(*shown))  # every face is found
+    assert f"from {len(shown)} face(s)" in control.stderr
+
+    done = faces.capture(page(first), "--apply")
+
+    assert f"Read 1 name(s) from 1 face(s): {names[first]}\n" in done.stderr
+    assert {name for name, (confirmed, _) in faces.people().items() if confirmed} == (
+        {names[first]} - {"Carol Dias"}
+    )
+
+
+@pytest.mark.workflow("CLI-15", case="safety", kind="real")
 def test_an_unusable_picture_names_nobody(faces: Faces, tmp_path: Path) -> None:
     before = faces.people()
     empty = draw_page(tmp_path / "empty.png", [(None, None)])

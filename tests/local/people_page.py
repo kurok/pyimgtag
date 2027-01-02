@@ -103,17 +103,21 @@ def draw_page(
     columns: int = 5,
     width: int = 320,
     over_picture: bool = True,
+    room: int | None = None,
 ) -> Path:
     """Draw a People page with ``(person, name)`` tiles; no person gives a pet's tile.
 
-    The face detector misses a drawn face at some widths. At 320 it finds all three.
+    *room* is the width of the page beside the sidebar, in place of that of the
+    columns; "Finding People" is in the middle of it. The face detector misses a
+    drawn face at some widths. At 320 it finds all three.
     """
     gap, sidebar, top = 34, 432, 700
     left = sidebar + 68
     height = width * 4 // 3 if over_picture else width
     row = height + (gap if over_picture else 2 * gap + 20)
     bottom = top - (-len(tiles) // columns) * row
-    page = Image.new("RGB", (left + max(columns * (width + gap), 1000), bottom + 140), "white")
+    right = left + (columns * (width + gap) if room is None else room)
+    page = Image.new("RGB", (right, bottom + 140), "white")
     draw = ImageDraw.Draw(page)
     draw.rectangle((0, 0, sidebar, page.height), fill=(238, 238, 240))
     for index, entry in enumerate(_SIDEBAR):
@@ -138,6 +142,6 @@ def draw_page(
         elif name:
             draw.text((x + width / 2, y + height + 34), name, "black", font, anchor="mm")
     middle = (left + page.width) / 2
-    draw.text((middle, bottom + 42), "Finding People", (120, 120, 120), font, anchor="mm")
+    draw.text((middle, bottom + 74), "Finding People", (120, 120, 120), font, anchor="mm")
     page.save(path)
     return path

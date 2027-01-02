@@ -320,7 +320,7 @@ def _cropped(path: Path) -> Image.Image:
 
 
 def _people_grid(path: Path, tiles: list[tuple[Path, str]]) -> Path:
-    """Draw the People page with one row: a face in each tile, the name under it."""
+    """Draw the People page with one row, the name over the lower left of each tile."""
     size, gap = 1080, 180
     grid = Image.new("RGB", (gap + len(tiles) * (size + gap), 2 * size), "white")
     draw = ImageDraw.Draw(grid)
@@ -328,7 +328,8 @@ def _people_grid(path: Path, tiles: list[tuple[Path, str]]) -> Path:
     for index, (face, name) in enumerate(tiles):
         left = gap + index * (size + gap)
         grid.paste(_cropped(face).resize((size, size)), (left, gap))
-        draw.text((left + size / 2, gap + size + 108), name, "black", font, anchor="mm")
+        draw.rectangle((left, gap + size - 170, left + size, gap + size), fill=(40, 40, 40))
+        draw.text((left + 60, gap + size - 85), name, "white", font, anchor="lm")
     grid.save(path)
     return path
 
