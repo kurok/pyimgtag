@@ -33,6 +33,9 @@ from pyimgtag.progress_db import ProgressDB
 #
 # Added by #541: embedded_paths and delete_embeddings, so that `index` can drop
 # the files that were deleted from the scanned folder.
+#
+# Added by #535: query_position, which says where a row read earlier stands in
+# the results of a query, so that Next on the /query page can go on after it.
 EXPECTED_PUBLIC_API = [
     "all_phashes",
     "capture_date_rows",
@@ -118,6 +121,7 @@ EXPECTED_PUBLIC_API = [
     "place_names",
     "query_images",
     "query_judge_results",
+    "query_position",
     "reconcile_events",
     "record_dedup_action",
     "rename_event",

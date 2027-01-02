@@ -888,7 +888,9 @@ class TestHandleFacesApplyMore:
         assert last == "[dry-run] Would write to 2 image(s); 2 skipped."
 
     def test_dry_run_summary_message(self, tmp_path, capsys):
-        db_path = self._setup_person_with_face(tmp_path)
+        photo = tmp_path / "a.jpg"
+        photo.write_bytes(b"x")
+        db_path = self._setup_person_with_face(tmp_path, image=str(photo))
         args = _make_args(db=str(db_path), dry_run=True)
         rc = _handle_faces_apply(args)
         assert rc == 0

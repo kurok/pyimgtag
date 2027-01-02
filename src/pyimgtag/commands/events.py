@@ -562,13 +562,18 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
     import os
     import shutil
 
-    from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
+    from pyimgtag.cleanup_drift import (
+        ICLOUD_SKIP_NOTE,
+        MISSING_NOTE,
+        missing_from_disk,
+        only_in_icloud,
+    )
 
     dry_run = bool(getattr(args, "dry_run", False))
     root = Path(args.export_dir).expanduser()
     if not dry_run:
         root.mkdir(parents=True, exist_ok=True)
-    made = linked = skipped = failed = 0
+    made = linked = skipped = failed = missing = 0
     # Two events can legitimately share a name -- consecutive days of one trip
     # both read "Lisbon — June 2024" -- and without this they would silently
     # merge into one folder holding both days.
@@ -581,10 +586,17 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
         taken: set[Path] = set()
         for source in sorted(db.event_paths(event["id"])):
             src = Path(source)
+            icloud = only_in_icloud(source)
             # A link can be made now and works again when the photo is back.
-            if args.copy and only_in_icloud(source):
+            if args.copy and icloud:
                 print(f"  {src.name}: {ICLOUD_SKIP_NOTE}", file=sys.stderr)
                 skipped += 1
+                continue
+            # Neither a copy of it nor a link to it would show a photo.
+            if not icloud and missing_from_disk(source):
+                print(f"  {src}: {MISSING_NOTE}", file=sys.stderr)
+                missing += 1
+                failed += 1
                 continue
             abs_src = Path(os.path.abspath(src))
             dest, done = _album_entry(folder, abs_src, taken)
@@ -608,13 +620,16 @@ def _apply_export(args: argparse.Namespace, db: ProgressDB, events: list[dict]) 
                 failed += 1
     verb = "copied" if args.copy else "linked"
     prefix = "[dry-run] Would create " if dry_run else ""
+    if missing:
+        print(f"{missing} photo(s) are missing from disk.", file=sys.stderr)
     extra = f", {failed} failed" if failed else ""
     print(
         f"{prefix}{made} folder(s) under {root}; {linked} photo(s) {verb}, "
         f"{skipped} skipped{extra}.",
         file=sys.stderr,
     )
-    return 1 if failed else 0
+    # A preview has done nothing that could fail.
+    return 1 if failed and not dry_run else 0
 
 
 def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
@@ -663,7 +678,12 @@ def _apply_photos_albums(args: argparse.Namespace, db: ProgressDB, events: list[
 
 
 def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]) -> int:
-    from pyimgtag.cleanup_drift import ICLOUD_SKIP_NOTE, only_in_icloud
+    from pyimgtag.cleanup_drift import (
+        ICLOUD_SKIP_NOTE,
+        MISSING_NOTE,
+        missing_from_disk,
+        only_in_icloud,
+    )
     from pyimgtag.dedup_groups import is_photos_library_path
     from pyimgtag.exif_writer import (
         SUPPORTED_DIRECT_WRITE_EXTENSIONS,
@@ -672,7 +692,7 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
     )
 
     hierarchical_wanted = getattr(args, "hierarchical_keywords", False)
-    written = failed = skipped = 0
+    written = failed = skipped = missing = 0
     for event in events:
         keyword = f"Event/{event['name']}"
         hierarchical = None
@@ -697,7 +717,12 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
                 skipped += 1
                 continue
             if args.dry_run:
-                written += 1
+                if missing_from_disk(path, to_sidecar=to_sidecar):
+                    print(f"  {path}: {MISSING_NOTE}", file=sys.stderr)
+                    missing += 1
+                    failed += 1
+                else:
+                    written += 1
                 continue
             # merge=True: the event keyword joins the tags the run already
             # wrote rather than replacing somebody's whole keyword list.
@@ -712,9 +737,14 @@ def _apply_keywords(args: argparse.Namespace, db: ProgressDB, events: list[dict]
             if error is None:
                 written += 1
             else:
-                print(f"  {path}: {error}", file=sys.stderr)
+                gone = missing_from_disk(path, to_sidecar=to_sidecar)
+                missing += gone
+                note = f" ({MISSING_NOTE})" if gone else ""
+                print(f"  {path}: {error}{note}", file=sys.stderr)
                 failed += 1
+    if missing:
+        print(f"{missing} photo(s) are missing from disk.", file=sys.stderr)
     prefix = "would write" if args.dry_run else "wrote"
     extra = f"; {skipped} skipped" if skipped else ""
     print(f"{prefix} {written} keyword(s); {failed} failed{extra}.", file=sys.stderr)
-    return 1 if failed else 0
+    return 1 if failed and not args.dry_run else 0

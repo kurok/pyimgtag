@@ -79,53 +79,55 @@ __NAV__
 <div class="filter-card">
   <div class="filter-row">
     <div class="field"><label for="f_tag">Tag</label>
-      <input id="f_tag" type="text" placeholder="e.g. sunset"></div>
+      <input id="f_tag" autocomplete="off" type="text" placeholder="e.g. sunset"></div>
     <div class="field"><label for="f_text">Has text</label>
-      <select id="f_text">
+      <select id="f_text" autocomplete="off">
         <option value="">any</option>
         <option value="true">yes</option>
         <option value="false">no</option>
       </select></div>
     <div class="field"><label for="f_cleanup">Cleanup</label>
-      <select id="f_cleanup">
+      <select id="f_cleanup" autocomplete="off">
         <option value="">any</option>
         <option value="delete">delete</option>
         <option value="review">review</option>
         <option value="keep">keep</option>
       </select></div>
     <div class="field"><label for="f_cat">Category</label>
-      <input id="f_cat" type="text" placeholder="e.g. landscape"></div>
+      <input id="f_cat" autocomplete="off" type="text" placeholder="e.g. landscape"></div>
     <div class="field"><label for="f_city">City</label>
-      <input id="f_city" type="text" placeholder="e.g. Kyiv"></div>
+      <input id="f_city" autocomplete="off" type="text" placeholder="e.g. Kyiv"></div>
     <div class="field"><label for="f_country">Country</label>
-      <input id="f_country" type="text" placeholder="e.g. UA"></div>
+      <input id="f_country" autocomplete="off" type="text" placeholder="e.g. UA"></div>
     <div class="field"><label for="f_status">Status</label>
-      <select id="f_status">
+      <select id="f_status" autocomplete="off">
         <option value="">any</option>
         <option value="ok">ok</option>
         <option value="error">error</option>
       </select></div>
     <div class="field"><label for="f_bbox">Bbox</label>
-      <input id="f_bbox" type="text" size="26" placeholder="lat1,lon1,lat2,lon2"
+      <input id="f_bbox" autocomplete="off" type="text" size="26" placeholder="lat1,lon1,lat2,lon2"
              title="Geographic box; handed over by the Map page's Show as grid"></div>
     <div class="field"><label for="f_year">Year</label>
-      <input id="f_year" type="text" size="6" placeholder="2024"></div>
+      <input id="f_year" autocomplete="off" type="text" size="6" placeholder="2024"></div>
     <div class="field"><label for="f_month">Month</label>
-      <input id="f_month" type="text" size="8" placeholder="2024-03"></div>
+      <input id="f_month" autocomplete="off" type="text" size="8" placeholder="2024-03"></div>
     <div class="field"><label for="f_day">Day</label>
-      <input id="f_day" type="text" size="11" placeholder="2024-03-17"></div>
+      <input id="f_day" autocomplete="off" type="text" size="11" placeholder="2024-03-17"></div>
     <div class="field"><label for="f_min_judge">Judge ≥</label>
-      <input id="f_min_judge" type="number" min="1" max="10" placeholder="1-10"></div>
+      <input id="f_min_judge" autocomplete="off" type="number" min="1" max="10"
+             placeholder="1-10"></div>
     <div class="field"><label for="f_max_judge">Judge ≤</label>
-      <input id="f_max_judge" type="number" min="1" max="10" placeholder="1-10"></div>
+      <input id="f_max_judge" autocomplete="off" type="number" min="1" max="10"
+             placeholder="1-10"></div>
     <div class="field"><label for="f_judged">Judged</label>
-      <select id="f_judged">
+      <select id="f_judged" autocomplete="off">
         <option value="">any</option>
         <option value="true">scored</option>
         <option value="false">not scored</option>
       </select></div>
     <div class="field"><label for="f_sort">Sort</label>
-      <select id="f_sort">
+      <select id="f_sort" autocomplete="off">
         <option value="path_asc">Path (A→Z)</option>
         <option value="path_desc">Path (Z→A)</option>
         <option value="newest">Newest processed</option>
@@ -136,7 +138,7 @@ __NAV__
         <option value="judge_asc">Judge score (low→high)</option>
       </select></div>
     <div class="field"><label for="f_limit">Limit</label>
-      <input id="f_limit" type="number" value="100" min="1" max="5000"></div>
+      <input id="f_limit" autocomplete="off" type="number" value="100" min="1" max="5000"></div>
     <button class="btn btn-primary" onclick="search()">Search</button>
   </div>
 </div>
@@ -160,9 +162,54 @@ document.querySelectorAll('.filter-card input').forEach(el => {
 });
 
 // The page of results on screen: its filters, where it starts, how long it is and
-// its last file.
+// its last row (path and sort key).
 let shown = {filters: '', offset: 0, size: 0, last: null};
 let latest = 0;  // number of the newest search; answers to older ones are dropped
+
+// Every filter: its name in the address and in the API, and the id of its field.
+const FIELDS = [
+  ['tag', 'f_tag'],
+  ['has_text', 'f_text'],
+  ['cleanup', 'f_cleanup'],
+  ['scene_category', 'f_cat'],
+  ['city', 'f_city'],
+  ['country', 'f_country'],
+  ['status', 'f_status'],
+  // The Map page's "Show as grid" lands here with ?bbox=…, and the
+  // Timeline page's day link with ?day=…; both must pre-fill and run.
+  ['bbox', 'f_bbox'],
+  ['year', 'f_year'],
+  ['month', 'f_month'],
+  ['day', 'f_day'],
+  ['min_judge_score', 'f_min_judge'],
+  ['max_judge_score', 'f_max_judge'],
+  ['judged', 'f_judged'],
+  ['sort', 'f_sort'],
+  ['limit', 'f_limit'],
+];
+
+function readFilters() {
+  const params = new URLSearchParams();
+  for (const [key, id] of FIELDS) {
+    const v = document.getElementById(id).value.trim();
+    if (v) params.set(key, v);
+  }
+  return params;
+}
+
+// The address holds the filters and the offset of what is on screen, so that a
+// reload, Back, Forward and a shared link show the same page.
+let addressed = window.location.search;
+
+function writeAddress(filters, offset, replace) {
+  const params = new URLSearchParams(filters);
+  if (offset > 0) params.set('offset', offset);
+  const query = '?' + params.toString();
+  if (query !== window.location.search) {
+    history[replace ? 'replaceState' : 'pushState'](null, '', query);
+  }
+  addressed = window.location.search;
+}
 
 function showPager(hasPrevious, hasNext) {
   const prev = document.getElementById('prevPage');
@@ -187,31 +234,12 @@ async function libraryIsEmpty() {
   }
 }
 
-// after: the last file on screen, when the page that follows it is asked for.
+// after: the last row on screen, when what follows it is asked for.
 // changed: say that the results are not what they were on the page before.
-async function search(offset = 0, {after = null, changed = false} = {}) {
+// replace: the address is corrected, not added to the history.
+async function search(offset = 0, {after = null, changed = false, replace = false} = {}) {
   const turn = ++latest;
-  const params = new URLSearchParams();
-  const add = (id, key) => {
-    const v = document.getElementById(id).value.trim();
-    if (v) params.set(key, v);
-  };
-  add('f_tag', 'tag');
-  add('f_text', 'has_text');
-  add('f_cleanup', 'cleanup');
-  add('f_cat', 'scene_category');
-  add('f_city', 'city');
-  add('f_country', 'country');
-  add('f_status', 'status');
-  add('f_bbox', 'bbox');
-  add('f_year', 'year');
-  add('f_month', 'month');
-  add('f_day', 'day');
-  add('f_min_judge', 'min_judge_score');
-  add('f_max_judge', 'max_judge_score');
-  add('f_judged', 'judged');
-  add('f_sort', 'sort');
-  add('f_limit', 'limit');
+  const params = readFilters();
 
   // Another filter, sort or limit starts again at the first page.
   const filters = params.toString();
@@ -234,13 +262,23 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
   let rows;
   let hasNext = false;
   let moved = false;
+  let resumeAt = 0;
   try {
     rows = await fetchRows();
     // Rows that left or joined the list would be skipped or shown again: the file
     // that was last on screen must still stand right before this page.
     if (after !== null) {
       const before = await fetchRow(offset - 1);
-      moved = !before.length || before[0].file_path !== after;
+      moved = !before.length || before[0].file_path !== after.path;
+    }
+    // It does not: go on with what follows that file in the sort order. With
+    // nothing after it, the page on screen is loaded again.
+    if (moved) {
+      const cursor = new URLSearchParams(filters);
+      cursor.set('after_path', after.path);
+      if (after.key !== null) cursor.set('after_key', after.key);
+      const position = await apiFetch('__API_BASE__/api/position?' + cursor.toString());
+      resumeAt = position.offset < position.total ? position.offset : shown.offset;
     }
     // A full page may have more behind it: ask for the one row after it.
     if (!moved && size > 0 && rows.length === size) {
@@ -250,17 +288,19 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
     if (turn !== latest) return;
     // e.g. a 400 for year=abc: show the server's reason, never "undefined results".
     count.textContent = 'Search failed';
-    showLoadError(wrap, err.message, retryFor(err, () => search(offset, {after, changed})));
+    const again = () => search(offset, {after, changed, replace});
+    showLoadError(wrap, err.message, retryFor(err, again));
     return;
   }
   if (turn !== latest) return;
-  if (moved) return search(shown.offset, {changed: true});
+  if (moved) return search(resumeAt, {changed: true, replace});
   // The photos of this page are gone meanwhile. Going back page by page could take
   // a request for each, so start again at the first one.
-  if (!rows.length && offset > 0) return search(0, {changed: true});
+  if (!rows.length && offset > 0) return search(0, {changed: true, replace});
   const libraryEmpty = !rows.length && await libraryIsEmpty();
   if (turn !== latest) return;
-  shown = {filters, offset, size, last: rows.length ? rows[rows.length - 1].file_path : null};
+  const end = rows[rows.length - 1];
+  shown = {filters, offset, size, last: end ? {path: end.file_path, key: end.sort_key} : null};
   let text;
   if (offset > 0 || hasNext) {
     text = rows.length === 1
@@ -270,6 +310,7 @@ async function search(offset = 0, {after = null, changed = false} = {}) {
     text = rows.length === 1 ? '1 result' : rows.length + ' results';
   }
   count.textContent = (changed ? 'The results changed. ' : '') + text;
+  writeAddress(filters, offset, replace);
   showPager(offset > 0, hasNext);
   hideHoverThumb();
   wrap.innerHTML = '';
@@ -477,44 +518,47 @@ function hideHoverThumb() {
   _hoverThumb.innerHTML = '';
 }
 
-// On page load, pre-fill any filter from the URL (e.g. /query?tag=sunset
-// from the Tags page click-through) and auto-run the search so the user
-// lands on the results without an extra click.
-(function applyUrlFilters() {
-  const params = new URLSearchParams(window.location.search);
-  const presets = [
-    ['tag', 'f_tag'],
-    ['has_text', 'f_text'],
-    ['cleanup', 'f_cleanup'],
-    ['scene_category', 'f_cat'],
-    ['city', 'f_city'],
-    ['country', 'f_country'],
-    ['status', 'f_status'],
-    // The Map page's "Show as grid" lands here with ?bbox=…, and the
-    // Timeline page's day link with ?day=…; both must pre-fill and run.
-    ['bbox', 'f_bbox'],
-    ['year', 'f_year'],
-    ['month', 'f_month'],
-    ['day', 'f_day'],
-    ['min_judge_score', 'f_min_judge'],
-    ['max_judge_score', 'f_max_judge'],
-    ['judged', 'f_judged'],
-    ['sort', 'f_sort'],
-    ['limit', 'f_limit'],
-  ];
-  let any = false;
-  for (const [key, id] of presets) {
+// Fills the form from the address and runs its search: on page load (e.g.
+// /query?tag=sunset from the Tags page) and on Back and Forward. False when
+// the address asks for no search.
+function showFromAddress() {
+  addressed = window.location.search;
+  const params = new URLSearchParams(addressed);
+  let asked = params.has('offset');
+  for (const [key, id] of FIELDS) {
+    const el = document.getElementById(id);
+    if (el.tagName === 'SELECT') el.selectedIndex = 0;
+    else el.value = el.defaultValue;
     const v = params.get(key);
     if (v != null && v !== '') {
-      const el = document.getElementById(id);
-      if (el != null) {
-        el.value = v;
-        any = true;
-      }
+      el.value = v;
+      asked = true;
     }
   }
-  if (any) search();
-})();
+  if (!asked) return false;
+  const text = params.get('offset') || '';
+  const offset = /^\\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : 0;
+  // These filters count as the ones on screen, so search() keeps the offset.
+  const size = Number(document.getElementById('f_limit').value || 100);
+  shown = {filters: readFilters().toString(), offset, size, last: null};
+  search(offset, {replace: true});
+  return true;
+}
+
+window.addEventListener('popstate', () => {
+  // A jump within the page (#…) is not another search.
+  if (window.location.search === addressed) return;
+  if (showFromAddress()) return;
+  // Back to the page as it was before the first search.
+  latest++;
+  shown = {filters: '', offset: 0, size: 0, last: null};
+  document.getElementById('count').textContent = '';
+  document.getElementById('results').innerHTML = '';
+  showPager(false, false);
+  hideHoverThumb();
+});
+
+showFromAddress();
 </script>
 </main>
 </body>
@@ -546,7 +590,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         ImportError: If fastapi is not installed.
     """
     try:
-        from fastapi import APIRouter, HTTPException, Query
+        from fastapi import APIRouter, Depends, HTTPException, Query
         from fastapi.responses import HTMLResponse
     except ImportError as exc:
         raise ImportError(
@@ -570,8 +614,7 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
     async def index() -> str:
         return render_query_html(api_base)
 
-    @router.get("/api/images")
-    async def query_images(
+    def asked(
         tag: str | None = None,
         has_text: str | None = None,
         cleanup: str | None = None,
@@ -579,17 +622,15 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
         city: str | None = None,
         country: str | None = None,
         status: str | None = None,
-        limit: int | None = Query(default=100, ge=0, le=10_000),
-        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
         min_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         max_judge_score: int | None = Query(default=None, ge=-(1 << 63), le=(1 << 63) - 1),
         judged: str | None = None,
-        sort: str = "path_asc",
         bbox: str | None = None,
         year: str | None = None,
         month: str | None = None,
         day: str | None = None,
-    ) -> list[dict]:
+    ) -> dict[str, Any]:
+        """The filters of a request, as ``ProgressDB.query_images`` takes them."""
         box = _parsed(parse_bbox, bbox)
         # Most specific date wins so ?month=…&day=… cannot contradict itself.
         date_prefix = (
@@ -605,22 +646,42 @@ def build_query_router(db: "ProgressDB", api_base: str = "") -> Any:
             judged_bool = True
         elif judged == "false":
             judged_bool = False
-        return db.query_images(
-            tag=tag or None,
-            has_text=has_text_bool,
-            cleanup_class=cleanup or None,
-            scene_category=scene_category or None,
-            city=city or None,
-            country=country or None,
-            status=status or None,
-            limit=limit,
-            offset=offset,
-            min_judge_score=min_judge_score,
-            max_judge_score=max_judge_score,
-            judged=judged_bool,
-            sort=sort,
-            bbox=box,
-            date_prefix=date_prefix,
-        )
+        return {
+            "tag": tag or None,
+            "has_text": has_text_bool,
+            "cleanup_class": cleanup or None,
+            "scene_category": scene_category or None,
+            "city": city or None,
+            "country": country or None,
+            "status": status or None,
+            "min_judge_score": min_judge_score,
+            "max_judge_score": max_judge_score,
+            "judged": judged_bool,
+            "bbox": box,
+            "date_prefix": date_prefix,
+        }
+
+    @router.get("/api/images")
+    async def query_images(
+        filters: dict[str, Any] = Depends(asked),
+        limit: int | None = Query(default=100, ge=0, le=10_000),
+        offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
+        sort: str = "path_asc",
+    ) -> list[dict]:
+        return db.query_images(**filters, limit=limit, offset=offset, sort=sort, with_sort_key=True)
+
+    @router.get("/api/position")
+    async def query_position(
+        after_path: str,
+        after_key: str | None = None,
+        sort: str = "path_asc",
+        filters: dict[str, Any] = Depends(asked),
+    ) -> dict[str, int]:
+        """Where a row read earlier stands in the results, also when it has left them."""
+        key: str | float | None = after_key
+        if after_key is not None and sort.startswith("judge_"):
+            key = _parsed(float, after_key)
+        before, total = db.query_position(after_path, key, sort, **filters)
+        return {"offset": before, "total": total}
 
     return router

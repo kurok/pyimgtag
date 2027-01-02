@@ -912,6 +912,7 @@ class ProgressDB:
         media_type: str | None = None,
         event_id: int | None = None,
         offset: int = 0,
+        with_sort_key: bool = False,
     ) -> list[dict]:
         """Delegate to :meth:`ImageDB.query_images`."""
         return self._images.query_images(
@@ -933,7 +934,14 @@ class ProgressDB:
             media_type,
             event_id,
             offset,
+            with_sort_key,
         )
+
+    def query_position(
+        self, after_path: str, after_key: str | float | None, sort: str, **filters: Any
+    ) -> tuple[int, int]:
+        """Delegate to :meth:`ImageDB.query_position`."""
+        return self._images.query_position(after_path, after_key, sort, **filters)
 
     def export_rows(self) -> list[dict]:
         """Delegate to :meth:`ImageDB.export_rows`."""
