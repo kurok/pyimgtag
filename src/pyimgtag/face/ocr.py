@@ -50,12 +50,17 @@ _MAX_NAME_ABOVE = 0.5  # the same upwards, for a picture that is cropped tightly
 _MAX_NAME_START_LEFT = 1.1  # from the middle of the face to the start of the name
 _MAX_NAME_START_RIGHT = 0.25
 # A single text in the last row can be the "Finding People" that Photos prints below
-# it. Names over the picture were 0.15 to 0.35 below the face, that text 0.6 or more.
-_MAX_SINGLE_NAME_BELOW = 0.5
+# it, about 1.6 text heights above the end of the tile for a name and 2.8 below it
+# for that text. The end of the tile is 0.33 to 0.5 of the face box below the face,
+# so the limit has a part for the face and one for the text. It is on the strict
+# side: a missing name is better than a wrong one.
+_MAX_SINGLE_NAME_BELOW = 0.33
+_MAX_SINGLE_NAME_BELOW_TEXT = 0.4
 
 # The next ones are in text heights. Photos prints that text about four below the
 # line of the names, at every zoom level.
 _SAME_LINE = 0.75
+_NEXT_LINE = (2.5, 6.0)  # where that text is, seen from a name of the last row
 _SAME_PLACE_IN_TILE = 1.5
 _SAME_TEXT = 1.2  # a smaller gap does not separate two names
 _SAME_COLUMN = 0.75  # for the start or the middle of two names
@@ -215,7 +220,7 @@ def pair_faces_with_names(
 
     rows = _rows_of_tiles(boxes)
     lines = [_name_line(row, texts) for row in rows]
-    if len(lines[-1]) == 1 and not _is_name_in_last_row(rows, lines):
+    if len(lines[-1]) == 1 and not _is_name_in_last_row(rows, lines, texts):
         lines[-1] = []
 
     pairs: list[tuple[int, str]] = []
@@ -289,14 +294,20 @@ def _name_line(row: list[_NormBox], texts: list[OcrText]) -> list[list[OcrText]]
     return best
 
 
-def _is_name_in_last_row(rows: list[list[_NormBox]], lines: list[list[list[OcrText]]]) -> bool:
+def _is_name_in_last_row(
+    rows: list[list[_NormBox]], lines: list[list[list[OcrText]]], texts: list[OcrText]
+) -> bool:
     """Tell the only text of the last row from a text below the tiles.
 
-    If there are names in other rows, it has to be as far below the faces as they
+    It is a name when the text below the tiles is there too, further down. If not,
+    and there are names in other rows, it has to be as far below the faces as they
     are. Under a name of the same column it has to line up with it, and otherwise it
     has to be close to the face.
     """
     ((text, *_),) = lines[-1]
+    near, far = (text.center_y + text.h * part for part in _NEXT_LINE)
+    if any(near <= other.center_y <= far for other in texts):
+        return True
     others = [(row, line) for row, line in zip(rows[:-1], lines[:-1], strict=True) if line]
     if others:
         place = median(line[0][0].center_y - _middle(row) for row, line in others)
@@ -314,7 +325,8 @@ def _is_name_in_last_row(rows: list[list[_NormBox]], lines: list[list[list[OcrTe
                 min(abs(text.x - name.x), abs(text.center_x - name.center_x)) <= slack
                 for name in column
             )
-        if text.center_y - box.bottom > _MAX_SINGLE_NAME_BELOW * box.h:
+        limit = _MAX_SINGLE_NAME_BELOW * box.h + _MAX_SINGLE_NAME_BELOW_TEXT * text.h
+        if text.center_y - box.bottom > limit:
             return False
     return True
 

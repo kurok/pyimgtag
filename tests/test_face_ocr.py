@@ -146,7 +146,7 @@ class TestPairFacesWithNames:
 
     def test_the_footer_is_no_name_at_a_large_zoom(self):
         # Two tiles of 360 points, 1200 x 1000: the footer is near in face heights.
-        faces = [(0.253, 0.45, 0.21, 0.252), (0.567, 0.45, 0.21, 0.252)]
+        faces = [(0.253, 0.481, 0.21, 0.252), (0.567, 0.481, 0.21, 0.252)]
         texts = [
             OcrText("Bo Nilsson", 0.218, 0.806, 0.057, 0.013),
             OcrText("Finding People", 0.545, 0.864, 0.09, 0.013),

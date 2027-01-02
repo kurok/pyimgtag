@@ -69,7 +69,7 @@ class Page:
             if kind in "nu":
                 size = self.tile * (rng.choice((0.63, 0.7, 0.76)) if self.jitter else 0.7)
                 x = left + self.tile * (0.5 + rng.uniform(-self.jitter, self.jitter))
-                y = top + height * 0.47 + self.tile * rng.uniform(-self.jitter, self.jitter)
+                y = top + height * 0.53 + self.tile * rng.uniform(-self.jitter, self.jitter)
                 self.own[len(self.faces)] = None if hidden else name
                 box = (x - size / 2) / self.window, (y - size / 2) / total
                 self.faces.append((*box, size / self.window, size / total))
@@ -120,8 +120,7 @@ def test_uneven_face_boxes_may_cost_a_name_but_give_no_wrong_one(tile: int) -> N
         page = Page(tiles, tile, rng.choice(_WINDOWS), jitter=0.08, seed=seed)
         missing += page.check()
         names += sum(1 for name in page.own.values() if name)
-    # 0.1 % to 0.8 % up to 260 points, 2.8 % at 360: single names in the last row.
-    assert missing <= names * 0.03
+    assert missing <= names * 0.01
 
 
 @pytest.mark.parametrize("window", _WINDOWS)
@@ -138,3 +137,12 @@ def test_the_only_names_are_on_tiles_without_a_found_face(tile: int, window: int
 def test_a_page_without_any_name(tile: int, window: int) -> None:
     for length in range(1, 16):
         Page("u" * length, tile, window).check()
+
+
+@pytest.mark.parametrize("tile", _TILES)
+def test_uneven_face_boxes_on_a_page_without_any_name(tile: int) -> None:
+    # On the captures the boxes are up to 5 % of a tile off in height.
+    rng = random.Random(tile)
+    for seed in range(1500):
+        tiles = "u" * rng.randint(1, 16)
+        Page(tiles, tile, rng.choice(_WINDOWS), jitter=0.05, seed=seed).check()
