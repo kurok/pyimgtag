@@ -1314,6 +1314,23 @@ within distance 5 are labelled `duplicate`; looser ones are `burst`.
 
 The same workflow lives in the webapp at `/dedup`.
 
+#### Optional Rust acceleration for duplicate grouping
+
+From a source checkout with a Rust toolchain, install the local extension
+in the same Python environment as pyimgtag. Enable it for a scan with
+
+```bash
+python -m pip install ./native
+PYIMGTAG_RUST_DEDUP=1 pyimgtag dedup scan --threshold 8
+```
+
+The same setting works with `run --dedup`. Leave it unset to use Python.
+The accelerator only groups cached or freshly computed hashes. Image decoding,
+keeper selection, database writes and file safety checks stay in Python.
+Small batches, mixed hash widths, unsupported plans and missing extensions
+automatically use the Python implementation. See [the native build notes](native/README.md)
+for limits and parity tests.
+
 #### `pyimgtag faces` — face detection, clustering, naming
 
 The face workflow chains a handful of sub-actions. Detection, clustering,

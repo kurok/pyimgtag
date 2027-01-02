@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import shutil
 import stat
 from collections.abc import Callable, Iterable, Sequence
@@ -612,6 +613,56 @@ def _kind_for(values: Sequence[int], threshold: int) -> str:
     return KIND_DUPLICATE
 
 
+# The optional wheel handles a single batch of canonical 64-bit hashes.
+# Match its allocation cap and avoid loading it for small jobs.
+_NATIVE_MIN = 512
+_NATIVE_MAX = 1 << 20
+_HASH64 = re.compile(r"[0-9a-f]{16}")
+
+
+def _component_ids(hashes: list[str], values: list[int], threshold: int) -> Iterable[int]:
+    """Choose one backend for the batch. Both return one root index per distinct hash."""
+    # At distance two even small batches need a 16 MiB table. Amortize its setup.
+    minimum = 2048 if threshold == 2 else _NATIVE_MIN
+    if (
+        minimum <= len(values) <= _NATIVE_MAX
+        and 2 <= threshold <= 31
+        and os.environ.get("PYIMGTAG_RUST_DEDUP") == "1"
+        and all(_HASH64.fullmatch(key) for key in hashes)
+    ):
+        bands, _ = _plan_bands(64, threshold, len(values))
+        if bands >= 3:  # at most 22 bits per dense bucket table
+            try:
+                from pyimgtag_phash import group64_v1
+            except (ImportError, OSError):
+                pass  # missing or incompatible optional wheel
+            else:
+                # Never silently retry a failed native computation before a plan write.
+                roots = group64_v1(values, threshold, bands)
+                if len(roots) != len(values) or any(not 0 <= r < len(values) for r in roots):
+                    raise ValueError("Invalid pHash component indices from native extension")
+                return roots
+
+    uf = _UnionFind(len(hashes))
+
+    # Hashes of different hex widths are not comparable (imagehash refuses to
+    # subtract differently shaped hashes), so band each width separately.
+    by_width: dict[int, list[int]] = {}
+    for idx, value in enumerate(hashes):
+        by_width.setdefault(len(value), []).append(idx)
+
+    for hex_width, indices in by_width.items():
+        if len(indices) < 2:
+            continue
+        for a, b in _candidate_pairs(values, hex_width * 4, indices, threshold):
+            if uf.find(a) == uf.find(b):
+                continue
+            if (values[a] ^ values[b]).bit_count() <= threshold:
+                uf.union(a, b)
+
+    return (uf.find(idx) for idx in range(len(hashes)))
+
+
 def group_by_phash(
     records: Iterable[tuple[str, str | None]],
     threshold: int = DEFAULT_THRESHOLD,
@@ -645,26 +696,10 @@ def group_by_phash(
 
     hashes = sorted(by_hash)
     values = [int(h, 16) for h in hashes]
-    uf = _UnionFind(len(hashes))
-
-    # Hashes of different hex widths are not comparable (imagehash refuses to
-    # subtract differently shaped hashes), so band each width separately.
-    by_width: dict[int, list[int]] = {}
-    for idx, value in enumerate(hashes):
-        by_width.setdefault(len(value), []).append(idx)
-
-    for hex_width, indices in by_width.items():
-        if len(indices) < 2:
-            continue
-        for a, b in _candidate_pairs(values, hex_width * 4, indices, threshold):
-            if uf.find(a) == uf.find(b):
-                continue
-            if (values[a] ^ values[b]).bit_count() <= threshold:
-                uf.union(a, b)
-
+    roots = _component_ids(hashes, values, threshold)
     components: dict[int, list[int]] = {}
-    for idx in range(len(hashes)):
-        components.setdefault(uf.find(idx), []).append(idx)
+    for idx, root in enumerate(roots):
+        components.setdefault(root, []).append(idx)
 
     groups: list[GroupCandidate] = []
     for member_indices in components.values():
