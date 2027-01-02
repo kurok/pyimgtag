@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 import pytest
 
 from tests.workflows.metadata_support import (
+    DIGIKAM,
     LIGHTROOM,
     Library,
     Photo,
@@ -167,6 +168,7 @@ def test_the_tag_xml_escapes_names_and_keeps_every_branch(exported: Library) -> 
     )
 
 
+@pytest.mark.workflow("CLI-29", case="success", kind="real")
 @pytest.mark.workflow("CLI-29", case="safety", kind="real")
 @requires_exiftool
 def test_the_tag_xml_has_the_branches_that_the_writers_put_in_the_file(library: Library) -> None:
@@ -183,4 +185,9 @@ def test_the_tag_xml_has_the_branches_that_the_writers_put_in_the_file(library: 
     library.events("--write-keywords", "--hierarchical-keywords")
 
     tree = ElementTree.parse(output).getroot()  # noqa: S314 - written by this test
-    assert sorted(xml_paths(tree)) == names(metadata(library / "a.jpg"), LIGHTROOM)
+    paths, fields = xml_paths(tree), metadata(library / "a.jpg")
+    assert len(paths) == 5
+    assert sorted(paths) == names(fields, LIGHTROOM)
+    # The field that digiKam reads has a slash between the names, so one in a name is full-width.
+    digikam = [path.replace("/", "\uff0f").replace("|", "/") for path in paths]
+    assert sorted(digikam) == names(fields, DIGIKAM)

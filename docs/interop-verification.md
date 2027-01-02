@@ -109,7 +109,7 @@ added its keyword once and kept the two stars.
 cannot import it.** Its source code and its programs have no reader for such a
 file. The Tag Manager can only read tags from images, write tags to images, and
 wipe them. The export has correct XML and the same branches as the XMP in the
-photos, and tests check both. Use `--hierarchical-keywords` to move the tree to
+photos, also in `TagsList`, the field that digiKam reads. Tests check both. Use `--hierarchical-keywords` to move the tree to
 digiKam.
 
 ### Query the catalog by hand
