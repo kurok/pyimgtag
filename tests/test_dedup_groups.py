@@ -394,3 +394,14 @@ def test_native_dense_bucket_classification_limit(monkeypatch):
     tight = [(str(i), _hex(1 << i)) for i in range(64)]
     assert group_by_phash(tight + padding, 8)[0].kind == KIND_DUPLICATE
     assert group_by_phash(tight + padding + [("extra", _hex(0))], 8)[0].kind == KIND_BURST
+
+
+def test_native_copy_is_bounded_by_the_checked_list_length():
+    native = pytest.importorskip("pyimgtag_phash")
+
+    class ExtendedIterator(list):
+        def __iter__(self):
+            yield from super().__iter__()
+            yield 42
+
+    assert native.group64_v1(ExtendedIterator([0]), 5, 6) == [0]

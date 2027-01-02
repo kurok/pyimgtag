@@ -23,12 +23,18 @@ fn group64_v1(
     threshold: u32,
     bands: usize,
 ) -> PyResult<Vec<u32>> {
-    if hashes.len() > MAX_HASHES || !(3..=8).contains(&bands) || threshold / bands as u32 > 3 {
+    let count = hashes.len();
+    if count > MAX_HASHES || !(3..=8).contains(&bands) || threshold / bands as u32 > 3 {
         return Err(PyValueError::new_err(
             "unsupported pHash batch or band plan",
         ));
     }
-    let values: Vec<u64> = hashes.extract()?;
+    // Generic sequence extraction can follow a list subclass's longer iterator.
+    // Copy exactly the checked number of slots before releasing the GIL.
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count {
+        values.push(hashes.get_item(i)?.extract::<u64>()?);
+    }
     Ok(py.detach(move || components(&values, threshold, bands)))
 }
 
