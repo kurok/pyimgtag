@@ -38,6 +38,7 @@ nav:
   - Platform Setup: platform-setup.md
   - 16 GB RAM Model Guide: low-ram-models.md
   - Interop Verification: interop-verification.md
+  - Benchmarks: benchmarks.md
   - Changelog: changelog.md
   - Contributing: contributing.md
   - Security: security.md
