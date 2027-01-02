@@ -35,7 +35,7 @@ The estimate assumes one engineer, prepared Docker Desktop and Tart environments
 **Done on 1 January 2027**, except for the open points below. See [the results](VM-RESULTS.md#all-seven-controls) and [the evaluation of an IPTC option](../interop-verification.md#should-the-leaves-go-to-iptc-too). The table below is the original plan.
 
 - Still strict and failing: darktable shows no separate Óbidos for the embedded JPEG. It is a decision for the owner whether an option should write the leaves to IPTC.
-- digiKam 8.6.0 has no importer for the `export --format digikam` file, so this check of CLI-29 cannot pass.
+- digiKam 8.6.0 has no importer for the `export --format digikam` file. So the check of CLI-29 was changed on 2 January 2027: the file must have the same branches as `XMP-digiKam:TagsList` in the photos, which digiKam does read.
 - Real camera RAW files, Bridge and Lightroom Classic are not tested.
 
 The current fixture has two people, an event, an accented place, two direct tags and one controlled vocabulary tag. Its expected leaf set is `Alice Marques`, `Bo Nilsson`, `Portugal 2026`, `beach`, `castle`, `sunset` and `Óbidos`. Compare actual names and paths. A count of seven alone could hide a substituted word.
@@ -45,7 +45,7 @@ The current fixture has two people, an event, an accented place, two direct tags
 | ExifTool | JPEG and XMP each carry seven XMP subjects, seven Lightroom paths and seven digiKam paths. JPEG has six IPTC keywords | Verify the exact sets, pipe versus slash separators, UTF-8, original dates, caption and 4/5 stars. Bare JPEG stays untagged |
 | darktable 5.8.0 in Tart | Both imports have all paths and four stars. JPEG has six flat names. Standard sidecar has seven. The matched-IPTC copy has seven | Reuse all seven controls and the two clean CLI and GUI catalogs. With `plugins/lighttable/metadata/description_flag=4` require an exact caption. Preserve the default-setting result separately |
 | darktable 5.0.1 in Docker | The JPEG lacks standalone Óbidos. Its nested path, stars and caption are intact. The standard sidecar matches in every field | Run both filenames for the sidecar and the IPTC controls |
-| digiKam | Previous 8.6.0 import used the earlier six-subject fixture | Rerun the current JPEG and standard sidecar with compatible sidecar names. Require seven real nested paths, four stars and both photos under Óbidos. Check the standalone XML tag importer independently |
+| digiKam | Previous 8.6.0 import used the earlier six-subject fixture | Rerun the current JPEG and standard sidecar with compatible sidecar names. Require seven real nested paths, four stars and both photos under Óbidos. Compare the standalone tag XML with the tags in the photos, because digiKam has no importer for it |
 | Bridge 2027 | Four stars visible on JPEG. Guest activation blocked with error 10000 | If an authorized offline-capable guest becomes available, inspect assigned keyword checkboxes, File Info and raw XMP. Record JPEG sidecars as a separate reader capability |
 | Lightroom Classic | Pending | Use a fresh guest catalog, embedded JPEG and genuine proprietary RAW plus matching XMP. Verify assigned hierarchy, description, stars and reread. Keep a local screenshot and catalog evidence |
 
