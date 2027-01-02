@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`faces apply` and `events apply` say which photos are missing from disk** (#535), and how many, also in a `--dry-run`, which counts them as failed and exits 0. Before, a write to one showed only the error of the writer.
 
 ### Fixed
-- **`faces capture-names` could give a person without a name another text of the People page** (#540): the name of the person or pet in the next tile, or the "Finding People" that Photos 12 prints below the last row. With `--apply` the whole group of photos got that name. Now a name has to be on the line that has the names of its row of tiles, and in the tile of the face. When it is not clear which text is the name, the person gets none. One case is left: "Finding People" can still be taken for a name when the last row shows no name at all and the tiles are very large or the faces unusually low in them, so look at the preview first.
+- **`faces capture-names` could give a person without a name another text of the People page** (#540): the name of the person or pet in the next tile, or the "Finding People" that Photos 12 prints below the last row. With `--apply` the whole group of photos got that name. Now a name has to be on the line that has the names of its row of tiles, and in the tile of the face. When it is not clear which text is the name, the person gets none. A wrong name is still possible when the tiles are very large or the faces are far from their usual place in them, mostly "Finding People" when the last row shows no name at all, so look at the preview first.
 
 ## [0.32.0] - 2027-01-01
 
