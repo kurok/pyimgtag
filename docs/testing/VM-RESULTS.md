@@ -144,9 +144,48 @@ dlib 20.0.1, face_recognition 1.4.4 and face_recognition_models 0.3.0. The set h
 | Faces of the two referenced people named correctly | 7 of 7 |
 | Faces given a wrong name | 0 |
 
-`faces review` counts matched the database. A `match-references` preview changed no row. A second scan skipped all 36 files. No labelled public face set with a stated licence was at hand, so how often two different people get one name is not measured here.
+`faces review` counts matched the database. A `match-references` preview changed no row. A second scan skipped all 36 files. How often two different people get one name is measured [with a labelled set](#face-grouping-with-a-labelled-set).
 
 The same numbers came out with `face_recognition_models` uninstalled, which makes the product download the four model files from their pinned commit into an empty home directory. With that package uninstalled and no network, `faces scan` ended with the download message and its reason, and created no database. The download path also found a face with face_recognition 1.3.0.
+
+### Face grouping with a labelled set
+
+2 January 2027, on a Mac (arm64): dlib 20.0.1, face_recognition 1.4.4, scikit-learn 1.10.0, default `--eps 0.5` and `--min-samples 2`. 47 different NASA photos of 13 people, labelled from the NASA record and not from the face. Some are decades apart, in a helmet or in profile. Scott and Mark Kelly are identical twins.
+
+| Check | `balanced` (default) | `fast` |
+|---|---:|---:|
+| Photos with the person's face found | 38 of 47 | 39 of 47 |
+| Detections that are not a face | 4 | 5 |
+| Of these, put in a group | 0 | 2 |
+| Pairs of one person in one group | 41 of 41 | 39 of 44 |
+| Pairs of two unrelated people in one group | 0 of 650 | 0 of 685 |
+| Pairs of the two twins in one group | **12 of 12** | **12 of 12** |
+
+- **Unrelated people stay apart**, with little room: the closest pair (Sullivan and Ride) is 0.519 apart. `--eps 0.52` joins them at `balanced`, 0.55 at both.
+- **The twins become one person.** A smaller `--eps` does not help: at 0.35 they still share a group and only 23 of 41 pairs of one person stay together. At 0.3 nobody is mixed, but 6 of 41 pairs are left.
+- **Missed faces** are in profile, upside down, in a helmet or in the dark.
+
+**Names.** `match-references` got one portrait per person. With the portraits also in the library, it named 11 of 12 groups, all correctly. It left the twins without a name, because both names were about equally close. With the portraits outside the library, 16 of 25 faces got the right name, 6 got none, and the three of Scott Kelly got the name of his twin.
+
+This is a small set of mostly well-lit photos, so the numbers do not predict an error rate for a family library. Children are not in it.
+
+NASA photos are [generally not subject to copyright](https://www.nasa.gov/nasa-brand-center/images-and-media/) in the United States, and no record used here has a copyright note. Source: NASA. The photos are not in this repository. Each ID opens at `https://images.nasa.gov/details/<ID>`:
+
+| Person | NASA IDs |
+|---|---|
+| Scott Kelly | `S96-14778`, `S99-05705`, `s118e09128`, `iss025e007363`, `NHQ201907080003` |
+| Mark Kelly | `iss004e5008`, `jsc2005e20603`, `S121E05434`, `s124e005418`, `s134e005608` |
+| Sally Ride | `S83-35783`, `S84-37256`, `41g-90028` |
+| Mae Jemison | `s87-45893`, `S92-40463`, `STS047-37-003` |
+| Charles Bolden | `S86-37233`, `S91-49083`, `200907290001HQ`, `201102090001HQ` |
+| Kathryn Sullivan | `s84-37982`, `S84-44219`, `s31-11-033` |
+| Ellen Ochoa | `s94-40061`, `s96e5153`, `s110e5010`, `jsc2014e037863` |
+| Leland Melvin | `jsc2007e036047`, `s129e006558`, `s129e007130`, `201101060002HQ` |
+| Peggy Whitson | `JSC2001-03044`, `S111E5122`, `iss005e12244`, `iss005e13706` |
+| Sunita Williams | `jsc2005e02663`, `s116e05860`, `iss015e10616`, `iss015e11152` |
+| Victor Glover | `jsc2018e067775_alt`, `NHQ202009150002` |
+| Bill Nelson | `s85-43440`, `NHQ202105170001` |
+| Kate Rubins | `jsc2010e008396`, `iss048e041862`, `jsc2024e033762`, `jsc2024e035654` |
 
 ### Search with the real CLIP model
 
@@ -290,7 +329,7 @@ These checks need something that the other runs do not have, see [#541](https://
 | Adobe Lightroom Classic | Blocked | A licensed copy | Import of the JPEG and of a camera RAW file with its XMP: seven paths including Óbidos, caption, four stars, reread | With a licence, import both into a fresh catalog and save a screenshot without personal data for [#357](https://github.com/kurok/pyimgtag/issues/357) |
 | Camera RAW files | [Passed for NEF, CR3 and ARW](#camera-raw-files) | Copies of the other types whose licence allows this use | Decoding, preview, sidecar name, source hash, round trip | Put more files in one folder and run `tests/local/test_raw_samples.py` as its docstring says |
 | Windows | [Passed on a hosted runner](#windows-on-a-hosted-runner) | A hosted runner: a manual workflow run | Installation from a wheel, non-ASCII names, console output, XP keywords, `watch`, the scheduled task recipe | Look at a visible console window and at a start at logon on a real Windows machine |
-| Face identification | Blocked | A public set of labelled faces with a stated licence | How often two people get one name | Score `faces cluster` and `match-references` on that set |
+| Face identification | [Measured on 47 photos](#face-grouping-with-a-labelled-set) | A larger set for an error rate | How often two people get one name | Decide whether one group for identical twins is an accepted limit |
 
 ### Camera RAW files
 
