@@ -126,8 +126,32 @@ class TestPairFacesWithNames:
             OcrText(text="Finding People - ©", x=0.545, y=0.847, w=0.090, h=0.019),
         ]
         assert pair_faces_with_names(faces, texts) == [(0, "Alice Marques"), (1, "Bo Nilsson")]
-        # One named person is enough to tell them apart.
+        # Also with one other name in the row.
         assert pair_faces_with_names(faces[1:], texts[1:]) == [(0, "Bo Nilsson")]
+
+    def test_one_footer_does_not_outvote_the_only_name(self):
+        # The page above in a window of 932 points: two faces are near the footer.
+        k = 1200 / 932
+        faces = [
+            (0.223 * k, 0.571, 0.107 * k, 0.179),
+            (0.385 * k, 0.575, 0.089 * k, 0.150),
+            (0.533 * k, 0.571, 0.107 * k, 0.179),
+        ]
+        footer_x = (0.545 * 1200 - 134) / 932
+        texts = [
+            OcrText("Alice Marques", 0.218 * k, 0.765, 0.074 * k, 0.023),
+            OcrText("Finding People", footer_x, 0.847, 0.09 * k, 0.019),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Alice Marques")]
+
+    def test_the_footer_is_no_name_at_a_large_zoom(self):
+        # Two tiles of 360 points, 1200 x 1000: the footer is near in face heights.
+        faces = [(0.253, 0.45, 0.21, 0.252), (0.567, 0.45, 0.21, 0.252)]
+        texts = [
+            OcrText("Bo Nilsson", 0.218, 0.806, 0.057, 0.013),
+            OcrText("Finding People", 0.545, 0.864, 0.09, 0.013),
+        ]
+        assert pair_faces_with_names(faces, texts) == [(0, "Bo Nilsson")]
 
     @pytest.mark.parametrize("columns", [2, 4, 10])
     @pytest.mark.parametrize(
@@ -142,7 +166,7 @@ class TestPairFacesWithNames:
     def test_only_the_face_of_the_same_tile_gets_the_name(
         self, columns, face_share, height, name_at, row_gap
     ):
-        # Two rows of tiles; every tile but one is without a name.
+        # Two rows of tiles.
         tile = 0.95 / columns
         row = height + row_gap
         faces = [
@@ -155,15 +179,21 @@ class TestPairFacesWithNames:
             for r in range(2)
             for c in range(columns)
         ]
-        for index in range(len(faces)):
-            left, top = (index % columns) * 1.12 * tile, (index // columns) * row * tile
-            for width in (0.15, 0.8):  # a short name and a long one
+        for width in (0.15, 0.8):  # short names and long ones
+            names = []
+            for index in range(len(faces)):
+                left, top = (index % columns) * 1.12 * tile, (index // columns) * row * tile
                 x = left + (0.08 if name_at < 1 else 0.5 - width / 2) * tile
                 y = top + name_at * height * tile
-                name = OcrText("Name", x=x, y=y - 0.03 * tile, w=width * tile, h=0.06 * tile)
-                assert pair_faces_with_names(faces, [name]) == [(index, "Name")]
+                size = {"w": width * tile, "h": 0.06 * tile}
+                names.append(OcrText(f"Name {index}", x=x, y=y - 0.03 * tile, **size))
+            expected = [(i, name.text) for i, name in enumerate(names)]
+            assert pair_faces_with_names(faces, names) == expected
+            for index, name in enumerate(names):
                 others = [face for i, face in enumerate(faces) if i != index]
                 assert pair_faces_with_names(others, [name]) == []
+                if name_at < 1:  # the only name of a page, when it is over the picture
+                    assert pair_faces_with_names(faces, [name]) == [expected[index]]
 
 
 class TestRecognizeText:
