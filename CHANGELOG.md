@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2027-01-02
+
+**Before you update:** scripts that use `events apply --export-dir` can see exit code 1 where it was 0, see *Changed*. The database does not change. If you used `faces capture-names --apply` before, look at the names of your people: some can be wrong, see *Fixed*.
+
 ### Added
 - **The address of the `/query` page keeps the page of results** (#535). It holds the filters and the offset, so reload, Back, Forward and a shared link show the same page. An offset that is not a number, or past the end, shows the first page.
 - **`GET /query/api/position`** (#535) says how many results of the same filters and sort stand at or before a row that was read earlier (`after_path`, and `after_key` from its `sort_key`), and how many there are in all. Every row of `GET /query/api/images` has `sort_key` now: the value that the sort orders by before the path, `null` for the path sorts.
