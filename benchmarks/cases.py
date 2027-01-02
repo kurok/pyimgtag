@@ -75,7 +75,10 @@ def _right_groups(rows: Records, shape: str, threshold: int, found: list[list[st
     pairs = [paths[i - 1 : i + 1] for i in range(9, len(paths), 10)] if threshold >= 4 else []
     if threshold <= 5:
         return found == pairs
-    # With more bits unrelated rows can be alike too, so a group may have more members.
+    # With 8 bits a few unrelated rows are alike too (about one pair in 100,000 rows), so
+    # allow some extra members, but not rows that were put together without a reason.
+    if sum(len(group) for group in found) > 2 * len(pairs) + 20:
+        return False
     group_of = {path: number for number, group in enumerate(found) for path in group}
     return all(group_of.get(a, -1) == group_of.get(b, -2) for a, b in pairs)
 

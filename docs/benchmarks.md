@@ -32,7 +32,7 @@ The report names the commit, the machine, the load when the run started and the 
 - Each case runs in a new process.
 - **First call** includes what is loaded on first use, such as SciPy for hashing. The disk cache is not emptied, so it is not a cold disk.
 - **Median** and **Min to max** are over the warm samples after it, five by default. Times are milliseconds for one call. Short calls are repeated within a sample.
-- **Peak memory** is for the whole process up to the end of the first call, in MB. **Before the call** is the peak that loading the code and making the input had reached. If both are equal, the call needed no more than that. Windows has no number here.
+- **Peak memory** is for the whole process up to the end of the first call, in MB. **Before the call** is the peak that loading the code and making the input had reached. If both are equal, the call needed no more than that. The `scan/cached-` and `scan/write-plan-` cases do the same work once while they prepare, so for them only **Peak memory** says something. Windows has no number here.
 
 | Cases | What is timed |
 |---|---|

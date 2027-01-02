@@ -17,10 +17,11 @@ def _mb(value: int | None) -> str:
 def environment_lines(env: dict) -> list[str]:
     """One line on the code and one on the machine."""
     changed = " with local changes" if env["source_changed"] else ""
+    memory = f"{env['memory_gb']} GB, " if env["memory_gb"] else ""
     packages = ", ".join(f"{k} {v}" for k, v in env["packages"].items() if v)
     return [
         f"pyimgtag {(env['revision'] or 'unknown revision')[:12]}{changed}",
-        f"{env['processor']}, {env['cores']} cores, {env['memory_gb']} GB, {env['machine']}, "
+        f"{env['processor']}, {env['cores']} cores, {memory}{env['machine']}, "
         f"{env['system']} {env['release']}, load {env['load_average']}, Python {env['python']}, "
         f"SQLite {env['sqlite']}, {packages}",
     ]

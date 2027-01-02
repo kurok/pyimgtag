@@ -69,14 +69,15 @@ def test_fixtures_are_the_same_each_time() -> None:
 
 
 @pytest.mark.parametrize("name", ["clustered-128-t5", "clustered-1000-t8", "equal-128-t5"])
-@pytest.mark.parametrize("fault", ["nothing", "other members"])
+@pytest.mark.parametrize("fault", ["nothing", "other members", "one group of all"])
 def test_a_wrong_result_is_an_error(name: str, fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
     right = cases.GROUPERS["indexed"]
 
     def wrong(rows: cases.Records, threshold: int) -> list[list[str]]:
         groups = right(rows, threshold)
         groups[0][0] = rows[1][0]  # as many groups of the same size
-        return groups if fault == "other members" else []
+        everything = [sorted(path for path, _ in rows[:-1])]
+        return {"nothing": [], "other members": groups}.get(fault, everything)
 
     monkeypatch.setitem(cases.GROUPERS, "indexed", wrong)
     case = next(c for c in QUICK if c.id == f"group/{name}[indexed]")
