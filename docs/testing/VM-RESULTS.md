@@ -246,12 +246,15 @@ Photos 12 does not show its people to AppleScript, so the import needs the `[pho
 
 **Found and fixed.** Photos 12 prints no text on a tile without a name, and *Finding People* below the last row. On this real page the version before took "Finding People - ©" for the name of the person without one. On drawn pages `--apply` wrote that text, or the name of a pet in another tile, to the whole group.
 
-`tests/local/test_capture_names.py` repeats this on drawn pages, see [the setup guide](LOCAL-TESTING.md#real-services-and-models).
+With a name painted out of a capture, in all 80 combinations of three captures, every other name was still read and no face got a wrong one.
+
+`tests/test_people_page_layouts.py` checks computed layouts: zoom levels, window widths, named and unnamed people, pets, missed faces and a cut-off last row. `tests/local/test_capture_names.py` repeats the whole command on drawn pages, see [the setup guide](LOCAL-TESTING.md#real-services-and-models).
 
 **Limits.**
-- If nobody on the page has a name, text right below a face can still be taken for one. Look at the preview before `--apply`.
+- "Finding People" can still be taken for a name when it is the only text near the last row, so when that row shows no name, and the face boxes there are unusually low or the tiles very large. It did not happen on any of these captures, also with all names painted out. In computed layouts it took tiles of 360 points or more with face boxes up to 5 to 8 % of a tile off their place, or boxes up to 12 % off at 240 points. The largest tile in the captures is 170 points wide. Look at the preview before `--apply`.
+- A name that is in doubt is left out: the only name in the last row when it is not in line with the others, a name that could belong to two faces, and, when it is the only one in the last row, a name further than half a face below the face, as some names under a tile are.
 - On drawn pages Vision sometimes lost an accent in small text, such as `Oscar Peña` or `Zoë Angström`. `--languages` made no difference on this macOS.
-- The face detector missed one drawn face at the largest zoom of the real page. That person then gets no name.
+- The face detector can miss a face, as it did with the drawn ones at some sizes. That person then gets no name.
 - No page had a group of people, and no page was captured and read by one `--live` call.
 
 Without the Screen Recording permission, `--live` exited 1, named the permission and kept no picture.
