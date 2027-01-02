@@ -147,6 +147,16 @@ jobs:
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         report_type: test_results
+    - name: Check optional Rust grouping against the Python and brute-force oracles
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        PYIMGTAG_RUST_DEDUP: "1"
+      run: |
+        cargo test --locked --manifest-path native/Cargo.toml
+        uv pip install ./native
+        python -c 'from pyimgtag_phash import group64_v1'
+        python -m pytest -n 0 -q tests/test_dedup_groups.py tests/test_dedup.py \
+          tests/test_commands_dedup.py tests/test_commands_run.py
 
   # -------------------------------------------------------------------
   # Security scanning (bandit + pip-audit in parallel via background jobs)

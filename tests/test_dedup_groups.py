@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import random
+import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -319,3 +322,75 @@ def test_summarize_group_honours_a_stored_keep_path():
     assert out["best_path"] == "/a/small.jpg"
     assert out["reclaimable_bytes"] == 900
     assert out["best_reasons"] == []
+
+
+def test_native_dispatch_is_opt_in_and_only_for_supported_batches(monkeypatch):
+    values = list(range(512))
+    records = [(str(i), _hex(i)) for i in values]
+    group = Mock(return_value=[0] * len(values))
+    monkeypatch.setitem(sys.modules, "pyimgtag_phash", SimpleNamespace(group64_v1=group))
+    monkeypatch.delenv("PYIMGTAG_RUST_DEDUP", raising=False)
+    expected = group_by_phash(records, 5)
+    monkeypatch.setenv("PYIMGTAG_RUST_DEDUP", "1")
+    group_by_phash(records[:10], 5)
+    group_by_phash(records, 2)  # too few rows for the three-band table
+    group_by_phash(records, 0)  # 64-bit bucket would be too wide
+    group_by_phash(records, 32)  # no supported band plan
+    group_by_phash([*records, ("short", "ffff")], 5)
+    group_by_phash([*records, ("signed", "-000000000000001")], 5)
+    group.assert_not_called()
+    assert group_by_phash(records, 5) == expected
+    group.assert_called_once_with(values, 5, 6)
+
+    group.return_value = [0] * 511
+    with pytest.raises(ValueError, match="component indices"):
+        group_by_phash(records)
+    group.side_effect = RuntimeError("native computation failed")
+    with pytest.raises(RuntimeError, match="native computation failed"):
+        group_by_phash(records)
+
+    monkeypatch.setitem(sys.modules, "pyimgtag_phash", None)
+    assert group_by_phash(records, 5) == expected
+
+
+@pytest.mark.parametrize("threshold", [2, 5, 8, 10, 24])
+def test_native_matches_python_and_brute_force(monkeypatch, threshold):
+    native = pytest.importorskip("pyimgtag_phash")
+    rng = random.Random(42)
+    count = 2048 if threshold == 2 else 512
+    records = [(f"random{i}", _hex(rng.getrandbits(64))) for i in range(count)]
+    records.extend([("z", _hex(0)), ("m", _hex(31)), ("a", _hex(1023)), ("repeat", _hex(31))])
+    records.extend((f"bit{i}", _hex(1 << i)) for i in range(64))
+    expected = _brute_force_groups(records, threshold)
+    records.extend([("bad", "oops"), ("blank", None)])
+    monkeypatch.delenv("PYIMGTAG_RUST_DEDUP", raising=False)
+    reference = group_by_phash(records, threshold)
+    monkeypatch.setenv("PYIMGTAG_RUST_DEDUP", "1")
+
+    with patch.object(native, "group64_v1", wraps=native.group64_v1) as called:
+        result = group_by_phash(reversed(records), threshold)
+        called.assert_called_once()
+    assert result == reference
+    assert [group.paths for group in result] == expected
+
+
+def test_native_checks_input_before_allocating():
+    native = pytest.importorskip("pyimgtag_phash")
+    for bands, threshold in [(0, 5), (2, 1), (9, 5), (3, 12)]:
+        with pytest.raises(ValueError):
+            native.group64_v1([0], threshold, bands)
+    with pytest.raises(ValueError):
+        native.group64_v1([0] * ((1 << 20) + 1), 5, 6)
+    for invalid in (-1, 1 << 64):
+        with pytest.raises(OverflowError):
+            native.group64_v1([invalid], 5, 6)
+
+
+def test_native_dense_bucket_classification_limit(monkeypatch):
+    pytest.importorskip("pyimgtag_phash")
+    monkeypatch.setenv("PYIMGTAG_RUST_DEDUP", "1")
+    rng = random.Random(97)
+    padding = [(f"p{i}", _hex(rng.getrandbits(64))) for i in range(512)]
+    tight = [(str(i), _hex(1 << i)) for i in range(64)]
+    assert group_by_phash(tight + padding, 8)[0].kind == KIND_DUPLICATE
+    assert group_by_phash(tight + padding + [("extra", _hex(0))], 8)[0].kind == KIND_BURST

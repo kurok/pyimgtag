@@ -1,0 +1,8 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pyimgtag-phash"
+requires-python = ">=3.12"
+dynamic = ["version"]
