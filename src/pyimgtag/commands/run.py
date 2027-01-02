@@ -93,7 +93,8 @@ def _compute_dedup_map(files: list[Path], threshold: int) -> tuple[dict[str, str
       - phash_map: dict mapping file path (str) to its perceptual hash
       - skipped_dedup: set of file paths that are duplicates to be skipped
     """
-    from pyimgtag.dedup import compute_phash, find_duplicate_groups
+    from pyimgtag.dedup import compute_phash
+    from pyimgtag.dedup_groups import group_by_phash
 
     print("Computing perceptual hashes...", file=sys.stderr)
     records: list[tuple[str, str]] = []
@@ -103,11 +104,13 @@ def _compute_dedup_map(files: list[Path], threshold: int) -> tuple[dict[str, str
         if h is not None:
             records.append((str(f), h))
             phash_map[str(f)] = h
-    groups = find_duplicate_groups(records, threshold=threshold)
+    # A negative run threshold has always disabled matches, even exact ones.
+    # The scan grouper otherwise clamps it to zero.
+    groups = group_by_phash(records, threshold) if threshold >= 0 else []
     skipped_dedup: set[str] = set()
     dup_count = 0
     for group in groups:
-        for path in sorted(group)[1:]:
+        for path in group.paths[1:]:  # already sorted, keep the first path
             skipped_dedup.add(path)
             dup_count += 1
     print(
