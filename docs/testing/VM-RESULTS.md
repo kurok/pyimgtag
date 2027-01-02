@@ -35,7 +35,7 @@ The tests in `tests/workflows/test_metadata_*.py` run the real CLI and read the 
 | JPEG, PNG, TIFF, HEIC | Real files with synthetic pictures | Written in the file. Dates, other metadata and decoded pixels are unchanged. ExifTool stores no IPTC in HEIC |
 | DNG | A TIFF with DNG tags, not a camera file | Same |
 | WebP | Real file, synthetic picture | Sidecar. The photo is unchanged, byte for byte |
-| 14 proprietary RAW extensions | **Text files with a RAW extension** | Sidecar, source unchanged. This proves the routing only. Real camera files are still to be tested, see [#541](https://github.com/kurok/pyimgtag/issues/541) |
+| 14 proprietary RAW extensions | **Text files with a RAW extension** | Sidecar, source unchanged. This proves the routing only. Real NEF, CR3 and ARW files passed later, see [camera RAW files](#camera-raw-files) |
 | MP4, MOV, M4V | Real H.264 clips of a test pattern | Sidecar, clip unchanged |
 | Live Photo | A JPEG or HEIC with a MOV of the same name, not from an iPhone | The still is written once. The clip is left out |
 | Damaged, empty and renamed files | Synthetic | Reported, unchanged, and no sidecar |
@@ -282,17 +282,31 @@ With no extra installed and no ExifTool, `run` worked. `run --write-exif`, `face
 
 ## Conditional targets
 
-These checks need something that the other runs do not have, see [#541](https://github.com/kurok/pyimgtag/issues/541). The state is that of 1 January 2027.
+These checks need something that the other runs do not have, see [#541](https://github.com/kurok/pyimgtag/issues/541). The state is that of 2 January 2027.
 
 | Target | State | Prerequisite | Affected workflow | Next step |
 |---|---|---|---|---|
 | Adobe Bridge | Blocked | A licensed copy that runs offline in a disposable guest | Keywords, File Info and raw XMP of the embedded JPEG and of both sidecar names | With a licence, repeat the three inputs and look at the assigned checkboxes, File Info and the XMP |
 | Adobe Lightroom Classic | Blocked | A licensed copy | Import of the JPEG and of a camera RAW file with its XMP: seven paths including Óbidos, caption, four stars, reread | With a licence, import both into a fresh catalog and save a screenshot without personal data for [#357](https://github.com/kurok/pyimgtag/issues/357) |
-| Camera RAW files | Not run | NEF, CR3 or ARW copies whose licence allows this use | Decoding, preview, sidecar name, source hash, round trip | Put the files in one folder and run `tests/local/test_raw_samples.py` as its docstring says |
+| Camera RAW files | [Passed for NEF, CR3 and ARW](#camera-raw-files) | Copies of the other types whose licence allows this use | Decoding, preview, sidecar name, source hash, round trip | Put more files in one folder and run `tests/local/test_raw_samples.py` as its docstring says |
 | Windows | [Passed on a hosted runner](#windows-on-a-hosted-runner) | A hosted runner: a manual workflow run | Installation from a wheel, non-ASCII names, console output, XP keywords, `watch`, the scheduled task recipe | Look at a visible console window and at a start at logon on a real Windows machine |
 | Face identification | Blocked | A public set of labelled faces with a stated licence | How often two people get one name | Score `faces cluster` and `match-references` on that set |
 
-The RAW test was tried with two synthetic Bayer files named `.nef`, one with and one without an embedded JPEG, and passed for both. That shows that the test works, not that a camera file does.
+### Camera RAW files
+
+2 January 2027, in Linux on arm64 (`python:3.12-slim`): Python 3.12.16, ExifTool 13.25, rawpy 0.28.0 with LibRaw 0.22.2. `tests/local/test_raw_samples.py` passed for all three files.
+
+| File | Camera | Embedded preview | rawpy |
+|---|---|---|---|
+| `Canon-EOS-R.CR3` | Canon EOS R | 6720 × 4480 | 6742 × 4498 |
+| `Nikon-Z6III.NEF` | Nikon Z6III | 6048 × 4032 | 6064 × 4040 |
+| `Sony-a7III.ARW` | Sony a7 III | 1616 × 1080 | 6024 × 4024 |
+
+For each file, the model stand-in got a picture of at least 320 pixels. The tags and the description went to `<name>.xmp`, and the camera file kept its SHA-256. A second run called no model and left the sidecar alone. A rating added with ExifTool survived a new tagging run.
+
+The files come from [revelraw-sample-raw-files](https://github.com/tellodaniel/revelraw-sample-raw-files), release v1, and matched the checksums published there. That project states CC0 for all of them. The archive it names as the source, raw.pixls.us, did not answer, so its licence entries were not checked. The files are not in this repository.
+
+**Not covered:** a real model, macOS and Windows, the other 11 sidecar-only types, and compressed variants of the same three types.
 
 The Windows checks also run in Linux, where those that need Windows are skipped. That says nothing about Windows.
 

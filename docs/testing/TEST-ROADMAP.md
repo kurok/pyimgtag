@@ -36,7 +36,7 @@ The estimate assumes one engineer, prepared Docker Desktop and Tart environments
 
 - Still strict and failing: darktable shows no separate Óbidos for the embedded JPEG. It is a decision for the owner whether an option should write the leaves to IPTC.
 - digiKam 8.6.0 has no importer for the `export --format digikam` file. So the check of CLI-29 was changed on 2 January 2027: the file must have the same branches as `XMP-digiKam:TagsList` in the photos, which digiKam does read.
-- Real camera RAW files, Bridge and Lightroom Classic are not tested.
+- Real NEF, CR3 and ARW files passed on 2 January 2027, see [the results](VM-RESULTS.md#camera-raw-files). Bridge and Lightroom Classic are not tested.
 
 The current fixture has two people, an event, an accented place, two direct tags and one controlled vocabulary tag. Its expected leaf set is `Alice Marques`, `Bo Nilsson`, `Portugal 2026`, `beach`, `castle`, `sunset` and `Óbidos`. Compare actual names and paths. A count of seven alone could hide a substituted word.
 
